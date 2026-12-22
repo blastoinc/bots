@@ -5,10 +5,13 @@ export const defaults = {
   foreman_submit_path: "/api/tasks/submit",
   max_hops: 5,
   poll_timeout_s: 180,
+  voice_model: "auto",
+  push_webhook_url: "",
 }
 export type Settings = typeof defaults
 
 interface Result {
+  model?: string
   task_ids?: string[]
   status?: string
   report?: string

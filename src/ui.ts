@@ -1,6 +1,6 @@
 export const html = String.raw`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Foreman Team</title>
+<title>Blasto Bots</title>
 <style>
 :root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
 :root.dark{color-scheme:dark;--bg:#1f1e1d;--card:#282725;--ink:#eeeae3;--muted:#b2aba1;--line:#45413d;--accent:#f29a75;--blue:#a0cafa;--good:#70dbab;--bad:#ff9393}
@@ -46,7 +46,7 @@ nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
+<header><button id="menu">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
@@ -98,7 +98,13 @@ async function api(path,method='GET',data){
   return result
 }
 async function load(id=current?.id){
-  state=await api('state')
+  try { state=await api('state') }
+  catch(error){
+    $('nav').innerHTML='<button id="recover">System Health &amp; Recovery</button><div id="health" class="stack"></div>'
+    $('recover').onclick=()=>health($('health'))
+    await health($('health'))
+    throw error
+  }
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
     '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
     '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
@@ -132,7 +138,7 @@ function select(id){
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('log').innerHTML='<p>Connect Blasto in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
     $('start').onclick=settings
     return
   }
@@ -332,20 +338,51 @@ async function security(){
     if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
   }
 }
+async function health(root,notice=''){
+  try{
+    const [h,{snapshots}]=await Promise.all([api('migrations/status'),api('recovery/snapshots')])
+    const w=h.watchdog
+    root.innerHTML='<strong>System Health &amp; Recovery</strong>'+
+      '<div>Schema v'+h.schema_version+' · Migrations '+esc(h.migration_status)+'</div>'+
+      '<small>Safe mode '+(h.safe_mode?'on · writes paused. Run migrations to retry.':'off')+
+      ' · Watchdog '+w.crashes+'/'+w.threshold+' crashes in '+w.window_ms/60000+' min</small>'+
+      '<label>Snapshots ('+snapshots.length+')<select aria-label="Snapshot">'+
+      snapshots.map(x=>'<option value="'+esc(x.id)+'" '+(x.is_last_known_good?'selected':'')+'>'+
+        (x.is_last_known_good?'Last good · ':'')+esc(x.label)+' · v'+x.schema_version+' · '+
+        esc(new Date(x.created_at).toLocaleString())+'</option>').join('')+'</select></label>'+
+      '<div class="row" style="flex-wrap:wrap"><button type="button" data-action="recovery/snapshots">Create Snapshot</button>'+
+      '<button type="button" data-action="migrations/run">Run Migrations</button>'+
+      '<button type="button" data-action="recovery/rollback" '+(snapshots.length?'':'disabled')+'>Rollback</button></div>'+
+      '<small role="status">'+esc(notice)+'</small>'
+    root.querySelectorAll('button').forEach(button=>button.onclick=async()=>{
+      const path=button.dataset.action
+      const rollback=path==='recovery/rollback'
+      if(rollback&&!confirm('Replace bots, rooms, settings and setup with this snapshot? Chat history stays unchanged.'))return
+      root.querySelectorAll('button').forEach(b=>b.disabled=true)
+      try{
+        await api(path,'POST',rollback?{snapshot_id:root.querySelector('select').value}:{})
+        if(rollback||h.safe_mode&&path==='migrations/run')return location.reload()
+        await health(root,path==='migrations/run'?'Migrations complete.':'Snapshot created.')
+      }catch(error){await health(root,error.message)}
+    })
+  }catch(error){root.textContent=error.message}
+}
 function settings(){
   const s=state.settings
-  editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
+  editor('Settings','<div id="health" class="stack" style="border:1px solid var(--line);border-radius:10px;padding:12px">Checking system…</div>'+
+    input('Blasto URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
     input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
     (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
-    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Agent Foreman</button>'+
+    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto</button>'+
     '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  health($('health'))
   $('restart').onclick=async()=>{
     await api('onboarding','POST',{action:'restart'})
     $('modal').close()
@@ -365,7 +402,7 @@ load()
 </script></html>`
 
 export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Foreman Team</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
 :root{color-scheme:light dark}
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
@@ -373,7 +410,7 @@ button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;ma
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
 </style>
-<h1>Foreman Team</h1>
+<h1>Blasto Bots</h1>
 <h2>${setup?'Setup · Create owner':'Sign in'}</h2>
 <form id="login" method="post">
 <label>Username<input name="username" autocomplete="username" required></label>

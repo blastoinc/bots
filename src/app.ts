@@ -1,3 +1,4 @@
+import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
@@ -42,12 +43,15 @@ function errorText(e: unknown, token = "") {
 }
 
 export class App {
+  private active = 0
+  private maintenance = false
   private settingUp = false
 
   constructor(
     private db: SyncKvStorage,
     private env: Config,
     private schedule: (at: number) => Promise<void>,
+    private engine?: MigrationEngine,
   ) {}
 
   settings(saved: Settings) {
@@ -81,6 +85,31 @@ export class App {
   }
 
   async fetch(req: Request) {
+    const path = new URL(req.url).pathname
+    const busy = () => json({ ...apiInfo, error: "System busy. Retry shortly." }, { status: 409 })
+    if (this.engine && /^\/api\/(health$|migrations\/|recovery\/)/.test(path)) {
+      if (req.method === "GET") return this.engine.fetch(req)
+      if (this.active || this.maintenance) return busy()
+      this.maintenance = true
+      try {
+        return await this.engine.fetch(req)
+      } finally {
+        this.maintenance = false
+      }
+    }
+    if (req.method === "GET") return this.route(req)
+    if (this.maintenance) return busy()
+    if (this.engine?.safeMode)
+      return json({ ...apiInfo, error: "Safe mode. Open Settings to recover." }, { status: 503 })
+    this.active++
+    try {
+      return await this.route(req)
+    } finally {
+      this.active--
+    }
+  }
+
+  private async route(req: Request) {
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
@@ -117,6 +146,7 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, ...summary } = s
           return json({
+            ...apiInfo,
             onboarding: view(setup()),
             bots,
             rooms,
@@ -209,7 +239,7 @@ export class App {
         const msg = this.add(id, text, "user", "You")
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, "Connect Blasto in Settings. Enter the Control Plane URL and token.")
         else {
           this.db.put("work/" + id, work)
           const response = save(msg)
@@ -298,6 +328,16 @@ export class App {
 
   // One HTTP request per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
+    if (this.maintenance || this.engine?.safeMode) return this.schedule(Date.now() + 60_000)
+    this.active++
+    try {
+      return await this.processAlarm()
+    } finally {
+      this.active--
+    }
+  }
+
+  private async processAlarm() {
     const pending = () =>
       Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
     const work = pending()
@@ -305,7 +345,8 @@ export class App {
     if (work.due > Date.now()) return this.schedule(work.due)
     const { thread, turns } = work
     const turn = turns[0]
-    const team = this.db.get<Team>("team")!
+    const team = this.db.get<Team>("team")
+    if (!team) return this.schedule(Date.now() + 60_000)
     const s = this.settings(team.settings)
     const bot = team.bots.find((b) => b.id === turn.bot)
     try {
@@ -314,12 +355,12 @@ export class App {
         const body = payload(bot, team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, "Blasto timed out.")
         const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
         if (report !== null) {
           turns.shift()

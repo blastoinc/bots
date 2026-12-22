@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { App, type Config } from "./app.ts"
+import { MigrationEngine } from "./migrations.ts"
 import { gate } from "./auth.ts"
 
 interface Env extends Config {
@@ -7,7 +8,14 @@ interface Env extends Config {
 }
 
 export class BotsDO extends DurableObject<Env> {
-  app = new App(this.ctx.storage.kv, this.env, (at) => this.ctx.storage.setAlarm(at))
+  private engine = new MigrationEngine(this.ctx.storage)
+  private app = new App(this.ctx.storage.kv, this.env, at => this.ctx.storage.setAlarm(at), this.engine)
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    ctx.blockConcurrencyWhile(() => this.engine.boot())
+  }
+
   async fetch(request: Request) {
     return await gate(request, this.ctx.storage.kv) ?? this.app.fetch(request)
   }

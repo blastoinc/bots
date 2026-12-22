@@ -1,4 +1,7 @@
 export interface Bot {
+  visibility_scope?: "workspace" | "system_wide"
+  workspace_id?: string
+  owner_user_id?: string
   id: string
   name: string
   role: string

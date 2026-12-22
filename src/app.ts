@@ -2,8 +2,10 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
 
 export interface Config {
+  VIBE_URL?: string
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
@@ -20,6 +22,7 @@ interface Turn {
   deadline?: number
 }
 interface Work {
+  context?: Context
   thread: string
   turns: Turn[]
   due: number
@@ -42,13 +45,59 @@ function errorText(e: unknown, token = "") {
 }
 
 export class App {
-  private settingUp = false
+  private setups = new Set<string>()
 
   constructor(
     private db: SyncKvStorage,
     private env: Config,
     private schedule: (at: number) => Promise<void>,
   ) {}
+
+  async fetch(req: Request) {
+    try {
+      const context = identity(req, this.db)
+      return this.workspace(context).fetch(req)
+    } catch (e) {
+      return json({ error: errorText(e) }, { status: 400 })
+    }
+  }
+
+  private workspace(context: Context) {
+    const env = context.prefix ? { AI: this.env.AI, VIBE_URL: this.env.VIBE_URL } : this.env
+    return new Workspace(this.db, env, this.schedule, context, this.setups)
+  }
+
+  // One HTTP request per alarm. Persist the job ID between polls and across evictions.
+  async alarm() {
+    const pending = () =>
+      Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
+    const work = pending()
+    if (!work) return
+    if (work.due > Date.now()) return this.schedule(work.due)
+    await this.workspace(work.context ?? { user: "default", workspace: "default", prefix: "" }).run(work)
+    const next = pending()
+    if (next) await this.schedule(next.due)
+  }
+}
+
+class Workspace {
+  constructor(
+    private db: SyncKvStorage,
+    private env: Config,
+    private schedule: (at: number) => Promise<void>,
+    private context: Context,
+    private setups: Set<string>,
+  ) {}
+
+  private key(key: string) {
+    // Keep alarms discoverable across all workspaces, including legacy jobs.
+    return key.startsWith("work/") ? "work/" + this.context.prefix + key.slice(5) : this.context.prefix + key
+  }
+
+  private busy() {
+    return Array.from(this.db.list<Work>({ prefix: this.key("work/") }))
+      .some(([, work]) => (work.context?.prefix ?? "") === this.context.prefix)
+  }
 
   settings(saved: Settings) {
     return {
@@ -60,7 +109,7 @@ export class App {
 
   messages(thread: string, limit?: number) {
     return Array.from(
-      this.db.list<Message>({ prefix: "msg/" + thread + "/", reverse: true, limit }),
+      this.db.list<Message>({ prefix: this.key("msg/") + thread + "/", reverse: true, limit }),
       (x) => x[1],
     ).reverse()
   }
@@ -73,10 +122,10 @@ export class App {
     hop = 0,
     to?: string,
   ) {
-    const seq = (this.db.get<number>("seq") || 0) + 1
+    const seq = (this.db.get<number>(this.key("seq")) || 0) + 1
     const msg = { id: uuid(), thread, sender_type, sender, text, hop, to, created_at: new Date().toISOString() }
-    this.db.put("seq", seq)
-    this.db.put("msg/" + thread + "/" + String(seq).padStart(16, "0"), msg)
+    this.db.put(this.key("seq"), seq)
+    this.db.put(this.key("msg/") + thread + "/" + String(seq).padStart(16, "0"), msg)
     return msg
   }
 
@@ -84,21 +133,29 @@ export class App {
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
-        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
+        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding|projects|spaces|vibe|capabilities)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
-      const write = method === "POST" || method === "PUT"
+      const write = method === "POST" || method === "PUT" || method === "PATCH"
       const d = write ? await req.json<Record<string, any>>().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
-      const stored = this.db.get<Team>("team")
+      const stored = this.db.get<Team>(this.key("team"))
       // Show the starter team in memory until the first mutation persists it; GETs never write.
       const team = stored ?? { ...starters(), settings: { ...defaults } }
       const { bots, rooms, settings } = team
+      const { user, workspace } = this.context
+      for (const b of bots) {
+        b.visibility_scope ??= "workspace"
+        b.workspace_id = workspace
+        b.owner_user_id ??= user
+      }
+      if (["projects", "spaces", "vibe", "capabilities"].includes(route))
+        return await collaborate(this.db, this.context, bots, this.env.VIBE_URL, req, match, d)
       const s = this.settings(settings)
       const setup = () => {
-        const x = this.db.get<Setup>("onboarding")
+        const x = this.db.get<Setup>(this.key("onboarding"))
         if (!x) return initial(s)
         // A redeploy can supply previously missing credentials.
         if ((x.step === "url" && s.foreman_url) || (x.step === "token" && s.foreman_token))
@@ -107,9 +164,9 @@ export class App {
       }
       const bot = bots.find((b) => b.id === id)
       const room = rooms.find((r) => r.id === id)
-      const busy = this.db.get<Work>("work/" + id)
+      const busy = this.db.get<Work>(this.key("work/") + id)
       const save = (value: unknown) => {
-        this.db.put("team", team)
+        this.db.put(this.key("team"), team)
         return json(value)
       }
 
@@ -117,6 +174,7 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, ...summary } = s
           return json({
+            workspace_id: workspace, user_id: user,
             onboarding: view(setup()),
             bots,
             rooms,
@@ -142,21 +200,21 @@ export class App {
       }
 
       if (route === "onboarding" && !id && method === "POST") {
-        check(!this.settingUp, "Setup is busy. Please retry.")
+        check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
         const x = setup()
         check(!d.action || d.action === "sync" || d.action === "restart")
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
           check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
-          check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
+          check(!this.busy(), "Wait for active turns")
         }
-        this.settingUp = true
+        this.setups.add(this.context.prefix)
         try {
           const next = await advance(x, s, d, this.env.AI)
           if (next) {
             // Other team edits may have landed during a network call.
-            const latest = this.db.get<Team>("team")
+            const latest = this.db.get<Team>(this.key("team"))
             const target = (latest ?? team).settings
             if (connecting) {
               if (step === "url") {
@@ -164,17 +222,17 @@ export class App {
                 target.foreman_token = ""
               } else target.foreman_token = s.foreman_token
             }
-            if (connecting || !latest) this.db.put("team", latest ?? team)
-            this.db.put("onboarding", next)
+            if (connecting || !latest) this.db.put(this.key("team"), latest ?? team)
+            this.db.put(this.key("onboarding"), next)
           }
           return json({ ok: true })
         } finally {
-          this.settingUp = false
+          this.setups.delete(this.context.prefix)
         }
       }
 
       if (route === "settings" && !id && method === "PUT") {
-        check(!this.settingUp, "Setup is busy. Please retry.")
+        check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
@@ -191,13 +249,13 @@ export class App {
           if (!d.foreman_token) settings.foreman_token = ""
         }
         check(
-          !Array.from(this.db.list({ prefix: "work/", limit: 1 })).length,
+          !this.busy(),
           "Wait for active turns before changing settings",
         )
-        const x = this.db.get<Setup>("onboarding")
+        const x = this.db.get<Setup>(this.key("onboarding"))
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
-          this.db.put("onboarding", initial(updated, x))
+          this.db.put(this.key("onboarding"), initial(updated, x))
         return save({ ok: true })
       }
 
@@ -207,11 +265,11 @@ export class App {
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, "Add members to this room first")
         const msg = this.add(id, text, "user", "You")
-        const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
+        const work: Work = { context: this.context, thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.")
         else {
-          this.db.put("work/" + id, work)
+          this.db.put(this.key("work/") + id, work)
           const response = save(msg)
           await this.schedule(work.due)
           return response
@@ -219,6 +277,14 @@ export class App {
         return save(msg)
       }
 
+      if (method === "PATCH") {
+        if (route !== "bots" || !bot || sub !== "scope" || fileId) return missing()
+        if (bot.owner_user_id !== user) return json({ error: "Forbidden" }, { status: 403 })
+        check(["workspace", "system_wide"].includes(d.visibility_scope), "Invalid visibility scope")
+        bot.visibility_scope = d.visibility_scope
+        syncParticipant(this.db, this.context, bot)
+        return save(bot)
+      }
       const create = method === "POST"
       const remove = method === "DELETE"
       if (!write && !remove) return missing()
@@ -254,6 +320,8 @@ export class App {
           check(["auto", "low", "medium", "high"].includes(r.difficulty), "Invalid difficulty")
           const next: Bot = {
             id: id || uuid(),
+            owner_user_id: user, workspace_id: workspace,
+            visibility_scope: bot?.visibility_scope ?? "workspace",
             name,
             role: field(d.role ?? bot?.role ?? ""),
             system_instructions: field(d.system_instructions ?? bot?.system_instructions ?? ""),
@@ -268,8 +336,8 @@ export class App {
               content: field(f.content ?? ""),
             }))
           }
+          if (bot && bot.name !== name) syncParticipant(this.db, this.context, next)
           if (bot) Object.assign(bot, next)
-          else if (!stored) team.bots = [...starters().bots, next]
           else bots.push(next)
           return save(next)
         }
@@ -289,23 +357,18 @@ export class App {
         }
       } else return missing()
       check(!busy, "Wait for the thread to finish")
-      for (const [key] of this.db.list({ prefix: "msg/" + id + "/" })) this.db.delete(key)
+      if (bot) syncParticipant(this.db, this.context, bot, true)
+      for (const [key] of this.db.list({ prefix: this.key("msg/") + id + "/" })) this.db.delete(key)
       return save({ ok: true })
     } catch (e) {
       return json({ error: errorText(e) }, { status: 400 })
     }
   }
 
-  // One HTTP request per alarm. Persist the job ID between polls and across evictions.
-  async alarm() {
-    const pending = () =>
-      Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
-    const work = pending()
-    if (!work) return
-    if (work.due > Date.now()) return this.schedule(work.due)
+  async run(work: Work) {
     const { thread, turns } = work
     const turn = turns[0]
-    const team = this.db.get<Team>("team")!
+    const team = this.db.get<Team>(this.key("team"))!
     const s = this.settings(team.settings)
     const bot = team.bots.find((b) => b.id === turn.bot)
     try {
@@ -314,12 +377,12 @@ export class App {
         const body = payload(bot, team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, "Blasto Core timed out.")
         const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
         if (report !== null) {
           turns.shift()
@@ -343,9 +406,7 @@ export class App {
     }
     if (turns.length) {
       work.due = turns[0] === turn ? Math.min(Date.now() + 2000, turn.deadline!) : Date.now()
-      this.db.put("work/" + thread, work)
-    } else this.db.delete("work/" + thread)
-    const next = pending()
-    if (next) await this.schedule(next.due)
+      this.db.put(this.key("work/") + thread, work)
+    } else this.db.delete(this.key("work/") + thread)
   }
 }

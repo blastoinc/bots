@@ -46,7 +46,7 @@ function setup(env = {}) {
   return { api, client, db, reload: () => { app = new App(db, env, async () => {}) }, writes: () => writes, step: () => app.alarm() }
 }
 const thread = "threads/general/messages"
-const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "secret" }
+const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "test-core-token-7f42" }
 test("GETs never persist, schedule or write, including auth failures", async (t) => {
   const { api, writes } = setup(env)
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -61,7 +61,7 @@ test("GETs never persist, schedule or write, including auth failures", async (t)
   const state = await api()
   assert.equal(state.bots.length, 2)
   assert.equal(state.rooms[0].members.length, 2)
-  assert.ok(!JSON.stringify(state).includes("secret"))
+  assert.ok(!JSON.stringify(state).includes(env.FOREMAN_API_TOKEN))
   assert.deepEqual(await api(thread), { messages: [], thinking: false })
   await api("foreman/test")
   assert.equal(writes(), count)
@@ -153,7 +153,7 @@ test("alarm polls real job shape, dispatches handoff, rejects self and unknown, 
     { status: "completed", report: "@Engineer: repeat" },
   ]
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(init.headers.Authorization, "Bearer secret")
+    assert.equal(init.headers.Authorization, "Bearer " + env.FOREMAN_API_TOKEN)
     assert.equal(url.search, "?project=demo")
     if (init.method === "POST") {
       assert.equal(url.pathname, "/api/tasks/submit")

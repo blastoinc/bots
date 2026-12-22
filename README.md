@@ -1,4 +1,4 @@
-# Blasto Bots
+# [Blasto](https://blasto.dev) Bots
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
 
@@ -18,10 +18,10 @@ The script checks your Cloudflare login and existing Worker secrets. Supply both
 
 ```sh
 npm run deploy:cloudflare -- --dry-run
-npm run deploy:cloudflare -- --foreman-path ../agent-foreman
+npm run deploy:cloudflare -- --foreman-path ../core
 ```
 
-The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in the ignored `.foreman-team-deploy.json` (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
+The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in an ignored local JSON file (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
 
 ## Setup chat
 
@@ -66,15 +66,28 @@ npm run dev
 
 Open the localhost URL, register the owner and follow **#setup**. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
 
-Open a DM and use **Bot inspector** to edit the bot and its files. In a room, mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
+Open a DM and use **Bot inspector** to edit the bot, its icon and its files. In a group (a `room` in the API), mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
 
 Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `message_bot` JSON block containing `to` and `message`. Handoffs stay in the same thread and can reach any teammate. The default limit is five hops.
+
+- **Icons** are generated from the bot's name, role and instructions. Regenerate one, describe one, or upload an image up to 256 KB. Chat bubble colors follow the icon.
+- **Model** defaults to `auto`. An override applies to that message, including handoffs. Bot messages show the model, family and speed. The model is the one Blasto Core reports for the job, or the requested one if it reports none. Speed is a label inferred from the model name.
+- **Voice mode** uses the browser for speech recognition and playback, and sends the transcript to Blasto Core with the chosen `voice_model`. No audio is streamed to that model. Browsers without speech recognition fall back to typing.
+- **Reply in thread** opens a side conversation. Bots see only the parent message and its replies.
+- **Pin** bots and groups to keep them at the top of the sidebar.
+- **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
 
 ## Configuration and deployment
 
 For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put FOREMAN_URL` and `npx wrangler secret put FOREMAN_API_TOKEN`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and model are prompt hints since this version of Blasto Core ignores those fields. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+
+### Push notifications
+
+Clients register with `/api/push/register`. To send notifications, set `PUSH_WEBHOOK_URL` (and optionally `PUSH_WEBHOOK_TOKEN`, sent as a bearer token) as Worker secrets, or save an https `push_webhook_url` through `PUT /api/settings`. The environment URL takes precedence, and the token is only sent to it.
+
+For each bot message, the Worker posts `{notification, registrations}` to that relay. `notification` has `title`, `body`, `thread`, `parent_id`, `message_id` and `badge` (total unread). `registrations` includes the device tokens and Web Push keys, so only use a relay you trust. The relay holds the APNs, FCM and VAPID credentials and sends the notifications. Without a webhook or registrations nothing is sent, and webhook failures never block messages. The web UI does not subscribe to Web Push itself.
 
 ## API
 
@@ -82,14 +95,132 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/state` | Bots with files, rooms, onboarding progress and settings without the token |
+| GET | `/state` | Bots with files, rooms, onboarding progress, settings without the token, and `unread: {total, threads, replies}` |
+| GET | `/state/unread` | Only the unread counts, for polling. `threads` is keyed by bot or room ID and `replies` by parent message ID |
 | POST | `/onboarding` | Send the current `revision` with `text` (or `token` at the token step), or send `action` set to `restart` or `sync` |
 | POST | `/bots`, `/rooms` | Create a bot or room with a name. Rooms take a `members` array of bot IDs |
-| PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete |
+| PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete. Both accept `pinned`; rooms also accept `description` |
+| POST | `/bots/:id/icon` | Upload `{src, color}`, generate from `{prompt}`, or send `{}` for a new automatic icon |
+| POST | `/icons/generate` | Preview an icon without saving |
 | POST | `/bots/:id/files` | Add a file with `name` and `content` |
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
-| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` |
-| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, or `poll_timeout_s` |
+| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
+| POST | `/threads/:id/voice` | Send a voice turn: `text` with optional `voice_model`, `model` and `parent_id` |
+| POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |
+| POST | `/push/register` | Register `{kind: "web", endpoint, keys: {p256dh, auth}}` (`kind` is optional here) or `{kind: "apns" or "fcm", token, platform, device_id}` (`platform` and `device_id` are optional). Returns `{ok, id, count}` |
+| DELETE | `/push/register` | Unregister by `{id}`, `{endpoint}` or `{token, kind}` (`kind` is optional). Returns `{ok, removed, count}` |
+| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, `poll_timeout_s`, `voice_model`, or `push_webhook_url` |
 | GET | `/foreman/test` | Check Blasto Core's `/api/state` with saved credentials |
+| GET | `/capabilities`, `/health` | `api_version` and capabilities. `/capabilities` also probes the core connection |
+| GET | `/workers` | Worker telemetry and a fleet summary from core |
+| GET, POST | `/browser/sessions`, `/bots/:id/browser/sessions` | List sessions or start one with an optional `url` and `viewport` |
+| GET, DELETE | `/browser/sessions/:id` | Read or end a session |
+| POST | `/browser/sessions/:id/control` | Set `controller` to `human` or `ai` |
+| POST | `/browser/sessions/:id/action` | Run an `action` as `actor` `human` or `ai` (default) |
+| GET | `/browser/sessions/:id/stream` | Latest frame, page, controller and action log. Poll to follow along |
+
+Session `control`, `action` and `stream` routes also work under `/bots/:id`. The routes from `/capabilities` down return `{ok, api_version, ...}` and report failures as `{ok: false, api_version, error: {code, message}}`. AI actions fail with HTTP 409 `paused_for_human` while a human has control.
+
+Browser and worker routes proxy the same paths on core. Without a core browser route, sessions are **simulated**: they track URL, history, control and actions in memory with a placeholder frame, load no pages, and disappear when the Durable Object restarts.
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
+
+## Durable storage, snapshots, and fleet health
+
+Blasto Bots supports pluggable durable object storage for uploaded bot icons, file attachments, and workspace snapshots while keeping Durable Object state lean with metadata pointers (`object_key`, `r2_key`, `storage_backend`, `sha256`, `size_bytes`, `content_type`, `created_at`).
+
+Supported backends (with automatic fallback to Durable Object storage when none is bound):
+- **Cloudflare R2** (`r2`): bind `R2_BUCKET` in `wrangler.jsonc`.
+- **S3-compatible** (`s3`): configure `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_PREFIX`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`.
+- **Microsoft Azure Blob Storage** (`azure_blob`): configure `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_CONTAINER`, optional `AZURE_STORAGE_ENDPOINT` / `AZURE_STORAGE_PREFIX`, and `AZURE_STORAGE_SAS_TOKEN` or `AZURE_STORAGE_KEY`.
+- **Google Cloud Storage** (`gcs`): configure `GCS_BUCKET`, `GCS_PROJECT_ID`, optional `GCS_ENDPOINT` / `GCS_PREFIX`, and `GCS_HMAC_ACCESS_KEY` + `GCS_HMAC_SECRET` or `GCS_SERVICE_ACCOUNT_JSON`.
+
+Additional versioned, backward-compatible endpoints under `/api`:
+- `GET /api/capabilities`: API version and supported capabilities discovery.
+- `GET /api/storage/status`, `PUT /api/storage/config`: inspect active storage backend and switch backend for new writes. Send `{"backend":"r2"}` to select a runtime backend. The `storage_backends.runtime` capability lists supported choices. Provider settings below use separate request bodies.
+- `POST /api/storage/objects`, `GET /api/storage/objects/:id`: persist and serve icons/attachments through the active storage backend.
+- `GET /api/snapshots`, `POST /api/snapshots`, `POST /api/snapshots/:id/restore`: save and restore workspace snapshots.
+- `GET /api/health/status`, `POST /api/health/recover`: view Blasto Core fleet health, active storage backend, last context sync timestamp, and trigger worker recovery.
+
+## Source control
+
+Set Worker secrets `GITHUB_TOKEN`, `BITBUCKET_TOKEN` (Cloud bearer access token) or
+`ORIGIN_TOKEN` for the providers you use. These credentials are separate from
+GitHub sign-in. Authenticated users and API key holders share the team's tokens,
+so limit each token to the repositories and operations the team needs.
+
+Open **Source control** to choose a provider and enter an owner/repository pair
+or paste a clone URL. Bare names default to GitHub. Save a binding to reuse a
+repository for `core`, `vibe`, `bots` or `blasto`. For example, POST
+`{"product":"bots","repo":"https://bitbucket.org/blastoinc/bots"}` to
+`/api/vcs/bindings`, then GET `/api/vcs/prs?product=bots`.
+
+All routes below use the existing authentication and the prefix `/api/vcs/`.
+Pass `repo` and optional `provider` or a bound `product` in the query for reads
+and in the JSON body for POST. Lists return the first page of native records.
+
+| Route | Usage |
+| --- | --- |
+| `providers` | GET providers, products, API version and capabilities. Both `/api/state` and `/api/capabilities` expose `vcs_api_version` and `vcs_providers` under `capabilities`. |
+| `bindings` | GET all, POST a product and repository, or DELETE with `?product=bots`. |
+| `prs` | GET open PRs or POST `title`, `head`, `base` and optional `body`. |
+| `prs/{number}` | GET one PR. |
+| `prs/{number}/reviews` | GET reviews or POST an `event` of `approve`, `request_changes` or `comment`. Send Bitbucket review text separately as a comment. |
+| `prs/{number}/comments` | GET comments or POST a `body`. |
+| `prs/{number}/merge-status` | GET a read-only check. A null `mergeable` means unknown. |
+| `prs/{number}/merge` | POST an explicit `method` of `merge`, `squash` or `rebase`. GitHub and Origin accept an optional head `sha`. |
+| `actions` | GET workflow runs or pipelines. |
+| `actions/trigger` | POST `ref` and `workflow`. Omit the workflow for the default Bitbucket pipeline. |
+| `actions/{id}/cancel` | POST to cancel a run. Use the pipeline UUID on Bitbucket. |
+
+Hosted [Origin](https://docs.grok.com/build/agents-window/api/origin) defaults to
+`https://api.cursor.com/v1/origin` and supports merge and squash. A merge can
+include parent PRs in a stack. For Origin Actions or rebase, configure
+`ORIGIN_API_URL` with a trusted HTTPS gateway implementing the Origin PR API
+and GitHub-style Actions routes. The Worker appends `/repos/{owner}/{repo}`
+to that base and sends the Origin bearer token there. No operation enables auto-merge.
+
+## Vibe projects and shared context
+
+`GET /api/capabilities` advertises the Bots contract version (`2026-12-22`) and supported backends. `GET /api/state` includes the same version and capabilities.
+
+Leave the Vibe URL blank to keep projects in this workspace's Durable Object. For a remote service, set `VIBE_URL` and provision `VIBE_API_TOKEN` as a Worker secret. These override Settings. For a custom connection, `PUT /api/settings` accepts `vibe_url` and an optional `vibe_token` **environment variable name** matching `VIBE_*_TOKEN`. Use HTTPS for remote services.
+
+In a chat, choose **Create in Vibe** to create a project, then **Link Vibe project** to share future messages, including bot handoffs. Linked chats can create tasks, artifacts and subprojects. Blasto Core receives project details, subprojects and up to 20 recent events. Choose **No project** to stop sharing. Previously shared events remain in the project.
+
+| Bots API | Request |
+| --- | --- |
+| GET `/api/vibe/projects?q=demo` | Search projects and subprojects |
+| POST `/api/vibe/projects` | Send `name`, optional `description` and optional `parent_id` |
+| POST `/api/vibe/projects/:id/actions` | Send `type` (`create_subproject`, `create_task` or `create_artifact`), `title` and optional `description` or `content` |
+| POST `/api/threads/:id/link-vibe` | Send `project_id` or set it to `null` to unlink |
+| POST `/api/vibe/context/sync` | Send `thread_id`, `project_id` and optional `entries` to push events and pull the latest project context |
+
+Give each entry a stable `event_id` or `id` for deduplication. Omit entries to pull only. If sync fails during chat, Bots keeps the last snapshot and posts a warning. Retry by sending the message as an entry with its original ID.
+
+The remote bridge expects JSON under the configured URL. It uses GET and POST on `/api/projects` (returning `{projects}` and `{project}`), PATCH on `/api/projects/:id` (returning `{project}`), POST on `/api/projects/:id/actions` (returning `{project}`, `{task}` or `{artifact}`), and GET and POST on `/api/projects/:id/context` (returning `{entries}` in chronological order and `{entry}`). The service should deduplicate concurrent writes by event ID.
+
+## Independent storage setup
+
+Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Blasto Core and Vibe. This configures provider metadata only. Existing chat and workspace data stay in the Durable Object. Saving does not provision resources, migrate data or switch runtime reads and writes.
+
+| Provider | Required fields | Optional fields |
+| --- | --- | --- |
+| Database · `durable_object` (default) | None | |
+| `d1` | `binding`, `database_id` | |
+| `hyperdrive` | `binding`, `hyperdrive_id` | `connection_env` |
+| Object storage · `r2` (default) | `binding` (defaults to `BUCKET` in initial settings) | `bucket`, `endpoint`, `prefix` |
+| `s3` | `bucket`, `region`, `access_key_env`, `secret_key_env` | `endpoint`, `prefix` |
+| `azure_blob` | `account`, `container`, `credential_env` | `endpoint`, `prefix` |
+| `gcs` | `bucket`, `project_id`, `credential_env` | `endpoint`, `prefix` |
+| `local` | None | |
+
+Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2. Keep credentials in Worker secrets. Enter only their variable names, including for Azure SAS or shared keys and GCS HMAC or service account credentials. Omit credentials and query strings from endpoints.
+
+Read `GET /api/storage/config` for the current `config`. PUT or POST to the same path replaces just the supplied sections. For example, to change the database and keep object storage unchanged, send
+
+```json
+{"database":{"provider":"d1","binding":"DB","database_id":"your-database-id"}}
+```
+
+POST that same body to `/api/storage/test` for offline validation, or send `{}` to check saved settings. Inspect `ok` and the per-field `checks`. The test makes no writes and requires no cloud credentials.

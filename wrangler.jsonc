@@ -1,10 +1,19 @@
 {
-  "name": "foreman-team",
+  "name": "blasto-bots",
   "main": "src/index.ts",
   // Configure the owner in the GUI immediately after deployment. FOREMAN_URL pins the backend.
   // Optional secret FOREMAN_API_TOKEN authenticates outbound calls to Blasto Core.
   // Optional Workers AI phrasing for Setup. Leave commented to use built-in prompts.
   // "ai": { "binding": "AI" },
+  // Optional Cloudflare R2 bucket for durable bot icons, attachments, and snapshots.
+  // Use BUCKET for the optional Setup binding and R2_BUCKET for runtime writes.
+  // "r2_buckets": [
+  //   { "binding": "R2_BUCKET", "bucket_name": "blastoinc-bots" },
+  //   { "binding": "BUCKET", "bucket_name": "bots" }
+  // ],
+  // Optional VIBE_URL and secret VIBE_API_TOKEN connect a remote Vibe service.
+  // "d1_databases": [{ "binding": "DB", "database_name": "bots", "database_id": "<database-id>" }],
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
   "compatibility_date": "2026-05-01",
   "durable_objects": { "bindings": [{ "name": "BOTS", "class_name": "BotsDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotsDO"] }]

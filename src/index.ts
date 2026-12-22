@@ -9,7 +9,7 @@ interface Env extends Config {
 export class BotsDO extends DurableObject<Env> {
   app = new App(this.ctx.storage.kv, this.env, (at) => this.ctx.storage.setAlarm(at))
   async fetch(request: Request) {
-    return await gate(request, this.ctx.storage.kv) ?? this.app.fetch(request)
+    return await gate(request, this.ctx.storage.kv, fetch, this.env, task => this.ctx.waitUntil(task)) ?? this.app.fetch(request)
   }
   alarm() {
     return this.app.alarm()

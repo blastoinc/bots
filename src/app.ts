@@ -1,9 +1,12 @@
+import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
 
-export interface Config {
+export interface Config extends EmailConfig {
+  CORE_URL?: string
+  VIBE_URL?: string
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
@@ -80,10 +83,90 @@ export class App {
     return msg
   }
 
+  private async setupAndEmail(req: Request, path: string) {
+    const method = req.method
+    const owner = this.db.get<{ email?: string; verified?: boolean }>("owner")
+    const email = owner?.email
+    const configured = !!this.env.EMAIL
+    const identity = JSON.stringify([sender(this.env), email])
+    const tested = configured && this.db.get("emailTest") === identity
+    if (method === "GET" && path === "/api/email/status")
+      return json({ configured, tested, ...sender(this.env), email, verified: !!owner?.verified })
+    if (method === "POST" && path === "/api/email/test") {
+      check(email, "Add an owner email in Security first")
+      const delivery = await send(this.env, email, "notification", "Your Blasto Bots test email arrived.")
+      if (delivery === "sent") this.db.put("emailTest", identity)
+      else this.db.delete("emailTest")
+      return json({ ok: delivery !== "failed", delivery })
+    }
+    if (method === "POST" && path === "/api/invites") {
+      const to = address((await req.json<{ email?: string }>())?.email)
+      check(to, "Invalid recipient")
+      const delivery = await send(this.env, to, "invite",
+        "You’re invited to visit " + new URL(req.url).origin + ". Contact the owner for access.")
+      return json({ ok: delivery !== "failed", delivery })
+    }
+    if (path === "/api/notifications/email/preferences") {
+      const prefs = preferences(this.db)
+      if (method === "GET") return json(prefs)
+      if (method === "PUT") {
+        const updates = await req.json<Record<string, unknown>>()
+        check(updates && typeof updates === "object" && !Array.isArray(updates))
+        for (const key of Object.keys(notices) as (keyof typeof notices)[]) {
+          const value = updates[key]
+          if (value === undefined) continue
+          check(typeof value === "boolean")
+          prefs[key] = value
+        }
+        this.db.put("preferences", prefs)
+        return json(prefs)
+      }
+    }
+    if ((method === "GET" && path === "/api/setup/walkthrough") ||
+        (method === "POST" && path === "/api/setup/walkthrough/progress")) {
+      const update = method === "POST" ? await req.json<Record<string, unknown>>() : {}
+      check(update && typeof update === "object" && !Array.isArray(update))
+      const progress = this.db.get<{ dismissed: boolean; mobile: boolean }>("walkthrough") ??
+        { dismissed: false, mobile: false }
+      for (const key of ["dismissed", "mobile"] as const) {
+        const value = update[key]
+        if (value === undefined) continue
+        check(typeof value === "boolean")
+        progress[key] = value
+      }
+      if (method === "POST") this.db.put("walkthrough", progress)
+      const settings = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
+      let connected = false
+      if (settings.foreman_url && settings.foreman_token) {
+        try {
+          const result = await foreman<{ config?: { providers?: object } }>(settings, "/api/config", undefined, 5000)
+          connected = !!Object.keys(result.config?.providers ?? {}).length
+        } catch { /* Keep setup available while the backend is offline. */ }
+      }
+      const core = this.env.CORE_URL, vibe = this.env.VIBE_URL
+      return json({
+        api_version: "1", capabilities: ["setup_walkthrough", "email_preferences", "email_test", "email_verification", "password_reset", "invites"],
+        ...progress, configured, tested,
+        steps: [
+          { id: "owner", label: "Owner account and authentication", status: owner ? "complete" : "pending" },
+          { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" },
+          { id: "email", label: "Cloudflare Email Sending · test acceptance", status: tested ? "complete" : configured ? "pending" : "optional" },
+          { id: "worker", label: "Worker and provider · connect in #setup", status: connected ? "complete" : "pending" },
+          { id: "services", label: "Blasto Core and Blasto Vibe URLs", status: core && vibe && validUrl(core) && validUrl(vibe) ? "complete" : core || vibe ? "pending" : "optional" },
+          { id: "mobile", label: "Mobile pairing · owner confirmation", status: progress.mobile ? "complete" : "optional" },
+        ],
+      })
+    }
+    return json({ error: "Not found" }, { status: 404 })
+  }
+
   async fetch(req: Request) {
     try {
       const method = req.method
-      const match = new URL(req.url).pathname.match(
+      const path = new URL(req.url).pathname
+      if (/^\/api\/(setup\/walkthrough|email|notifications\/email|invites)(\/|$)/.test(path))
+        return await this.setupAndEmail(req, path)
+      const match = path.match(
         /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
@@ -118,6 +201,7 @@ export class App {
           const { foreman_token, ...summary } = s
           return json({
             onboarding: view(setup()),
+            walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots,
             rooms,
             settings: {
@@ -148,7 +232,7 @@ export class App {
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
-          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
+          check(!this.env.FOREMAN_API_TOKEN, "Pin the Blasto Core URL alongside the admin token")
           check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
         }
         this.settingUp = true
@@ -187,7 +271,7 @@ export class App {
         check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
         check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
-          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
+          check(!this.env.FOREMAN_API_TOKEN, "Pin the Blasto Core URL alongside the admin token")
           if (!d.foreman_token) settings.foreman_token = ""
         }
         check(
@@ -209,7 +293,7 @@ export class App {
         const msg = this.add(id, text, "user", "You")
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.")
         else {
           this.db.put("work/" + id, work)
           const response = save(msg)
@@ -296,7 +380,7 @@ export class App {
     }
   }
 
-  // One HTTP request per alarm. Persist the job ID between polls and across evictions.
+  // Persist the job ID between polls and across evictions.
   async alarm() {
     const pending = () =>
       Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
@@ -308,20 +392,24 @@ export class App {
     const team = this.db.get<Team>("team")!
     const s = this.settings(team.settings)
     const bot = team.bots.find((b) => b.id === turn.bot)
+    let notice: keyof typeof notices | undefined
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
         const body = payload(bot, team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
-        const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
+        check(remaining > 0, "Blasto Core timed out.")
+        const job = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
+        if (job.status === "needs_human" || job.human_question) notice = "human_needed"
+        const report = answer(job)
         if (report !== null) {
+          notice = job.status === "review" || /planning worksheet.*awaiting input/i.test(report) ? "human_needed" : "bot_activity"
           turns.shift()
           const { visible, sends } = parseDirectives(
             redact(report, s.foreman_token),
@@ -338,6 +426,7 @@ export class App {
         }
       }
     } catch (e) {
+      notice ??= "worker_health"
       turns.shift()
       this.add(thread, errorText(e, s.foreman_token), "system", "System", turn.hop)
     }
@@ -347,5 +436,6 @@ export class App {
     } else this.db.delete("work/" + thread)
     const next = pending()
     if (next) await this.schedule(next.due)
+    if (notice) await notify(this.db, this.env, notice)
   }
 }

@@ -1,8 +1,10 @@
-# foreman-team
+# Blasto Bots
+
+Start with the [setup walkthrough and architecture guide](docs/SETUP.md) for deployment, mobile pairing and Cloudflare Email Sending.
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
 
-**Agent Foreman** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Foreman machine.
+**Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
 
 ## Deploy to Cloudflare
 
@@ -12,31 +14,24 @@ Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run
 npm run deploy:cloudflare
 ```
 
-**Open the printed Foreman Team URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
+**Open the printed Blasto Bots URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
-The script checks your Cloudflare login and existing Worker secrets. Supply both `FOREMAN_URL` and `FOREMAN_API_TOKEN` in the environment or follow the prompts. The flags `--foreman-url` and `--foreman-token` also work, but command arguments may appear in shell history. Without an existing backend, the script clones `blasto333/agent-foreman`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
-
-```sh
-npm run deploy:cloudflare -- --dry-run
-npm run deploy:cloudflare -- --foreman-path ../agent-foreman
-```
-
-The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in the ignored `.foreman-team-deploy.json` (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
+The script checks your Cloudflare login and existing Worker secrets. Supply both backend variables shown in `.dev.vars.example` in the environment or follow the prompts. If you have no backend yet, the script can deploy one using workers.dev URLs. Review the plan with `npm run deploy:cloudflare -- --dry-run`. Back up any generated credentials in the private file printed by the script. Repeat runs preserve existing secrets unless you pass `--overwrite`.
 
 ## Setup chat
 
 After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
 
-1. Enter the Agent Foreman URL and admin token, or select **Verify** for an existing connection. Worker settings `FOREMAN_URL` and `FOREMAN_API_TOKEN` take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
+1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Worker URL and token overrides take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
 2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
-3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Foreman's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Foreman accepted the configuration. It does not test model access.
+3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
 4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
 
-Set credentials on the machine running the Foreman agent. Never paste provider keys into chat. OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY` with Claude CLI, xAI Grok uses `XAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
+Set credentials on the machine running the Blasto Core agent. Never paste provider keys into chat. OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY` with Claude CLI, xAI Grok uses `XAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
 
-**Settings** shows onboarding status. **Re-run Setup Chat** starts a fresh conversation and retains saved configuration. **Re-sync to Agent Foreman** reapplies saved choices after a backend reset while preserving unrelated configuration. Neither action reopens owner registration.
+**Settings** shows onboarding status. **Re-run Setup Chat** starts a fresh conversation and retains saved configuration. **Re-sync to Blasto Core** reapplies saved choices after a backend reset while preserving unrelated configuration. Neither action reopens owner registration.
 
-For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wrangler.jsonc`. Only built-in instructions go to Workers AI. The steps and buttons are deterministic, and built-in prompts work when the binding is absent or fails. This binding is independent of the Foreman task provider.
+For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wrangler.jsonc`. Only built-in instructions go to Workers AI. The steps and buttons are deterministic, and built-in prompts work when the binding is absent or fails. This binding is independent of the Blasto Core task provider.
 
 ## Sign in and manage security
 
@@ -45,7 +40,7 @@ Open **Security** in the sidebar. All sign-in methods grant full owner access.
 - **Owner** changes the username or password after checking the current password. Credentials use salted PBKDF2-SHA256. Saving signs out other browser sessions. Signed session cookies expire after 30 days. **Sign out** revokes the current cookie.
 - **GitHub** shows the callback URL (`https://<your-host>/auth/github/callback`). Register it in a GitHub OAuth app and save the client ID, client secret and one allowed GitHub username. The login page then offers **Sign in with GitHub**. The saved secret stays in the Durable Object.
 - **Cloudflare Access** accepts a team domain such as `myteam.cloudflareaccess.com`, the application's AUD tag and one allowed email. Configure the Access application in Cloudflare first. The Worker verifies the assertion header or Access cookie on each request. A valid Access session can sign you straight back in after local sign-out. Sign out of Access separately. Either provider can be disabled in Security.
-- **API key** generates, rotates or revokes a script credential. Copy it immediately into a secret store. Only its SHA-256 hash is retained. Rotation invalidates the previous key. The Agent Foreman admin token is exclusively for outbound calls.
+- **API key** generates, rotates or revokes a script credential. Copy it immediately into a secret store. Only its SHA-256 hash is retained. Rotation invalidates the previous key. The Blasto Core admin token is exclusively for outbound calls.
 
 ```sh
 curl -H "Authorization: Bearer $TEAM_API_KEY" https://your-worker.example.com/api/state
@@ -60,7 +55,7 @@ Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm in
 ```sh
 npm ci
 cp .dev.vars.example .dev.vars
-# Set or remove both optional Agent Foreman values.
+# Set or remove both optional Blasto Core values.
 npm run dev
 ```
 
@@ -72,9 +67,9 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 
 ## Configuration and deployment
 
-For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put FOREMAN_URL` and `npx wrangler secret put FOREMAN_API_TOKEN`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
+For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and model are prompt hints since this Foreman version ignores those fields. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and model are prompt hints since this Blasto Core version ignores those fields. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
 ## API
 
@@ -89,7 +84,8 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | POST | `/bots/:id/files` | Add a file with `name` and `content` |
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
 | GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` |
-| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, or `poll_timeout_s` |
-| GET | `/foreman/test` | Check Foreman's `/api/state` with saved credentials |
+| PUT | `/settings` | Update connection settings, project, submission path, hop limit or poll timeout |
+| GET | `/setup/walkthrough` | Check configuration and discover optional capabilities |
+| POST | `/setup/walkthrough/progress` | Update walkthrough dismissal or mobile confirmation |
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.

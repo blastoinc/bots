@@ -173,7 +173,7 @@ test("alarm polls real job shape, dispatches handoff, rejects self and unknown, 
   assert.equal(messages[4].hop, 1)
   assert.match(messages[5].text, /hop limit/)
 })
-test("Foreman errors become system messages", async (t) => {
+test("Blasto Core errors become system messages", async (t) => {
   const { api, step } = setup(env)
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }))
   const dm = "threads/chief/messages"
@@ -205,7 +205,7 @@ const { gate } = await import("../src/auth.ts")
 const owner = { username: "owner", password: "test password" }
 const cookie = response => response.headers.getSetCookie().at(-1).split(";")[0]
 
-function auth(http = async () => { throw Error("Unexpected fetch") }) {
+function auth(http = async () => { throw Error("Unexpected fetch") }, config = env) {
   const map = new Map()
   let writes = 0
   const db = {
@@ -213,11 +213,11 @@ function auth(http = async () => { throw Error("Unexpected fetch") }) {
     put(key, value) { writes++; map.set(key, structuredClone(value)) },
     delete(key) { writes++; map.delete(key) },
   }
-  const app = new App(db, env, async () => { writes++ })
+  const app = new App(db, config, async () => { writes++ })
   async function request(path, method = "GET", data, headers = {}) {
     const before = writes
     const req = new Request("https://local" + path, { method, headers, body: JSON.stringify(data) })
-    const res = await gate(req, db, http) ?? await app.fetch(req)
+    const res = await gate(req, db, http, config) ?? await app.fetch(req)
     if (method === "GET") assert.equal(writes, before, path)
     return res
   }
@@ -267,7 +267,7 @@ test("login, credential rotation and logout invalidate old cookies", async () =>
   assert.equal(await state(other), 200)
 })
 
-test("API keys are hashed, rotatable, revocable and independent of Agent Foreman", async () => {
+test("API keys are hashed, rotatable, revocable and independent of Blasto Core", async () => {
   const { request, create, db } = auth()
   const headers = await create()
   const use = async key => (await request("/api/state", "GET", undefined, { Authorization: "Bearer " + key })).status
@@ -439,7 +439,7 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   assert.equal(calls.length, 1)
 })
 
-test("Setup maps multiple providers to Foreman options and keeps existing CLI settings", async t => {
+test("Setup maps multiple providers to Blasto Core options and keeps existing CLI settings", async t => {
   const { reply, calls, read } = concierge(t, env)
   for (const value of ["Verify", "Skip", "Skip"]) await reply(value)
   for (const [choice, endpoint] of [
@@ -467,7 +467,7 @@ test("Setup stays at the masked token step on verification failure without echoi
   const before = await api()
   assert.equal(before.onboarding.step, "token")
   await assert.rejects(api("onboarding", "POST", { revision: 0, token }), error => {
-    assert.match(error.message, /Agent Foreman request failed/)
+    assert.match(error.message, /Blasto Core request failed/)
     return !error.message.includes(token)
   })
   assert.deepEqual(await api(), before)
@@ -488,4 +488,151 @@ test("Setup requires a model and successful config sync before team confirmation
   await assert.rejects(reply("gpt-4o-mini"), /request failed/)
   assert.deepEqual(await read(), model)
   assert.deepEqual(db.get("onboarding").providers, {})
+})
+
+const { send, template, outbox, notify } = await import("../src/email.ts")
+const email = "owner@example.com"
+const code = mail => mail.text.match(/[a-f0-9]{64}/)[0]
+
+test("branded multipart templates escape markup and support binding and outbox", async () => {
+  for (const kind of ["welcome_signup","email_verification","password_reset","security_alert","invite","notification"]) {
+    const mail = template(kind, "<b>&")
+    assert.match(mail.text, /Blasto Bots.*\n\n<b>&/)
+    assert.match(mail.html, /Blasto Bots.*&lt;b&gt;&amp;/)
+  }
+  assert.equal(await send({}, email, "notification", "hello"), "outbox")
+  assert.equal(outbox.at(-1).to, email)
+  assert.equal(await send({ EMAIL: { send() { throw Error() } } }, email, "notification", "hello"), "failed")
+})
+
+test("verification and recovery use expiring single-use codes, throttle and revoke sessions", async () => {
+  const { request, db } = auth()
+  const headers = { Cookie: cookie(await request("/api/setup", "POST", { ...owner, email })) }
+  const post = (path, body, auth) => request("/api/auth/" + path, "POST", body, auth)
+  const forgot = async value => {
+    const res = await post("forgot-password", { email: value })
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { ok: true })
+  }
+  assert.match(outbox.at(-2).subject, /Welcome/)
+  const first = code(outbox.at(-1))
+  await forgot(email)
+  assert.equal(code(outbox.at(-1)), first)
+  assert.equal((await post("verify-email/request", {})).status, 401)
+  await post("verify-email/request", {}, headers)
+  const verify = token => post("verify-email/confirm", { token })
+  const token = code(outbox.at(-1))
+  assert.equal((await verify(first)).status, 400)
+  assert.equal((await verify(token)).status, 200)
+  assert.equal((await verify(token)).status, 400)
+  await forgot("unknown@example.com")
+  assert.equal(code(outbox.at(-1)), token)
+  await forgot(email)
+  const expired = code(outbox.at(-1))
+  const saved = db.get("password_reset")
+  assert.equal(saved.hash.length, 64)
+  assert.notEqual(saved.hash, expired)
+  assert.ok(Math.abs(saved.expires - Date.now() - 1800000) < 2000)
+  db.put("password_reset", { ...saved, expires: Date.now() })
+  const password = "changed password"
+  const reset = token => post("reset-password", { token, password })
+  assert.equal((await reset(expired)).status, 400)
+  await forgot(email)
+  await forgot(email)
+  const active = code(outbox.at(-1))
+  await forgot(email)
+  assert.equal(code(outbox.at(-1)), active)
+  assert.deepEqual((await Promise.all([reset(active), reset(active)])).map(r => r.status).sort(), [200,400])
+  assert.match(outbox.at(-1).subject, /Security alert/)
+  assert.equal((await request("/api/state", "GET", undefined, headers)).status, 401)
+  assert.equal((await request("/api/login", "POST", owner)).status, 401)
+  assert.equal((await request("/api/login", "POST", { ...owner, password })).status, 200)
+})
+
+test("walkthrough detects provider, companion config and successful admin test, preferences control notifications", async t => {
+  const sent = []
+  const config = { ...env, EMAIL: { async send(mail) { sent.push(mail) } }, EMAIL_REPLY_TO: email,
+    CORE_URL: "https://core.blasto.dev", VIBE_URL: "https://vibe.blasto.dev" }
+  t.mock.method(globalThis, "fetch", async () => Response.json({config:{providers:{openai:{}}}}))
+  const { request, db } = auth(undefined, config)
+  const headers = { Cookie: cookie(await request("/api/setup", "POST", { ...owner, email })) }
+  const api = async (path, method = "GET", body) => {
+    const result = await request("/api/" + path, method, body, headers)
+    assert.equal(result.status, 200)
+    return result.json()
+  }
+  await api("auth/verify-email/confirm", "POST", { token: code(sent.at(-1)) })
+  assert.equal((await request("/api/email/status")).status, 401)
+  assert.equal((await request("/api/email/test","POST",{})).status, 401)
+  const path = "setup/walkthrough"
+  const w = await api(path)
+  assert.ok(w.api_version && w.capabilities.includes("email_test"))
+  assert.deepEqual(w.steps.map(x=>x.status), ["complete","complete","pending","complete","complete","optional"])
+  assert.equal((await api("email/test","POST",{})).delivery, "sent")
+  assert.equal((await api("email/status")).tested, true)
+  assert.deepEqual(sent.at(-1).from, { email: "bots@blasto.dev", name: "Blasto Bots" })
+  assert.equal(sent.at(-1).replyTo, email)
+  assert.ok(sent.at(-1).html && sent.at(-1).text)
+  const updated = await api(path+"/progress","POST",{dismissed:true,mobile:true})
+  assert.ok(updated.steps.every(x=>x.status==="complete"))
+  assert.equal((await api(path)).dismissed,true)
+  const prefs = "notifications/email/preferences"
+  await api(prefs,"PUT",{human_needed:false,bot_activity:true,security_alert:false,password_reset:false})
+  assert.deepEqual(await api(prefs), { human_needed:false, bot_activity:true, worker_health:true, security_alert:true, password_reset:true })
+  const before = sent.length
+  await notify(db, config, "human_needed")
+  assert.equal(sent.length, before)
+  await notify(db, config, "bot_activity")
+  assert.match(sent.at(-1).text,/milestone/)
+  await api("invites","POST",{ email:"guest@example.com" })
+  assert.equal(sent.at(-1).to,"guest@example.com")
+  await api("security/owner","PUT",{ username:owner.username,current:owner.password,password:"new password" })
+  assert.match(sent.at(-1).subject,/Security alert/)
+})
+
+test("generated login, signup and workspace scripts parse", async () => {
+  const { html, loginPage } = await import("../src/ui.ts")
+  for (const page of [html, loginPage(true,false), loginPage(false,true)])
+    new Function(page.split("<script>")[1].split("</script>")[0])
+})
+
+test("task alarms notify a verified owner without forwarding private job data", async t => {
+  let now = 5000
+  t.mock.method(Date, "now", () => now)
+  const sent = []
+  const { api, step, db } = setup({ ...env, EMAIL: { async send(mail) { sent.push(mail) } } })
+  db.put("owner", { email, verified: true })
+  let result
+  t.mock.method(globalThis, "fetch", async url =>
+    Response.json(url.pathname.includes("/jobs/") ? result : { task_ids: ["job"] }))
+  async function task(job) {
+    result = job
+    await api("threads/chief/messages", "POST", { text: "private instructions" })
+    await step()
+    now += 2000
+    await step()
+  }
+  await task({ status: "completed", report: "private result" })
+  assert.equal(sent.length, 0)
+  await api("notifications/email/preferences", "PUT", { bot_activity: true })
+  await task({ status: "completed", report: "private result" })
+  await task({ status: "needs_human", human_question: { question: "private question" } })
+  await task({ status: "failed", error: "private error" })
+  assert.equal(sent.length, 3)
+  assert.match(sent[0].text, /milestone/)
+  assert.match(sent[1].text, /Planning Worksheet/)
+  assert.match(sent[2].text, /Worker health/)
+  assert.ok(!JSON.stringify(sent).includes("private"))
+})
+
+test("adding email to a legacy owner keeps outbox checks distinct from a live binding", async () => {
+  const { create, request } = auth(undefined, {})
+  const session = await create()
+  const result = await request("/api/security/owner", "PUT", { username: owner.username, current: owner.password, email }, session)
+  const headers = { Cookie: cookie(result) }
+  const res = await request("/api/email/test", "POST", {}, headers)
+  assert.equal((await res.json()).delivery, "outbox")
+  const w = await (await request("/api/setup/walkthrough", "GET", undefined, headers)).json()
+  assert.equal(w.tested, false)
+  assert.deepEqual(w.steps.map(x => x.status), ["complete", "complete", "optional", "pending", "optional", "optional"])
 })

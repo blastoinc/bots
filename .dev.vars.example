@@ -1,2 +1,12 @@
-FOREMAN_URL="https://your-agent-foreman.example.com"
-FOREMAN_API_TOKEN="replace-with-your-agent-foreman-token"
+FOREMAN_URL="https://your-core.example.com"
+FOREMAN_API_TOKEN="replace-with-your-core-token"
+
+# Optional Worker sender overrides. Native EMAIL needs no REST API credentials.
+# EMAIL_FROM="bots@blasto.dev"
+# EMAIL_FROM_NAME="Blasto Bots"
+# EMAIL_REPLY_TO="support@blasto.dev"
+# Local only! Prints sensitive codes when EMAIL is absent.
+# DEV_OUTBOX="true"
+# Optional companion service addresses
+# CORE_URL="https://core.blasto.dev"
+# VIBE_URL="https://vibe.blasto.dev"

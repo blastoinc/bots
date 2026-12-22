@@ -5,6 +5,9 @@ import {
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { API_VERSION, ApiError, type Raw, capabilities, coreClient, notFound } from "./core-client.ts"
+import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
+import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
 import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
@@ -55,6 +58,7 @@ function errorText(e: unknown, token = "") {
 
 export class App {
   private settingUp = false
+  private browsers = new Browsers()
 
   constructor(
     private db: SyncKvStorage,
@@ -162,7 +166,65 @@ export class App {
     return msg
   }
 
+  // Responses are { ok, api_version, ...fields } or { ok, api_version, error: { code, message } }.
+  private async versioned(req: Request, [, resource, botId, id, sub]: RegExpMatchArray) {
+    const team = this.db.get<Team>("team")
+    const s = this.settings(team?.settings ?? defaults)
+    const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
+    try {
+      const core = coreClient(s)
+      const { browsers } = this
+      const route = req.method + " " + (resource ?? sub ?? (id ? "session" : "sessions"))
+      if (route === "GET health") return reply({ service: "bots", capabilities })
+      if (route === "GET workers") return reply({ capabilities, ...(await fleet(core)) })
+      if (route === "GET capabilities") {
+        const remote = await core?.capabilities().catch(() => null)
+        // Cores without discovery still count as connected when their state route answers.
+        const connected = !!remote || (!!core && (await foreman(s, "/api/state").then(() => true, () => false)))
+        return reply({ service: "bots", capabilities, core_connected: connected, core: remote ?? null })
+      }
+
+      const bots = team?.bots ?? starters().bots
+      if (botId && !bots.some((b) => b.id === botId)) throw notFound("Bot")
+      if (botId && id && (await browsers.get(core, id)).bot_id !== botId) throw notFound("Browser session")
+      const body = req.method === "POST" ? await req.text() : ""
+      const d: Raw = body ? JSON.parse(body) : {}
+      check(d && typeof d === "object" && !Array.isArray(d))
+      switch (route) {
+        case "GET sessions": {
+          const sessions = await browsers.list(core)
+          return reply({ sessions: botId ? sessions.filter((x) => x.bot_id === botId) : sessions })
+        }
+        case "POST sessions": {
+          const owner = botId ?? d.bot_id ?? null
+          if (owner !== null && !bots.some((b) => b.id === owner)) throw notFound("Bot")
+          return reply({ session: await browsers.create(core, parseSession(d, owner)) })
+        }
+        case "GET session":
+          return reply({ session: await browsers.get(core, id) })
+        case "DELETE session":
+          await browsers.remove(core, id)
+          return reply({})
+        case "POST control":
+          return reply({ session: await browsers.control(core, id, parseController(d.controller)) })
+        case "POST action":
+          return reply(await browsers.act(core, id, parseController(d.actor ?? "ai"), parseAction(d)))
+        case "GET stream":
+          return reply(await browsers.stream(core, id))
+      }
+      throw notFound()
+    } catch (e) {
+      const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
+      const error = { code, message: errorText(e, s.foreman_token) }
+      return json({ ok: false, api_version: API_VERSION, error }, { status })
+    }
+  }
+
   async fetch(req: Request) {
+    const versioned = new URL(req.url).pathname.match(
+      /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
+    )
+    if (versioned) return this.versioned(req, versioned)
     try {
       const method = req.method
       const { pathname, searchParams } = new URL(req.url)
@@ -373,7 +435,7 @@ export class App {
         }
         if (!s.foreman_url)
           this.add(
-            id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.",
+            id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.",
             "system", "System", 0, undefined, { parent_id: parent?.id },
           )
         else {
@@ -506,12 +568,12 @@ export class App {
         const body = payload(bot, team.bots, this.messages(thread, parent ? 79 : 80, parent?.id), work)
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, "Blasto Core timed out.")
         const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
         const report = answer(result)
         if (report !== null) {
@@ -519,7 +581,7 @@ export class App {
           const { visible, sends } = parseDirectives(
             redact(report, s.foreman_token),
           )
-          // Prefer the model Foreman reports over the requested one.
+          // Prefer the model Blasto Core reports over the requested one.
           const used = typeof result.model === "string" && result.model ? result.model : work.model
           const extra: Partial<Message> = {
             ...scope,

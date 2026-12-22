@@ -156,7 +156,7 @@ test("model catalog always has family and speed, including configured models", a
   assert.equal(state.bots[0].active_model.model, "house-model")
 })
 
-test("chat model overrides reach Foreman while auto keeps the existing payload", async (t) => {
+test("chat model overrides reach Blasto Core while auto keeps the existing payload", async (t) => {
   let reported
   const { api, rejects, finish, tasks } = setup(t, () => ({ status: "completed", report: "Done", model: reported }))
   const path = "threads/engineer/messages"

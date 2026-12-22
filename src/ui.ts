@@ -1,0 +1,251 @@
+export const html = String.raw`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foreman Team</title>
+<style>
+:root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
+:root.dark{color-scheme:dark;--bg:#1f1e1d;--card:#282725;--ink:#eeeae3;--muted:#b2aba1;--line:#45413d;--accent:#f29a75;--blue:#a0cafa;--good:#70dbab;--bad:#ff9393}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui;overflow-wrap:anywhere}
+header,.row,main,form,.stack{display:flex;gap:10px}
+header,.row{align-items:center}
+header{height:65px;padding:0 20px;border-bottom:1px solid var(--line)}
+header,nav,aside,dialog,.bubble,button,input,textarea,select{background:var(--card);color:inherit}
+strong,h2{font-size:18px;margin:0 auto 0 0}
+main{height:calc(100dvh - 65px);gap:0}
+nav,aside{padding:18px;width:235px;overflow:auto;border-right:1px solid var(--line)}
+aside{width:min(360px,36%);border-left:1px solid var(--line)}
+.stack,form{flex-direction:column}
+button,input,textarea,select,dialog,.bubble{border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;min-width:0}
+button{cursor:pointer;white-space:nowrap;flex-shrink:0}
+button:hover,.selected,a,.thinking{color:var(--accent);border-color:var(--accent)}
+.primary{background:#ac4628;color:white;border-color:transparent}
+.primary:hover{color:white;filter:brightness(1.12)}
+:disabled{opacity:.6;cursor:default}
+input:not([type=checkbox]),textarea,select{width:100%}
+textarea{resize:vertical}
+nav button{width:100%;text-align:left;margin:2px 0}
+nav button:not(.selected){border-color:transparent}
+small,label,.note,p{color:var(--muted);font-size:13px}
+label input,label textarea,label select{color:var(--ink);font-size:15px}
+small{display:block}
+section{flex:1;min-width:0;padding:20px max(16px,4vw)}
+#log{flex:1;overflow:auto;padding:12px 0}
+.bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap}
+.user{margin-left:auto;background:var(--ink);color:var(--card)}
+.badge{display:inline-block;background:var(--bg);padding:2px 9px;border-radius:20px;color:var(--blue)}
+.handoff{border-left:3px solid var(--blue)}
+.note{margin:14px 0;text-align:center}
+dialog{width:min(460px,94vw);padding:22px}
+dialog::backdrop{background:#14110d88}
+#menu,[hidden]{display:none!important}
+#error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
+#error:empty{display:none}
+@media(max-width:760px){
+#menu{display:block!important}
+nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
+nav{left:0;right:auto;display:none}nav.open{display:block}
+section,header{padding:12px}button{padding:8px}}
+</style>
+<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button></header>
+<main>
+<nav id="nav"></nav>
+<section class="stack">
+<div class="row"><h2 id="title"></h2><button id="edit" hidden></button></div>
+<div id="log"></div>
+<div id="thinking" class="thinking" hidden>Thinking…</div>
+<form id="composer" hidden><div class="row">
+<textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
+</div></form>
+</section>
+<aside hidden id="panel"></aside>
+</main>
+<dialog id="modal"></dialog><div id="error" role="alert"></div>
+<script>
+const $=id=>document.getElementById(id)
+const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+let state,current,room,timer,version=0,last='',errorTimer
+function theme(dark){
+  document.documentElement.classList.toggle('dark',dark)
+  $('theme').textContent=dark?'Light mode':'Dark mode'
+}
+theme(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))
+$('theme').onclick=()=>{
+  const dark=!document.documentElement.classList.contains('dark')
+  localStorage.theme=dark?'dark':'light'
+  theme(dark)
+}
+$('menu').onclick=()=>$('nav').classList.toggle('open')
+window.onunhandledrejection=e=>{
+  const out=$('modal').open?$('notice'):$('error')
+  out.textContent=e.reason.message
+  clearTimeout(errorTimer)
+  errorTimer=setTimeout(()=>out.textContent='',5000)
+}
+async function api(path,method='GET',data){
+  const res=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const result=await res.json()
+  if(!res.ok)throw Error(result.error||res.status)
+  return result
+}
+async function load(id=current?.id){
+  state=await api('state')
+  $('nav').innerHTML=['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
+    '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button>'
+  $('newbots').onclick=()=>inspect()
+  $('newrooms').onclick=()=>editRoom()
+  $('settings').onclick=settings
+  $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
+  select(id||state.bots[0]?.id)
+}
+function select(id){
+  clearTimeout(timer)
+  version++
+  last=''
+  const changed=current?.id!==id
+  current=[...state.bots,...state.rooms].find(x=>x.id===id)
+  room=current?.members
+  $('nav').classList.remove('open')
+  $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
+  $('panel').hidden=true
+  $('edit').hidden=$('composer').hidden=!current
+  if(changed)$('draft').value=''
+  $('log').textContent=''
+  $('thinking').hidden=true
+  $('title').textContent=current?.name||'Build your team'
+  if(!current){
+    $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('start').onclick=settings
+    return
+  }
+  $('send').disabled=true
+  $('edit').textContent=room?'Edit room':'Bot inspector'
+  $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
+  $('draft').placeholder=room?'Mention @'+(state.bots.find(b=>room.includes(b.id))?.name||'bot')+' or message everyone':'Message '+current.name
+  poll(++version)
+}
+function thread(){return 'threads/'+current.id+'/messages'}
+async function poll(v){
+  try{
+    const {messages,thinking}=await api(thread())
+    if(v!==version)return
+    $('thinking').hidden=!thinking
+    $('send').disabled=thinking
+    const key=messages.at(-1)?.id||'empty'
+    if(last===key)return
+    last=key
+    $('log').innerHTML=messages.map(m=>{
+      if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
+      const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
+      return '<div class="bubble '+(m.to?'handoff':m.sender_type)+'"><b>'+label+'</b><div>'+esc(m.text)+'</div></div>'
+    }).join('')||'<p>'+(room?'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
+    $('log').scrollTop=$('log').scrollHeight
+  }finally{
+    if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
+  }
+}
+$('draft').onkeydown=e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault()
+    if(!$('send').disabled)$('composer').requestSubmit()
+  }
+}
+$('composer').onsubmit=async e=>{
+  e.preventDefault()
+  const text=$('draft').value.trim()
+  if(!text||$('send').disabled)return
+  const v=++version
+  clearTimeout(timer)
+  $('send').disabled=true
+  try{
+    await api(thread(),'POST',{text})
+    if(v===version)$('draft').value=''
+  }finally{if(v===version)poll(v)}
+}
+function input(label,key,value='',type='text',extra=''){
+  return '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>'
+}
+function area(label,key,value,rows=5){
+  return '<label>'+label+'<textarea name="'+key+'" rows="'+rows+'">'+esc(value)+'</textarea></label>'
+}
+function editor(title,fields,submit,remove,panel=false){
+  $('nav').classList.remove('open')
+  const el=$(panel?'panel':'modal')
+  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="Close">×</button></div>'+fields+
+    '<div class="row"><button class="primary">Save</button>'+(remove?'<button type="button">Delete</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
+  const close=()=>panel?el.hidden=true:el.close()
+  const form=el.firstChild
+  form.querySelector('button').onclick=close
+  if(remove)form.querySelector('button.primary').nextSibling.onclick=async()=>{
+    if(confirm('Delete this item?')){await remove();close()}
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const data=new FormData(form)
+    await submit(Object.fromEntries(data),data)
+    close()
+  }
+  if(panel)el.hidden=false
+  else el.showModal()
+}
+function inspect(bot={}){
+  const r=bot.routing||{}
+  const path='bots/'+bot.id
+  editor(bot.id?'Bot inspector':'New bot',input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
+    area('System instructions · Markdown','system_instructions',bot.system_instructions)+
+    '<label>Difficulty<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option '+(x===r.difficulty?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'+
+    input('Provider','provider',r.provider)+input('Model hint','model',r.model),async d=>{
+      const {name,role,system_instructions,...routing}=d
+      const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing})
+      await load(saved.id)
+    },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
+  if(!bot.id)return
+  $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
+  for(const f of [...bot.files,{}]){
+    const button=document.createElement('button')
+    button.textContent=f.name||'+ Add file'
+    $('files').append(button)
+    button.onclick=()=>{
+      const url=path+'/files'+(f.id?'/'+f.id:'')
+      async function refresh(){
+        state=await api('state')
+        current=state.bots.find(b=>b.id===bot.id)
+        const form=$('panel').querySelector('form')
+        inspect(current)
+        $('panel').firstChild.replaceWith(form)
+      }
+      editor('Bot file',input('Filename','name',f.name,'text','required')+area('Content','content',f.content,12),
+        async d=>{await api(url,f.id?'PUT':'POST',d);await refresh()},
+        f.id?async()=>{await api(url,'DELETE');await refresh()}:null)
+    }
+  }
+}
+function editRoom(x={}){
+  const path='rooms/'+x.id
+  editor(x.id?'Edit room':'New room',input('Name','name',x.name,'text','required')+'<small>Members</small>'+
+    state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+esc(b.name)+'</label>').join('')+
+    (!state.bots.length?'<small>Save first, then edit to add starter bots.</small>':''),async(d,data)=>{
+      const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,members:data.getAll('members')})
+      await load(saved.id)
+    },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
+}
+function settings(){
+  const s=state.settings
+  editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
+    input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
+    input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
+    input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
+    (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
+    '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
+      if(!d.foreman_token)delete d.foreman_token
+      await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
+      await load()
+    })
+  $('test').onclick=async()=>{
+    const out=$('status')
+    out.textContent='Testing…'
+    out.textContent=(await api('foreman/test')).status
+  }
+}
+load()
+</script></html>`

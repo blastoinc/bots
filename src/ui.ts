@@ -1,6 +1,6 @@
 export const html = String.raw`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Foreman Team</title>
+<title>Blasto Bots</title>
 <style>
 :root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
 :root.dark{color-scheme:dark;--bg:#1f1e1d;--card:#282725;--ink:#eeeae3;--muted:#b2aba1;--line:#45413d;--accent:#f29a75;--blue:#a0cafa;--good:#70dbab;--bad:#ff9393}
@@ -36,6 +36,14 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .handoff{border-left:3px solid var(--blue)}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
+dialog.wide{width:min(670px,95vw)}
+.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.wide .row{flex-wrap:wrap}
+.wide .row select,.wide .row input:not([type=checkbox]){flex:1;min-width:120px}
+.wide button{white-space:normal}
+.wide progress{width:100%;accent-color:var(--accent)}
+.wide summary{cursor:pointer;color:var(--blue)}
+.wide legend{font-weight:600}
 dialog::backdrop{background:#14110d88}
 #menu,[hidden]{display:none!important}
 #error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
@@ -46,7 +54,7 @@ nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
+<header><button id="menu">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
@@ -94,16 +102,18 @@ async function api(path,method='GET',data){
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
   if(res.status===401)location.replace('/')
   const result=await res.json()
-  if(!res.ok)throw Error(result.error||res.status)
+  if(!res.ok)throw Error(result.error?.message||result.error||res.status)
   return result
 }
 async function load(id=current?.id){
   state=await api('state')
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
     '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="context">System Context</button><button id="plans">Planning Worksheets</button><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
+  $('context').onclick=()=>contextPanel()
+  $('plans').onclick=worksheets
   $('settings').onclick=settings
   $('security').onclick=security
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
@@ -132,7 +142,7 @@ function select(id){
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('log').innerHTML='<p>Connect Blasto Core in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
     $('start').onclick=settings
     return
   }
@@ -188,6 +198,21 @@ async function poll(v){
       const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
       return '<div class="bubble '+(m.to?'handoff':m.sender_type)+'"><b>'+label+'</b><div>'+esc(m.text)+'</div></div>'
     }).join('')||'<p>'+(room?'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
+    const pending=messages.slice(messages.findLastIndex(m=>m.sender_type==='user')+1)
+    for(const m of pending){
+      const q=m.human_question
+      if(!q)continue
+      const form=document.createElement('form')
+      form.innerHTML=choices(q)+'<button class="primary">Reply</button>'
+      form.onsubmit=async e=>{
+        e.preventDefault()
+        if(!$('send').disabled){
+          await api(thread(),'POST',{answer:readChoice(form,q)})
+          if(v===version){clearTimeout(timer);poll(v)}
+        }
+      }
+      $('log').children[messages.indexOf(m)].append(form)
+    }
     $('log').scrollTop=$('log').scrollHeight
   }finally{
     if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
@@ -332,15 +357,149 @@ async function security(){
     if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
   }
 }
+function workspace(title,body){
+  $('nav').classList.remove('open')
+  const modal=$('modal')
+  modal.classList.add('wide')
+  modal.onclose=()=>modal.classList.remove('wide')
+  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" aria-label="Close">×</button></div><small role="alert" id="notice"></small>'+body+'</div>'
+  $('dismiss').onclick=()=>modal.close()
+  if(!modal.open)modal.showModal()
+}
+const categories=['background','interest','preference','convention','project_learning','goal']
+function categorySelect(value,all=false){
+  return '<select name="category" aria-label="Category">'+(all?'<option value="">All categories</option>':'')+
+    categories.map(c=>'<option value="'+c+'" '+(value===c?'selected':'')+'>'+c.replace('_',' ')+'</option>').join('')+'</select>'
+}
+async function contextPanel(q='',category='',notice=''){
+  const path='context/system'
+  const data=await api(path+'?'+new URLSearchParams({q,category}))
+  const entry=e=>'<form class="entry"><div class="row">'+categorySelect(e.category||'preference')+
+    '<label><input name="pinned" type="checkbox" '+(e.pinned?'checked':'')+'> Pin</label></div>'+
+    '<textarea name="content" aria-label="Context" required placeholder="What should Blasto Bots remember?">'+esc(e.content)+'</textarea>'+
+    '<div class="row"><button class="primary">'+(e.id?'Save':'Add entry')+'</button>'+
+    (e.id?'<button type="button">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
+  workspace('System Context','<details><summary>Learning and peer settings</summary><form id="peers">'+
+    '<label><input type="checkbox" name="auto_learn" '+(data.auto_learn?'checked':'')+'> Automatically learn from chat and worksheets</label>'+
+    input('Blasto Core URL','core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
+    input('Blasto Bots URL','bots_url',data.peers.bots_url,'url')+
+    '<small>Sync shares all entries, including forgotten records, with the configured Blasto Core and Blasto Vibe servers.</small>'+
+    '<div class="row"><button>Save settings</button><button value="sync">Save and sync</button></div></form></details>'+
+    entry({})+'<form id="filters"><div class="row"><input name="q" placeholder="Search" value="'+esc(q)+'">'+categorySelect(category,true)+
+    '<button>Filter</button></div></form>'+data.entries.map(entry).join('')+(data.entries.length?'':'<small>No matching entries</small>'))
+  $('notice').textContent=notice
+  $('filters').onsubmit=e=>{
+    e.preventDefault()
+    const f=new FormData(e.target)
+    return contextPanel(f.get('q'),f.get('category'))
+  }
+  $('peers').onsubmit=async e=>{
+    e.preventDefault()
+    const f=new FormData(e.target)
+    await api(path+'/settings','PUT',{...Object.fromEntries(f),auto_learn:f.has('auto_learn')})
+    let message='Settings saved'
+    if(e.submitter?.value==='sync'){
+      const result=await api(path+'/sync','POST',{})
+      message='Merged '+result.merged_count+' entries'+(result.failed_peers.length?' · Failed to reach '+result.failed_peers.join(', '):'')
+    }
+    await contextPanel(q,category,message)
+  }
+  document.querySelectorAll('#modal .entry').forEach((form,i)=>{
+    const item=data.entries[i-1],url=item?path+'/'+encodeURIComponent(item.id):path+'/learn'
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      const f=new FormData(form)
+      const entry={...Object.fromEntries(f),pinned:f.has('pinned')}
+      await api(url,item?'PATCH':'POST',item?entry:{entry,explicit:true})
+      await contextPanel(q,category)
+    }
+    if(item)form.querySelector('button[type=button]').onclick=async()=>{
+      if(confirm('Forget this entry across synced services?')){
+        await api(url,'DELETE')
+        await contextPanel(q,category)
+      }
+    }
+  })
+}
+
+function choices(q,a={}){
+  const value=a.value??q.default_value
+  const options=q.options||[]
+  const selected=v=>value===undefined?options.some(o=>o.value===v&&o.recommended):[].concat(value).includes(v)
+  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' — '+esc(o.description):'')
+  let body=input('Answer','value',value)
+  if(q.input_type==='select')body='<select name="value" aria-label="Answer"><option value="">Choose…</option>'+
+    options.map(o=>'<option value="'+esc(o.value)+'" '+(selected(o.value)?'selected':'')+'>'+label(o)+'</option>').join('')+'</select>'
+  if(q.input_type==='multiselect')body=options.map(o=>'<label><input type="checkbox" name="value" value="'+esc(o.value)+'" '+
+    (selected(o.value)?'checked':'')+'> '+label(o)+'</label>').join('')
+  return body+(q.allow_custom?input('Custom answer','custom',a.custom):'')+input('Note (optional)','note',a.note)
+}
+function readChoice(el,q){
+  const values=Array.from(el.querySelectorAll('[name=value]')).filter(x=>x.type!=='checkbox'||x.checked).map(x=>x.value)
+  return {selected:q.input_type==='multiselect'?values:values[0],custom:el.querySelector('[name=custom]')?.value,note:el.querySelector('[name=note]').value}
+}
+async function worksheets(){
+  const {worksheets:list}=await api('worksheets')
+  workspace('Planning Worksheets','<form id="createSheet">'+input('Goal','goal','','text','required')+
+    '<button class="primary">Create worksheet</button></form>'+list.map(w=>'<button class="sheet">'+esc(w.title)+' · '+esc(w.status)+'</button>').join(''))
+  $('createSheet').onsubmit=async e=>{
+    e.preventDefault()
+    showSheet((await api('worksheets','POST',{goal:new FormData(e.target).get('goal')})).worksheet)
+  }
+  document.querySelectorAll('.sheet').forEach((b,i)=>b.onclick=async()=>showSheet((await api('worksheets/'+list[i].id)).worksheet))
+}
+function showSheet(w){
+  const path='worksheets/'+w.id
+  const questions=w.sections.flatMap(s=>s.questions)
+  workspace(w.title,'<small>'+esc(w.summary)+' · '+esc(w.status)+'</small><div class="row jumps"><button id="back">All worksheets</button>'+
+    w.sections.map(s=>'<button class="jump">'+esc(s.title)+'</button>').join('')+'</div>'+
+    '<label id="count" for="progress"></label><progress id="progress" max="'+questions.length+'"></progress><form id="decisions">'+
+    w.sections.map(s=>'<h3>'+esc(s.title)+'</h3>'+esc(s.summary)+s.questions.map(q=>
+      '<fieldset class="stack"><legend>'+esc(q.prompt)+'</legend>'+esc(q.note)+choices(q,w.answers[q.id])+'</fieldset>').join('')).join('')+
+    '<div class="row jumps"><button value="save">Save draft</button><button value="export">Export Markdown</button>'+
+    '<button class="primary" value="submit">Submit &amp; Apply Decisions</button></div></form>')
+  $('back').onclick=worksheets
+  const form=$('decisions')
+  document.querySelectorAll('.jump').forEach((b,i)=>b.onclick=()=>form.querySelectorAll('h3')[i].scrollIntoView())
+  const answers=()=>Object.fromEntries(Array.from(form.querySelectorAll('fieldset'),(el,i)=>[questions[i].id,readChoice(el,questions[i])]))
+  form.oninput=()=>{
+    const n=Object.values(answers()).filter(a=>a.selected?.length||a.custom?.trim()).length
+    $('count').textContent=n+' of '+questions.length+' answered'
+    $('progress').value=n
+  }
+  form.oninput()
+  let initial=JSON.stringify(answers())
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const action=e.submitter?.value,data={answers:answers()}
+    if(action==='export'){
+      if(initial!==JSON.stringify(data.answers)){
+        await api(path,'PATCH',data)
+        initial=JSON.stringify(data.answers)
+      }
+      const {markdown}=await api(path+'?format=markdown')
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(new Blob([markdown],{type:'text/markdown'}))
+      link.download='blasto-plan.md'
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+      return
+    }
+    const apply=action==='submit'
+    showSheet((await api(path+(apply?'/submit':''),apply?'POST':'PATCH',data)).worksheet)
+    $('modal').scrollTop=0
+    $('notice').textContent=apply?'Decisions submitted':'Draft saved'
+  }
+}
 function settings(){
   const s=state.settings
-  editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
+  editor('Settings',input('Blasto Core URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
     input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
     (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
-    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Agent Foreman</button>'+
+    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto Core</button>'+
     '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
@@ -365,7 +524,7 @@ load()
 </script></html>`
 
 export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Foreman Team</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
 :root{color-scheme:light dark}
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
@@ -373,7 +532,7 @@ button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;ma
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
 </style>
-<h1>Foreman Team</h1>
+<h1>Blasto Bots</h1>
 <h2>${setup?'Setup · Create owner':'Sign in'}</h2>
 <form id="login" method="post">
 <label>Username<input name="username" autocomplete="username" required></label>

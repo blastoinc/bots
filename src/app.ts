@@ -2,6 +2,8 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { api_version, capabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
+import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 
 export interface Config {
   AI?: Ai
@@ -72,15 +74,39 @@ export class App {
     sender = "System",
     hop = 0,
     to?: string,
+    human_question?: HumanQuestion,
   ) {
     const seq = (this.db.get<number>("seq") || 0) + 1
-    const msg = { id: uuid(), thread, sender_type, sender, text, hop, to, created_at: new Date().toISOString() }
+    const msg = { id: uuid(), thread, sender_type, sender, text, hop, to, ...(human_question && { human_question }), created_at: new Date().toISOString() }
     this.db.put("seq", seq)
     this.db.put("msg/" + thread + "/" + String(seq).padStart(16, "0"), msg)
     return msg
   }
 
+  private async planning(req: Request, url: URL) {
+    const error = (code: string, message: string, status: number) =>
+      json({ ok: false, api_version, error: { code, message } }, { status })
+    try {
+      const [, , route, ...parts] = url.pathname.split("/")
+      if (route === "context") parts.shift()
+      const [id = "", action] = parts
+      const d = req.body ? await req.json() : {}
+      check(object(d))
+      const result = parts.length <= 1 && route === "context"
+        ? await contextRoute(this.db, req.method, decodeURIComponent(id), url.searchParams, d)
+        : route === "worksheets" && (parts.length <= 1 || (parts.length === 2 && id && action === "submit"))
+          ? worksheetRoute(this.db, req.method, id, !!action, url.searchParams, d)
+          : undefined
+      if (!result) return error("not_found", "Not found", 404)
+      return json({ ok: true, api_version, ...result })
+    } catch (e) {
+      return error("invalid_request", e instanceof SyntaxError ? "Invalid JSON" : errorText(e), 400)
+    }
+  }
+
   async fetch(req: Request) {
+    const url = new URL(req.url)
+    if (/^\/api\/(context\/system|worksheets)(\/|$)/.test(url.pathname)) return this.planning(req, url)
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
@@ -117,6 +143,7 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, ...summary } = s
           return json({
+            api_version, capabilities,
             onboarding: view(setup()),
             bots,
             rooms,
@@ -153,6 +180,11 @@ export class App {
         }
         this.settingUp = true
         try {
+          if (d.answer !== undefined) {
+            const value = decision(parseAnswer(d.answer))
+            if (step === "token") d.token = value
+            else d.text = value
+          }
           const next = await advance(x, s, d, this.env.AI)
           if (next) {
             // Other team edits may have landed during a network call.
@@ -203,13 +235,22 @@ export class App {
 
       if (route === "threads" && method === "POST" && sub === "messages" && !fileId && (room || bot)) {
         check(!busy, "This thread is still thinking")
-        const text = field(d.text, true)
+        const reply = d.answer === undefined ? d.text : d.answer
+        const text = field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, "Add members to this room first")
         const msg = this.add(id, text, "user", "You")
+        const items = extractAutoLearnedEntries(text, msg.id)
+        if (items.length) {
+          try {
+            learn(this.db, items)
+          } catch {
+            // A storage limit must not prevent the chat turn from running.
+          }
+        }
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.")
         else {
           this.db.put("work/" + id, work)
           const response = save(msg)
@@ -311,16 +352,28 @@ export class App {
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
-        const body = payload(bot, team.bots, this.messages(thread, 80))
+        const history = this.messages(thread, 80)
+        const prompt = formatSystemContextPrompt(context(this.db).entries, history.at(-1)?.text)
+        const body = payload(bot, team.bots, history, prompt)
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
-        const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
+        check(remaining > 0, "Blasto Core timed out.")
+        const job = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
+        const question = job.human_question
+        const asking = question && job.status === "needs_human"
+        if (asking) {
+          const raw = typeof question === "string" ? { question } : question
+          const clean: HumanQuestion = JSON.parse(JSON.stringify(raw, (_, v) =>
+            typeof v === "string" ? redact(v, s.foreman_token) : v))
+          this.add(thread, clean.question, "bot", bot.name, turn.hop, undefined, { input_type: "text", ...clean })
+          turns.shift()
+        }
+        const report = asking ? null : answer(job)
         if (report !== null) {
           turns.shift()
           const { visible, sends } = parseDirectives(

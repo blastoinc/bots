@@ -93,3 +93,15 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | GET | `/foreman/test` | Check Foreman's `/api/state` with saved credentials |
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
+
+## Blasto Bots remote control
+
+Open **Remote Computer** in the navigation menu. Use **Settings → 1Password & Core Secrets** to manage logins and the connector. The existing owner authentication gate protects these APIs.
+
+The Worker uses the saved Core connection and project for remote actions. To use a separate remote backend, set `CORE_URL` and provide `CORE_API_TOKEN` as a Worker secret. Use HTTPS. A configured backend must implement the corresponding `/api/remote-sessions`, `/api/secrets` and `/api/connectors/1password` routes. Backend failures surface as errors and never silently switch to preview.
+
+- The remote agent supplies PNG, JPEG or WebP frames, either as an image response or JSON with `frame.data_url`, `width` and `height`. Input coordinates are relative to the unscaled frame.
+- Fill requests contain `source`, `secret_id` or `item_id`, optional `vault_id` and a `fields` array. Core must verify the current target and control permissions, resolve credentials, generate any required TOTP, perform the fill and audit the action without recording values.
+- A pending passkey request carries `id`, `type` (get or create), `origin`, `rp_id`, `expires_at` and JSON WebAuthn options in `publicKey`. The UI posts `{action:"approve", credential}` or `{action:"cancel"}`. Core must bind the response to its pending challenge and relay it for relying-party verification. Browser origin and RP ID restrictions still apply. See [WebAuthn request options](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions).
+
+With no configured backend, the Durable Object runs a standalone preview. Use test data. Preview sessions accept posted frames and record input and audit metadata. They do not operate a computer, contact 1Password, inject secrets, or authenticate users. Preview logins retain metadata and field availability only. For connector tests, the configure endpoint accepts an optional `items` array of sample logins.

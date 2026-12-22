@@ -1,9 +1,12 @@
+import { remote } from "./remote_control.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
 
 export interface Config {
+  CORE_URL?: string
+  CORE_API_TOKEN?: string
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
@@ -84,10 +87,17 @@ export class App {
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
-        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
+        /^\/api\/(state|settings|bots|rooms|threads|foreman|core|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
-      if (!match) return missing()
+      if (!match) {
+        const s = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
+        if (this.env.CORE_URL) {
+          s.foreman_url = this.env.CORE_URL
+          s.foreman_token = this.env.CORE_API_TOKEN || ""
+        }
+        return await remote(req, this.db, s) ?? missing()
+      }
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
       const d = write ? await req.json<Record<string, any>>().catch(() => null) : {}
@@ -122,13 +132,16 @@ export class App {
             rooms,
             settings: {
               ...summary,
+              core_url: s.foreman_url,
+              core_project: s.foreman_project,
+              core_submit_path: s.foreman_submit_path,
               has_token: !!foreman_token,
               url_locked: !!this.env.FOREMAN_URL,
               token_locked: !!this.env.FOREMAN_API_TOKEN,
             },
           })
         }
-        if (route === "foreman" && id === "test" && !sub) {
+        if ((route === "foreman" || route === "core") && id === "test" && !sub) {
           try {
             await foreman(s, "/api/state")
             return json({ ok: true, status: "Connected" })
@@ -175,6 +188,8 @@ export class App {
 
       if (route === "settings" && !id && method === "PUT") {
         check(!this.settingUp, "Setup is busy. Please retry.")
+        for (const k of ["url","token","project","submit_path"])
+          if ("core_"+k in d) d["foreman_"+k] = d["core_"+k]
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
@@ -209,7 +224,7 @@ export class App {
         const msg = this.add(id, text, "user", "You")
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.")
         else {
           this.db.put("work/" + id, work)
           const response = save(msg)
@@ -314,12 +329,12 @@ export class App {
         const body = payload(bot, team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, "Blasto Core timed out.")
         const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
         if (report !== null) {
           turns.shift()

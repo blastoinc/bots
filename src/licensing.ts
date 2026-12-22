@@ -1,4 +1,10 @@
 export interface LicenseConfig {
+  LICENSE_ED25519_PUBLIC_KEY?: string
+  LICENSE_MANIFEST?: string
+  LICENSE_RENEW_URL?: string
+  LICENSE_OFFLINE_GRACE_HOURS?: string
+  ADMIN_PUBLIC_URL?: string
+  BLASTO_LOCAL_MODE?: string
   BLASTO_ADMIN_URL?: string
   BLASTO_LICENSE_KEY?: string
   BLASTO_LICENSE_SIGNING_SECRET?: string
@@ -151,5 +157,78 @@ export class Licensing {
     const key = response.license_key.trim()
     if (response.license?.valid === true) return this.save(key, describe("online", response.license))
     return this.activate(key)
+  }
+}
+
+// Installation authorization is independent of workspace v1 activation and status.
+interface Manifest {
+  product: string
+  nonce?: string
+  status: string
+  expires_at: string
+  license_sha256: string
+}
+export async function verifyManifest(token: string, publicKey: string): Promise<Manifest | null> {
+  try {
+    if (!/^[\w-]+\.[\w-]{86}$/.test(token)) return null
+    const [body, sig] = token.split(".")
+    const key = await crypto.subtle.importKey("raw", decode(publicKey), "Ed25519", false, ["verify"])
+    if (!await crypto.subtle.verify("Ed25519", key, decode(sig), new TextEncoder().encode(body))) return null
+    return JSON.parse(new TextDecoder().decode(decode(body)))
+  } catch { return null }
+}
+
+export class Installation {
+  private pending?: Promise<boolean>
+  constructor(private db: SyncKvStorage, private env: LicenseConfig) {}
+
+  get admin() {
+    const url = new URL(this.env.ADMIN_PUBLIC_URL || this.env.BLASTO_ADMIN_URL || "https://admin.blasto.dev")
+    if (url.protocol !== "https:") throw Error("HTTPS required")
+    return url.origin
+  }
+
+  allowed() {
+    return this.pending ??= this.check().catch(() => false).finally(() => { this.pending = undefined })
+  }
+
+  private async check() {
+    const key = this.env.BLASTO_LICENSE_KEY?.trim() || this.db.get<string>("license/key")
+    const pub = this.env.LICENSE_ED25519_PUBLIC_KEY
+    if (!key || !pub) return false
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
+    const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")
+    const cache = "license/installation"
+    const nonce = crypto.randomUUID()
+    let response: Response | undefined
+    try {
+      response = await fetch(this.admin + "/api/licenses/verify", {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ license_key: key, product: "bots", nonce }),
+      })
+    } catch { /* only transport failures and 5xx qualify for grace */ }
+    const valid = (m: Manifest | null, challenge?: string) => m?.product === "bots" &&
+      m.nonce === challenge && m.license_sha256 === hash && m.status === "active" &&
+      typeof m.expires_at === "string" && Date.parse(m.expires_at) > Date.now()
+    if (!response || response.status >= 500) {
+      const saved = this.db.get<{ token: string, at: number, nonce?: string, admin: string, expires: number }>(cache)
+      const hours = Number(this.env.LICENSE_OFFLINE_GRACE_HOURS ?? 72)
+      return !!saved && saved.admin === this.admin && saved.expires > Date.now() &&
+        (saved.nonce !== undefined || saved.token === this.env.LICENSE_MANIFEST) && Number.isFinite(hours) && saved.at <= Date.now() &&
+        Date.now() - saved.at < hours * 3600000 && valid(await verifyManifest(saved.token, pub), saved.nonce)
+    }
+    this.db.delete(cache)
+    if (!response.ok) return false
+    const data = await response.json<Partial<Claims> & { manifest?: string }>()
+    const token = data.manifest ?? this.env.LICENSE_MANIFEST
+    const challenge = data.manifest !== undefined ? nonce : undefined
+    if (!token || data.ok === false || data.valid === false || (data.status && data.status !== "active")) return false
+    if (!challenge && (data.valid !== true || data.status !== "active")) return false
+    if (data.entitlements && !data.entitlements.products?.includes("bots")) return false
+    const expires = data.expires_at == null ? 8.64e15 : Date.parse(data.expires_at)
+    if (!(expires > Date.now()) || !valid(await verifyManifest(token, pub), challenge)) return false
+    this.db.put(cache, { token, at: Date.now(), nonce: challenge, expires, admin: this.admin })
+    return true
   }
 }

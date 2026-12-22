@@ -268,7 +268,7 @@ $('logout').onclick=async()=>{
 async function api(path,method='GET',data){
   const headers={'Content-Type':'application/json','Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
-  if(res.status===401)location.replace('/')
+  if(res.status===401||res.status===402)location.replace('/')
   const result=await res.json()
   if(!res.ok)throw Object.assign(Error(result.error?.message||result.error||res.status),{status:res.status})
   return result
@@ -1628,4 +1628,15 @@ document.getElementById('login').onsubmit=async e=>{
   else document.getElementById('notice').textContent=(await res.json()).error
 }
 </script></html>`
+}
+
+export function billingLocked(lang: Language, renewUrl: string) {
+  const t = translator(lang)
+  return `<!doctype html><html lang="${lang}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Blasto Bots</title>
+<style>body{font:17px/1.6 system-ui;background:#faf7f3;color:#302620}
+main{max-width:30rem;margin:15vh auto;padding:2rem}a{display:inline-block;padding:.7rem 1rem;
+background:#933618;color:white;border-radius:.6rem;text-decoration:none}</style>
+<main>Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
+<a href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${t("billingRenew")}</a></main></html>`
 }

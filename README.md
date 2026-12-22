@@ -1,5 +1,7 @@
 # [Blasto](https://blasto.dev) Bots
 
+For Node, Docker, local HTTP and required license provisioning, see [Self-hosting](docs/self-hosting.md).
+
 Start with the [setup walkthrough and architecture guide](docs/SETUP.md) for deployment, mobile pairing and Cloudflare Email Sending.
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
@@ -26,20 +28,19 @@ npm run deploy:cloudflare
 
 **Open the printed Blasto Bots URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
-The script checks your Cloudflare login and existing Worker secrets. Supply both `FOREMAN_URL` and `FOREMAN_API_TOKEN` in the environment or follow the prompts. The flags `--foreman-url` and `--foreman-token` also work, but command arguments may appear in shell history. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
+The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to connect Blasto Core. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 
 ```sh
 npm run deploy:cloudflare -- --dry-run
-npm run deploy:cloudflare -- --foreman-path ../core
 ```
 
-The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in an ignored local JSON file (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
+The dry run only prints the plan. The script saves generated backend credentials in an ignored local JSON file (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
 
 ## Setup chat
 
 After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
 
-1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Worker settings `FOREMAN_URL` and `FOREMAN_API_TOKEN` take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
+1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Pinned Worker credentials take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
 2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
 3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
 4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
@@ -101,9 +102,9 @@ Clients register with `/api/push/register`. To send notifications, set `PUSH_WEB
 
 For each bot message, the Worker posts `{notification, registrations}` to that relay. `notification` has `title`, `body`, `thread`, `parent_id`, `message_id` and `badge` (total unread). `registrations` includes the device tokens and Web Push keys, so only use a relay you trust. The relay holds the APNs, FCM and VAPID credentials and sends the notifications. Without a webhook or registrations nothing is sent, and webhook failures never block messages. The web UI does not subscribe to Web Push itself.
 
-## Optional Blasto licensing
+## Blasto licensing
 
-Without a key, Bots reports an active self-hosted plan and makes no license requests. License status is informational. It does not restrict bot operations.
+Every installation requires a signed Blasto Bots manifest and online approval. Configure the [installation secrets](docs/self-hosting.md) before opening Setup. Suspension pauses queued work and returns HTTP 402 until renewal. The following v1 workspace settings remain available inside an authorized installation.
 
 - Set `BLASTO_ADMIN_URL` to your trusted Blasto Admin base URL for online checks and code redemption. Settings → License & Trial accepts a license key or an invitation code and email address. The workspace stores the activated key in its Durable Object.
 - Alternatively, set the Worker secret `BLASTO_LICENSE_KEY` to manage the key through deployment. In the installation owner's default workspace, this overrides any stored key and disables activation and redemption. Other workspaces manage their own keys and verification caches.
@@ -142,8 +143,8 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |
 | POST | `/push/register` | Register `{kind: "web", endpoint, keys: {p256dh, auth}}` (`kind` is optional here) or `{kind: "apns" or "fcm", token, platform, device_id}` (`platform` and `device_id` are optional). Returns `{ok, id, count}` |
 | DELETE | `/push/register` | Unregister by `{id}`, `{endpoint}` or `{token, kind}` (`kind` is optional). Returns `{ok, removed, count}` |
-| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, `poll_timeout_s`, `voice_model`, or `push_webhook_url` |
-| GET | `/foreman/test` | Check Blasto Core's `/api/state` with saved credentials |
+| PUT | `/settings` | Update `core_url`, `core_token`, `core_project`, `core_submit_path`, `max_hops`, `poll_timeout_s`, `voice_model`, or `push_webhook_url` |
+| GET | `/core/test` | Check Blasto Core's `/api/state` with saved credentials |
 | GET | `/capabilities`, `/health` | `api_version` and capabilities. `/capabilities` also probes the core connection |
 | GET | `/workers` | Worker telemetry and a fleet summary from core |
 | GET, POST | `/browser/sessions`, `/bots/:id/browser/sessions` | List sessions or start one with an optional `url` and `viewport` |

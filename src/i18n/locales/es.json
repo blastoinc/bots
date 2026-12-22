@@ -1,4 +1,7 @@
 {
+  "billingLocked": "Licencia suspendida",
+  "billingHelp": "Renueve su licencia para continuar. Sus datos se conservan.",
+  "billingRenew": "Renovar licencia",
   "helpOpen": "Ayuda y Docs",
   "helpDocs": "Docs",
   "helpAssistant": "Asistente de ayuda",
@@ -15,7 +18,7 @@
   "helpStartTitle": "Primeros pasos con Blasto Bots",
   "helpStartCategory": "Configuración",
   "helpStartSummary": "Cree un bot autónomo y pruebe su primera tarea.",
-  "helpStartBody": "Elija Nuevo bot en la barra lateral. Dele un nombre, un rol e instrucciones que definan su objetivo y cuándo pedir ayuda. Elija un modelo o deje la selección automática y guarde los cambios.\n\nAbra un mensaje directo y pruebe una tarea pequeña con un resultado claro. Revise la respuesta y el modelo utilizado. Ajuste las instrucciones en el editor del bot antes de añadirlo a un grupo. En Ajustes, limite los traspasos para que el equipo se detenga tras un número previsible de turnos.",
+  "helpStartBody": "Elija Nuevo bot en la barra lateral. Dele un nombre, un rol e instrucciones que definan su objetivo y cuándo pedir ayuda. Elija un modelo o deje la selección automática y guarde los cambios.\n\nAbra un mensaje directo y pruebe una tarea pequeña con un resultado claro. Revise la respuesta y el modelo utilizado. Ajuste las instrucciones en el editor del bot antes de añadirlo a un grupo. En Ajustes, limite los traspasos para que el equipo se detenga tras un número previsible de turnos.\n\nSi se suspende el acceso, renueve su licencia y vuelva a cargar la página. Sus datos se conservan.",
   "helpStartKeywords": "crear,gestionar,bots,editar,instrucciones,autónomos",
   "helpCoreTitle": "Conexión a Blasto Core y proveedores de IA por usuario",
   "helpCoreCategory": "Configuración",

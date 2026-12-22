@@ -17,3 +17,11 @@ Collaboration rules (details in `AGENTS.md`): users are tenant-isolated by defau
 - Update frozen articles in both locale catalogs with each feature. Keep IDs in `src/help.ts` stable so citations open the same topic across languages.
 - Use the authenticated workspace connection for Blasto Core help. Retrieve only bundled Blasto Bots articles and preserve localized excerpts when AI is unavailable.
 - Keep chat history isolated by user and workspace in sessionStorage. Preserve `#help/docs`, `#help/assistant` and their `?help=` equivalents.
+
+## Native runtime and billing
+
+Keep Worker and Node requests and alarms behind the shared authorization in
+`src/runtime.ts`. Local HTTP requires explicit loopback mode. Preserve signed
+manifest verification, suspended customer data and v1 workspace licensing.
+Keep native imports out of the Worker graph and guard SQLite tests by feature
+availability. See [Self-hosting](docs/self-hosting.md) for deployment details.

@@ -26,6 +26,40 @@ test("catalogs have identical nonempty keys and placeholders", () => {
   assert.equal(translator("es")("direct", { name: "Ada" }), "Enviar mensaje a Ada")
 })
 
+test("Spanish UI and Help use formal usted and no prose em dashes", () => {
+  const informal = [
+    "tú|tu|tus|ti|te|contigo|tuy[oa]s?|puedes|quieres|tienes|decides|necesitas|debes|sabes|haces",
+    "eliges|cambias|digas|puedas|quieras|tengas|hagas|necesites|incluyas|pegues|compartas|suscribes",
+    "inténtalo|pruébalo|cópiala|mantén|haz|pon|ayudarte|enviarte",
+  ].join("|")
+  // Require a likely object for commands that are also common nouns.
+  const commands = [
+    "empieza|crea|elige|configura|contacta|instala|abre|selecciona|escribe|revisa|guarda|pulsa|usa",
+    "vuelve|lee|descubre|conoce|conecta|activa|cambia|añade|agrega|envía|ejecuta|conserva|toma|observa",
+    "espera|termina|ahorra|inicia|introduce|menciona|fija|recarga|busca|invita|vincula|investiga|deja",
+    "comprueba|ajusta|asigna|edita|devuelve|genera|indica|oculta|pide|limita|dale|informa",
+    String.raw`(?:prueba|descarga|consulta|copia)\s+(?:el|la|los|las|un|una|otro|otra|este|esta|su|sus|ahora|Blasto)`,
+  ].join("|")
+  // Restrict commands to instruction contexts so descriptions like "Blasto Core usa" pass.
+  const start = String.raw`(?:^|[.!?¡¿:·,\n]|\s(?:y|e|o)\s+)(?:\s*(?:primero|luego)\s+)?\s*`
+  const marker = new RegExp(String.raw`(?:(?<![\p{L}\p{N}_])(?:${informal})|${start}(?:${commands}))(?![\p{L}\p{N}_])`, "iu")
+  function check(key, value) {
+    const text = value.normalize("NFC").trim()
+    const match = text.match(marker)
+    if (match) assert.fail(key + " contains " + match[0].trim())
+    if (!/^(?:\{\{?[\w.-]+\}\}?\s*·\s*)?\u2014$/u.test(text))
+      assert.doesNotMatch(text, /\u2014/u, key)
+  }
+
+  // Frozen articles and fallback excerpts come from the same catalog.
+  for (const [key, value] of Object.entries(catalogs.es)) check(key, value)
+  for (const file of sources) {
+    const src = read(file)
+    for (const [, , value] of src.matchAll(/(?:["']es["']\s*\?|\bes\s*:)\s*(["'`])([\s\S]*?)\1/g)) check(file, value)
+    for (const [, value] of src.matchAll(/<option lang="es"[^>]*>([^<]*)<\/option>/g)) check(file, value)
+  }
+})
+
 test("literal t calls and dynamic UI keys resolve in both catalogs", () => {
   const keys = new Set(["bots", "rooms", "auto", "low", "medium", "high"])
   for (const file of sources)

@@ -6,6 +6,7 @@
   "invariants": [
     "Ship matching English and Spanish Help articles with stable IDs, localized keywords, categories, citations and fallback excerpts. Explicit help language takes precedence over saved preferences.",
     "Localize all user-facing copy. No hardcoded UI copy.",
+    "Use plain, neutral Latin American Spanish with formal usted throughout the UI and Help. Avoid em dashes except as standalone empty-value symbols.",
     "Maintain 100% key and placeholder parity in both catalogs with no empty translations.",
     "Use shared Intl.DateTimeFormat helpers for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO timestamps in the UI.",
     "Resolve explicit preference before Accept-Language or device locale negotiation, falling back to en.",

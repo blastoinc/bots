@@ -86,7 +86,7 @@ test("delegates only sanitized turns and local sources with the workspace token"
   const docs = retrieve(articles("es"), question)
   t.mock.method(globalThis, "fetch", async (url, init) => {
     request = { url: String(url), method: init.method, token: init.headers.Authorization, body: JSON.parse(init.body) }
-    return Response.json({ ok: true, data: { answer: "Abre el navegador.", ai_configured: true,
+    return Response.json({ ok: true, data: { answer: "Abra el navegador.", ai_configured: true,
       provider: "local", model: "example", citations: [{ id: docs[0].id, title: "foreign" }, { id: "other" }] } })
   })
   const options = { language: "es", platform: "desktop", page: "help/assistant" }
@@ -99,7 +99,7 @@ test("delegates only sanitized turns and local sources with the workspace token"
   })
   assert.deepEqual(answer, {
     ok: true, api_version: API_VERSION, language: "es", service: "bots", product: "bots",
-    answer: "Abre el navegador.", ai_configured: true, provider: "local", model: "example",
+    answer: "Abra el navegador.", ai_configured: true, provider: "local", model: "example",
     citations: [citation(docs[0])],
   })
 })

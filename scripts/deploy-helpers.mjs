@@ -9,7 +9,7 @@ export function options(args, env = {}) {
   const url = values["foreman-url"] || env.FOREMAN_URL
   const token = values["foreman-token"] || env.FOREMAN_API_TOKEN
   if (!!url !== !!token) throw Error("Provide both FOREMAN_URL and FOREMAN_API_TOKEN.")
-  if (url && !/^https:\/\//i.test(url)) throw Error("Use an HTTPS Agent Foreman URL.")
+  if (url && !/^https:\/\//i.test(url)) throw Error("Use an HTTPS Blasto Core URL.")
   return { url, token, path: values["foreman-path"], dry: values["dry-run"], overwrite: values.overwrite }
 }
 
@@ -33,11 +33,11 @@ export function plan(config) {
   return [
     "Check npx wrangler whoami and list Worker secrets.",
     config.overwrite ? "Replace existing wiring." : "Preserve existing wiring if present.",
-    ...(action === "ask" ? ["Ask whether to connect an existing Agent Foreman or deploy one."] : []),
-    ...(action === "connect" ? ["Use supplied Agent Foreman credentials."] : [
-      (config.path ? "Use local Agent Foreman" : "Clone blasto333/agent-foreman") +
+    ...(action === "ask" ? ["Ask whether to connect to an existing Blasto Core instance or deploy one."] : []),
+    ...(action === "connect" ? ["Use supplied Blasto Core credentials."] : [
+      (config.path ? "Use local Blasto Core" : "Clone blastoinc/core") +
       " if deploying. Install dependencies, save a fresh admin token locally, deploy and set the secret.",
     ]),
-    "Deploy foreman-team with npx wrangler deploy, supplying backend secrets if needed. Finish setup in the GUI.",
+    "Deploy Blasto Bots with npx wrangler deploy, supplying backend secrets if needed. Finish setup in the GUI.",
   ]
 }

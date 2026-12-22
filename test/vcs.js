@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
-const { App } = await import("../src/app.ts")
+const { App, API_VERSION } = await import("../src/app.ts")
 const { gate } = await import("../src/auth.ts")
 const { repository, detectProvider } = await import("../src/vcs.ts")
 
@@ -54,8 +54,10 @@ test("authenticated routes and additive state metadata preserve the starter team
   assert.deepEqual(state.bots.map(b => b.name), ["Chief of Staff", "Engineer"])
   assert.ok(state.rooms && state.settings && state.onboarding)
   const info = await api("vcs/providers")
+  assert.equal(state.api_version, API_VERSION)
+  assert.equal(info.api_version, 1)
+  assert.equal(state.capabilities.vcs_api_version, info.api_version)
   for (const value of [state, info]) {
-    assert.equal(value.api_version, 1)
     assert.deepEqual(value.capabilities.vcs_providers, providers)
     assert.doesNotMatch(JSON.stringify(value), /-secret/)
   }

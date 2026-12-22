@@ -1,8 +1,9 @@
 import { DurableObject } from "cloudflare:workers"
 import { App, type Config } from "./app.ts"
 import { gate } from "./auth.ts"
+import type { LicenseConfig } from "./licensing.ts"
 
-interface Env extends Config {
+interface Env extends Config, LicenseConfig {
   BOTS: DurableObjectNamespace<BotsDO>
 }
 

@@ -5,6 +5,7 @@ import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "
 interface Owner {
   email?: string
   verified?: boolean
+  user_id?: string
   username: string
   salt: string
   iterations: number
@@ -118,7 +119,7 @@ async function saveOwner(env: EmailConfig, db: SyncKvStorage, d: Record<string, 
   const email = d.email === undefined ? owner?.email : address(d.email)
   if (d.email && !email) return fail("Invalid email")
   const verified = !!owner?.verified && email === owner.email
-  const next = { email, verified, ...params, username, signingKey: random(), hash: await derive(password, params) }
+  const next = { email, verified, ...params, user_id: owner?.user_id ?? owner?.username ?? username, username, signingKey: random(), hash: await derive(password, params) }
   // Another setup or rotation may have completed while deriving the password.
   if (db.get<Owner>("owner")?.signingKey !== owner?.signingKey) return fail("Owner changed", 409)
   db.put("owner", next)

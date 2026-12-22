@@ -1,3 +1,4 @@
+import { helpDialog, helpScript } from "./help_ui.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
 import { catalogs, translator } from "./i18n/messages.ts"
@@ -116,7 +117,7 @@ nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu" aria-label="${t("menu")}">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></header>
+<header><button id="menu" aria-label="${t("menu")}">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
@@ -162,6 +163,7 @@ section,header{padding:12px}button{padding:8px}}
 </aside>
 </main>
 ${remoteDialogs}
+${helpDialog}
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
 const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
@@ -190,6 +192,7 @@ function applyLanguage(lang){
   $('aloudLabel').lastChild.textContent=' '+t('readAloud')
   $('mic').textContent=!Recognition?t('speechUnavailable'):listening?t('stop'):t('speak')
   $('language').ariaLabel=t('language')
+  $('helpOpen').ariaLabel=$('helpOpen').querySelector('span').textContent=t('helpOpen')
   $('menu').ariaLabel=t('menu')
   $('reply').ariaLabel=t('reply')
   $('thinking').textContent=t('thinking')
@@ -259,6 +262,7 @@ window.onunhandledrejection=e=>{
 }
 $('logout').onclick=async()=>{
   await api('logout','POST')
+  helpCenter.identify(null)
   location.replace('/')
 }
 async function api(path,method='GET',data){
@@ -380,6 +384,7 @@ async function load(id=current?.id){
     await recoveryPanel($('recoveryPanel'))
     throw error
   }
+  helpCenter.identify(state)
   applyLanguage(state.settings.locale)
   sidebar()
   badges(state.unread)
@@ -1565,7 +1570,8 @@ const {openRemote,openVault}=(()=>{
 ${remoteScript}
 return {openRemote,openVault}
 })()
-load()
+${helpScript}
+load().then(helpCenter.shortcut)
 </script></html>`
 }
 
@@ -1618,7 +1624,7 @@ document.getElementById('login').onsubmit=async e=>{
   e.preventDefault()
   const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
-  if(res.ok)location.replace('/')
+  if(res.ok)location.reload()
   else document.getElementById('notice').textContent=(await res.json()).error
 }
 </script></html>`

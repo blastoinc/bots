@@ -182,7 +182,7 @@ test("alarm polls real job shape, dispatches handoff, rejects self and unknown, 
   assert.equal(messages[4].hop, 1)
   assert.match(messages[5].text, /hop limit/)
 })
-test("Foreman errors become system messages", async (t) => {
+test("Blasto Core errors become system messages", async (t) => {
   const { api, step } = setup(env)
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }))
   const dm = "threads/chief/messages"
@@ -277,7 +277,7 @@ test("login, credential rotation and logout invalidate old cookies", async () =>
   assert.equal(await state(other), 200)
 })
 
-test("API keys are hashed, rotatable, revocable and independent of Agent Foreman", async () => {
+test("API keys are hashed, rotatable, revocable and independent of Blasto Core", async () => {
   const { request, create, db } = auth()
   const headers = await create()
   const use = async key => (await request("/api/state", "GET", undefined, { Authorization: "Bearer " + key })).status
@@ -449,7 +449,7 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   assert.equal(calls.length, 1)
 })
 
-test("Setup maps multiple providers to Foreman options and keeps existing CLI settings", async t => {
+test("Setup maps multiple providers to Blasto Core options and keeps existing CLI settings", async t => {
   const { reply, calls, read } = concierge(t, env)
   for (const value of ["Verify", "Skip", "Skip"]) await reply(value)
   for (const [choice, endpoint] of [
@@ -505,8 +505,8 @@ test("private workspace data survives reload and stays isolated even with identi
   const a = client("alice", "team")
   const info = await api("capabilities")
   assert.equal(info.api_version, "2026-12-22")
-  assert.deepEqual(info.capabilities, { multi_tenant_workspaces: true, project_sharing: true,
-    system_wide_bots: true, shared_spaces: true, vibe_bot_activity: true })
+  for (const key of ["multi_tenant_workspaces", "project_sharing", "system_wide_bots", "shared_spaces", "vibe_bot_activity"])
+    assert.equal(info.capabilities[key], true)
   const bot = await a("bots", "POST", { name: "Private" })
   assert.equal(bot.workspace_id, "team")
   assert.equal(bot.visibility_scope, "workspace")
@@ -633,3 +633,4 @@ test("queued turns keep private credentials and context across reloads", async t
     assert.ok(!prompt.includes((name === "alice" ? "bob" : "alice") + " only"))
   }
 })
+import "./vibe_storage.js"

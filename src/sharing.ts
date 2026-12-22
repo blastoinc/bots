@@ -1,3 +1,4 @@
+import { API_VERSION as api_version } from "./core-client.ts"
 import type { Bot } from "./team.ts"
 import { validUrl } from "./onboarding.ts"
 
@@ -57,7 +58,11 @@ interface Space extends Owned {
   updated_at: string
 }
 
-const api_version = "2026-12-22"
+export const collaborationCapabilities = {
+  multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
+  shared_spaces: true, vibe_bot_activity: true,
+}
+
 const json = Response.json.bind(Response)
 const forbidden = () => json({ error: "Forbidden" }, { status: 403 })
 const missing = () => json({ error: "Not found" }, { status: 404 })
@@ -85,11 +90,6 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const list = <T>(prefix: string, limit?: number) => Array.from(db.list<T>({ prefix, reverse: true, limit }), ([, value]) => value)
   const project = (key: string) => db.get<Project>("project/" + key)
   const access = (p?: Project) => p && (owns(p) ? "admin" : p.shares.find(s => s.user_id === user)?.role)
-
-  if (route === "capabilities" && get && !id) return json({ api_version, capabilities: {
-    multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
-    shared_spaces: true, vibe_bot_activity: true,
-  } })
 
   if (route === "projects") {
     if (get && id === "shared" && !sub) {

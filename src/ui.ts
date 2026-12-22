@@ -48,6 +48,9 @@ nav .item [data-pin]{width:auto;padding:6px;opacity:.45}
 nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
 .bubble small{margin-top:6px}
 .reply{border:0;background:none;padding:4px 0 0;font-size:13px;color:var(--blue)}
+.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:#ac4628;color:white;font-size:11px;font-weight:600;flex-shrink:0}
+.unread:empty{display:none}
+.reply .unread{margin-left:6px}
 .bar{flex-wrap:wrap}
 .bar select{width:auto;max-width:100%}
 .bar button,.bar select{padding:5px 9px;font-size:13px}
@@ -98,6 +101,39 @@ const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>ic
 const info=m=>m.model+' · '+m.family+' · '+m.speed
 const options=(models,value)=>models.map(m=>'<option value="'+esc(m.model)+'" '+(m.model===value?'selected':'')+'>'+
   esc(m.model==='auto'?'auto':info(m))+'</option>').join('')
+const unreadText=id=>{
+  const n=state.unread.threads[id]||state.unread.replies[id]
+  return n>99?'99+':n||''
+}
+const pill=id=>'<span class="unread" title="Unread messages" data-unread="'+id+'">'+unreadText(id)+'</span>'
+async function appBadge(n){
+  try{
+    if(n)await navigator.setAppBadge?.(n)
+    else await navigator.clearAppBadge?.()
+  }catch{}
+}
+function badges(unread){
+  state.unread=unread
+  document.querySelectorAll('[data-unread]').forEach(el=>el.textContent=unreadText(el.dataset.unread))
+  document.title=(unread.total?'('+unread.total+') ':'')+'Foreman Team'
+  appBadge(unread.total)
+}
+// Mark the open conversation or reply thread as read, unless the tab is in the background.
+async function viewed(unread,parent){
+  const count=parent?unread.replies[parent]:unread.threads[current.id]
+  if(count&&!document.hidden)
+    unread=(await api('threads/'+current.id+'/read','POST',parent?{parent_id:parent}:{})).unread
+  badges(unread)
+}
+// Views without a conversation still keep badges current.
+async function watch(v){
+  try{
+    const unread=await api('state/unread')
+    if(v===version)badges(unread)
+  }finally{
+    if(v===version)timer=setTimeout(()=>watch(v),6000)
+  }
+}
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
   $('theme').textContent=dark?'Light mode':'Dark mode'
@@ -130,12 +166,13 @@ async function api(path,method='GET',data){
 async function load(id=current?.id){
   state=await api('state')
   sidebar()
+  badges(state.unread)
   $('model').innerHTML=options(state.models,$('model').value||'auto')
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
 function sidebar(){
-  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+'<small>'+esc(x.members?x.description:x.role)+'</small></span></button>'+
+  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+'<small>'+esc(x.members?x.description:x.role)+'</small></span>'+pill(x.id)+'</button>'+
     '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?'Unpin ':'Pin ')+esc(x.name)+'" title="'+(x.pinned?'Unpin':'Pin')+'">📌</button></div>'
   const all=[...state.bots,...state.rooms]
   const pinned=all.filter(x=>x.pinned)
@@ -181,11 +218,13 @@ function select(id){
   $('reply').value=''
   if(id==='setup'){
     $('edit').hidden=$('composer').hidden=true
+    watch(version)
     return setupChat()
   }
   if(!current){
     $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
     $('start').onclick=settings
+    watch(version)
     return
   }
   $('send').disabled=true
@@ -294,7 +333,7 @@ function bubble(m,replies=true){
   const n=m.reply_count
   return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
     (details?'<small>'+esc(details)+'</small>':'')+
-    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?' reply':' replies'):'Reply in thread')+'</button>':'')+'</div>'
+    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?' reply':' replies'):'Reply in thread')+pill(m.id)+'</button>':'')+'</div>'
 }
 $('log').onclick=e=>{
   const button=e.target.closest('[data-reply]')
@@ -315,7 +354,9 @@ function openThread(id){
   async function refresh(){
     if(!open())return
     try{
-      const {parent,messages,thinking}=await api(path+'?parent_id='+id)
+      const [{parent,messages,thinking},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
+      if(!open())return
+      viewed(unread,id)
       busy.hidden=!thinking
       send.disabled=thinking
       const key=messages.at(-1)?.id||'empty'
@@ -351,8 +392,9 @@ function openThread(id){
 }
 async function poll(v){
   try{
-    const {messages,thinking}=await api(thread())
+    const [{messages,thinking},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
+    viewed(unread)
     $('thinking').hidden=!thinking
     $('send').disabled=thinking
     const tail=messages.at(-1)?.id||'empty'

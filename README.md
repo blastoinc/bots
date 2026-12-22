@@ -75,6 +75,7 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 - **Voice mode** uses the browser for speech recognition and playback, and sends the transcript to Foreman with the chosen `voice_model`. No audio is streamed to that model. Browsers without speech recognition fall back to typing.
 - **Reply in thread** opens a side conversation. Bots see only the parent message and its replies.
 - **Pin** bots and groups to keep them at the top of the sidebar.
+- **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
 
 ## Configuration and deployment
 
@@ -82,13 +83,20 @@ For a manual deployment, run `npx wrangler deploy` and complete Setup immediatel
 
 Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Foreman version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
+### Push notifications
+
+Clients register with `/api/push/register`. To send notifications, set `PUSH_WEBHOOK_URL` (and optionally `PUSH_WEBHOOK_TOKEN`, sent as a bearer token) as Worker secrets, or save an https `push_webhook_url` through `PUT /api/settings`. The environment URL takes precedence, and the token is only sent to it.
+
+For each bot message, the Worker posts `{notification, registrations}` to that relay. `notification` has `title`, `body`, `thread`, `parent_id`, `message_id` and `badge` (total unread). `registrations` includes the device tokens and Web Push keys, so only use a relay you trust. The relay holds the APNs, FCM and VAPID credentials and sends the notifications. Without a webhook or registrations nothing is sent, and webhook failures never block messages. The web UI does not subscribe to Web Push itself.
+
 ## API
 
 Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/state` | Bots with files, rooms, onboarding progress and settings without the token |
+| GET | `/state` | Bots with files, rooms, onboarding progress, settings without the token, and `unread: {total, threads, replies}` |
+| GET | `/state/unread` | Only the unread counts, for polling. `threads` is keyed by bot or room ID and `replies` by parent message ID |
 | POST | `/onboarding` | Send the current `revision` with `text` (or `token` at the token step), or send `action` set to `restart` or `sync` |
 | POST | `/bots`, `/rooms` | Create a bot or room with a name. Rooms take a `members` array of bot IDs |
 | PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete. Both accept `pinned`; rooms also accept `description` |
@@ -98,7 +106,10 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
 | GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
 | POST | `/threads/:id/voice` | Send a voice turn: `text` with optional `voice_model`, `model` and `parent_id` |
-| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, `poll_timeout_s`, or `voice_model` |
+| POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |
+| POST | `/push/register` | Register `{kind: "web", endpoint, keys: {p256dh, auth}}` (`kind` is optional here) or `{kind: "apns" or "fcm", token, platform, device_id}` (`platform` and `device_id` are optional). Returns `{ok, id, count}` |
+| DELETE | `/push/register` | Unregister by `{id}`, `{endpoint}` or `{token, kind}` (`kind` is optional). Returns `{ok, removed, count}` |
+| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, `poll_timeout_s`, `voice_model`, or `push_webhook_url` |
 | GET | `/foreman/test` | Check Foreman's `/api/state` with saved credentials |
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.

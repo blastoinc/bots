@@ -1,2 +1,5 @@
 FOREMAN_URL="https://your-agent-foreman.example.com"
 FOREMAN_API_TOKEN="replace-with-your-agent-foreman-token"
+# Optional push relay, see README.
+# PUSH_WEBHOOK_URL="https://your-push-relay.example.com/send"
+# PUSH_WEBHOOK_TOKEN="replace-with-your-relay-token"

@@ -7,11 +7,14 @@ import {
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
 import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
+import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 
 export interface Config {
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
+  PUSH_WEBHOOK_URL?: string
+  PUSH_WEBHOOK_TOKEN?: string
 }
 interface Team {
   bots: Bot[]
@@ -65,6 +68,7 @@ export class App {
       ...saved,
       foreman_url: this.env.FOREMAN_URL || saved.foreman_url,
       foreman_token: this.env.FOREMAN_API_TOKEN || saved.foreman_token,
+      push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
     }
   }
 
@@ -89,6 +93,48 @@ export class App {
     return this.db.get<Record<string, number>>("replies/" + thread) ?? {}
   }
 
+  // Keyed by thread, or thread/parent for replies.
+  unreadCounts() {
+    return this.db.get<Record<string, number>>("unread") ?? {}
+  }
+
+  unread() {
+    const threads: Record<string, number> = {}
+    const replies: Record<string, number> = {}
+    let total = 0
+    for (const [key, count] of Object.entries(this.unreadCounts())) {
+      const [thread, parent] = key.split("/")
+      if (parent) replies[parent] = count
+      else threads[thread] = count
+      total += count
+    }
+    return { total, threads, replies }
+  }
+
+  clearUnread(match: (key: string) => boolean) {
+    const counts = this.unreadCounts()
+    const kept = Object.entries(counts).filter(([key]) => !match(key))
+    if (kept.length < Object.keys(counts).length) this.db.put("unread", Object.fromEntries(kept))
+  }
+
+  registrations() {
+    return Array.from(this.db.list<Registration>({ prefix: "push/" }), (x) => x[1])
+  }
+
+  private async push(team: Team, messages: Message[]) {
+    const url = this.settings(team.settings).push_webhook_url
+    if (!url || !messages.length) return
+    const registrations = this.registrations()
+    if (!registrations.length) return
+    // The environment token is only for the environment URL.
+    const token = this.env.PUSH_WEBHOOK_URL ? this.env.PUSH_WEBHOOK_TOKEN : undefined
+    const { total } = this.unread()
+    await Promise.all(messages.map((m) => {
+      const group = team.rooms.find((r) => r.id === m.thread)?.name
+      return deliver(url, token, notification(m, group, total), registrations)
+    }))
+  }
+
   add(
     thread: string,
     text: string,
@@ -108,6 +154,11 @@ export class App {
       const counts = this.replyCounts(thread)
       this.db.put("replies/" + thread, { ...counts, [msg.parent_id]: (counts[msg.parent_id] ?? 0) + 1 })
     }
+    if (sender_type === "bot") {
+      const counts = this.unreadCounts()
+      const key = thread + (msg.parent_id ? "/" + msg.parent_id : "")
+      this.db.put("unread", { ...counts, [key]: (counts[key] ?? 0) + 1 })
+    }
     return msg
   }
 
@@ -116,13 +167,19 @@ export class App {
       const method = req.method
       const { pathname, searchParams } = new URL(req.url)
       const match = pathname.match(
-        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding|icons)(?:\/([\w-]+)(?:\/(files|messages|voice|icon)(?:\/([\w-]+))?)?)?$/,
+        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding|icons|push)(?:\/([\w-]+)(?:\/(files|messages|voice|icon|read)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
-      const d = write ? await req.json<Record<string, any>>().catch(() => null) : {}
+      const readBody = async () => {
+        const raw = await req.text()
+        // Marking a thread as read needs no body.
+        return raw || sub !== "read" ? JSON.parse(raw) : {}
+      }
+      const d: Record<string, any> | null =
+        write || (route === "push" && method === "DELETE") ? await readBody().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
       const stored = this.db.get<Team>("team")
       // Show the starter team in memory until the first mutation persists it; GETs never write.
@@ -152,7 +209,7 @@ export class App {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { foreman_token, ...summary } = s
+          const { foreman_token, push_webhook_url, ...summary } = s
           return json({
             onboarding: view(setup()),
             bots: pinnedFirst(bots).map((b) => this.show(b)),
@@ -162,14 +219,18 @@ export class App {
               ...bots.map((b) => b.routing.model),
             ]),
             voice_models: voiceCatalog(s.voice_model),
+            unread: this.unread(),
             settings: {
               ...summary,
               has_token: !!foreman_token,
+              has_push_webhook: !!push_webhook_url,
               url_locked: !!this.env.FOREMAN_URL,
               token_locked: !!this.env.FOREMAN_API_TOKEN,
             },
           })
         }
+        // A light poll for badges, since the full state carries every icon.
+        if (route === "state" && id === "unread" && !sub) return json(this.unread())
         if (route === "foreman" && id === "test" && !sub) {
           try {
             await foreman(s, "/api/state")
@@ -224,7 +285,7 @@ export class App {
 
       if (route === "settings" && !id && method === "PUT") {
         check(!this.settingUp, "Setup is busy. Please retry.")
-        for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path"] as const)
+        for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
           if (key in d) settings[key] = d[key]
@@ -236,6 +297,7 @@ export class App {
         if ("voice_model" in d) settings.voice_model = modelName(d.voice_model)
         check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
         check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
+        check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
           check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
           if (!d.foreman_token) settings.foreman_token = ""
@@ -249,6 +311,30 @@ export class App {
         if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
           this.db.put("onboarding", initial(updated, x))
         return save({ ok: true })
+      }
+
+      if (route === "push" && id === "register" && !sub) {
+        const saved = this.registrations()
+        if (method === "POST") {
+          const next = subscription(d)
+          const existing = saved.find((r) => sameTarget(r, next))
+          const registration: Registration = { ...next, id: existing?.id ?? uuid() }
+          this.db.put("push/" + registration.id, registration)
+          return json({ ok: true, id: registration.id, count: saved.length + (existing ? 0 : 1) })
+        }
+        if (method === "DELETE") {
+          const removed = saved.filter(selector(d))
+          for (const r of removed) this.db.delete("push/" + r.id)
+          return json({ ok: true, removed: removed.length, count: saved.length - removed.length })
+        }
+        return missing()
+      }
+
+      if (route === "threads" && sub === "read" && !fileId && method === "POST" && (bot || room)) {
+        check(!parentId || parent, "Message not found")
+        const key = id + (parent ? "/" + parent.id : "")
+        this.clearUnread((k) => k === key)
+        return json({ ok: true, unread: this.unread() })
       }
 
       // Preview an icon before its bot exists.
@@ -392,6 +478,7 @@ export class App {
         for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
       this.db.delete("replies/" + id)
       this.db.delete("icon/" + id)
+      this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
       return json({ error: errorText(e) }, { status: 400 })
@@ -412,6 +499,7 @@ export class App {
     const team = this.db.get<Team>("team")!
     const s = this.settings(team.settings)
     const bot = team.bots.find((b) => b.id === turn.bot)
+    const posted: Message[] = []
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
@@ -439,12 +527,12 @@ export class App {
             meta: botModel(bot, used),
             voice: work.voice ? describe(work.voice) : undefined,
           }
-          if (visible) this.add(thread, visible, "bot", bot.name, turn.hop, undefined, extra)
+          if (visible) posted.push(this.add(thread, visible, "bot", bot.name, turn.hop, undefined, extra))
           for (const send of sends) {
             const target = handoff(team.bots, bot, send.to, turn.hop, s.max_hops)
             if (typeof target === "string") this.add(thread, target, "system", "System", turn.hop, undefined, scope)
             else {
-              this.add(thread, send.message, "bot", bot.name, turn.hop + 1, target.name, extra)
+              posted.push(this.add(thread, send.message, "bot", bot.name, turn.hop + 1, target.name, extra))
               turns.push({ bot: target.id, hop: turn.hop + 1 })
             }
           }
@@ -460,5 +548,7 @@ export class App {
     } else this.db.delete(key)
     const next = pending()
     if (next) await this.schedule(next.due)
+    // Last, so a slow webhook cannot delay saving or scheduling turns.
+    await this.push(team, posted)
   }
 }

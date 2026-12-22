@@ -35,7 +35,7 @@ function setup(t, job = () => ({ status: "completed", report: "Done" }), binding
     return Response.json({ task_ids: ["job"] })
   })
   const app = new App(db, bindings, async () => {})
-  async function request(path, method = "GET", data) {
+  async function request(path = "state", method = "GET", data) {
     const res = await app.fetch(new Request("https://local/api/" + path, { method, body: JSON.stringify(data) }))
     return { status: res.status, value: await res.json() }
   }
@@ -282,6 +282,161 @@ test("pins persist, sort first and survive other edits", async (t) => {
   assert.deepEqual(state.bots.map((b) => b.id), ["chief", "engineer"])
   assert.deepEqual(state.rooms.map((r) => r.id), ["general", group.id])
   await rejects(/pinned/, "bots/chief", "PUT", { pinned: "yes" })
+})
+
+const web = { endpoint: "https://push.test/abc", keys: { p256dh: "public-key", auth: "auth-secret" } }
+
+test("push registration validates, deduplicates and removes web, APNs and FCM targets", async (t) => {
+  const { api, rejects, db } = setup(t)
+  const path = "push/register"
+  const saved = () => db.list({ prefix: "push/" }).map((x) => x[1])
+  const first = await api(path, "POST", { ...web, expirationTime: null })
+  assert.deepEqual(first, { ok: true, id: first.id, count: 1 })
+  assert.deepEqual(saved(), [{ kind: "web", ...web, id: first.id }])
+  const keys = { p256dh: "new-key", auth: "new-auth" }
+  assert.deepEqual(await api(path, "POST", { kind: "web", ...web, keys }), first)
+  assert.deepEqual(saved()[0].keys, keys)
+
+  const apns = await api(path, "POST", { kind: "apns", token: "device", platform: "ios", device_id: "phone" })
+  assert.equal(apns.count, 2)
+  assert.deepEqual(await api(path, "POST", { kind: "apns", token: "device" }), apns)
+  // The same token under another kind is a separate target.
+  const fcm = await api(path, "POST", { kind: "fcm", token: "device", platform: "android" })
+  assert.equal(fcm.count, 3)
+  assert.notEqual(fcm.id, apns.id)
+  assert.equal(db.get("team"), undefined)
+  assert.ok(!JSON.stringify(await api()).includes("new-auth"))
+
+  for (const [error, data] of [
+    [/https/, { ...web, endpoint: "http://push.test/abc" }],
+    [/https/, { ...web, endpoint: "not a url" }],
+    [/auth/, { ...web, keys: { p256dh: "x", auth: " " } }],
+    [/p256dh/, { kind: "web", endpoint: web.endpoint }],
+    [/kind/, { endpoint: web.endpoint }],
+    [/kind/, { kind: "sms", token: "x" }],
+    [/token/, { kind: "apns", token: " " }],
+    [/token/, { kind: "fcm" }],
+    [/platform/, { kind: "fcm", token: "x", platform: "web" }],
+    [/device_id/, { kind: "fcm", token: "x", device_id: 1 }],
+  ])
+    await rejects(error, path, "POST", data)
+  await rejects(/id, endpoint or token/, path, "DELETE", {})
+  await rejects(/kind/, path, "DELETE", { token: "device", kind: "web" })
+  assert.equal(saved().length, 3)
+
+  assert.deepEqual(await api(path, "DELETE", { token: "device", kind: "apns" }), { ok: true, removed: 1, count: 2 })
+  assert.deepEqual(await api(path, "DELETE", { token: "device", kind: "apns" }), { ok: true, removed: 0, count: 2 })
+  assert.deepEqual(await api(path, "DELETE", { endpoint: web.endpoint }), { ok: true, removed: 1, count: 1 })
+  assert.deepEqual(await api(path, "DELETE", { id: fcm.id }), { ok: true, removed: 1, count: 0 })
+  await api(path, "POST", { kind: "apns", token: "both" })
+  await api(path, "POST", { kind: "fcm", token: "both" })
+  assert.equal((await api(path, "DELETE", { token: "both" })).removed, 2)
+})
+
+test("bot messages reach the push webhook and survive its failures", async (t) => {
+  const bindings = { ...env, PUSH_WEBHOOK_URL: "https://relay.test/send?key=hidden", PUSH_WEBHOOK_TOKEN: "relay-token" }
+  const { api, rejects, finish } = setup(t, () => ({ status: "completed", report: "Long\n" + "x".repeat(300) }), bindings)
+  const foreman = globalThis.fetch
+  const sent = []
+  let fail = false
+  t.mock.method(console, "warn", () => {})
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url) !== bindings.PUSH_WEBHOOK_URL) return foreman(url, init)
+    sent.push({ auth: init.headers.Authorization, ...JSON.parse(init.body) })
+    if (fail) throw Error("offline")
+    return new Response(null, { status: 204 })
+  })
+  const path = "threads/general/messages"
+  const ask = async (data) => {
+    await api(path, "POST", { text: "@Engineer hi", ...data })
+    await finish()
+    return (await api(path)).messages.at(-1)
+  }
+  await ask()
+  assert.equal(sent.length, 0)
+
+  const { id } = await api("push/register", "POST", web)
+  const msg = await ask()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].auth, "Bearer relay-token")
+  assert.deepEqual(sent[0].registrations, [{ kind: "web", ...web, id }])
+  const room = (await api()).rooms.find((r) => r.id === "general")
+  const { body, ...rest } = sent[0].notification
+  assert.deepEqual(rest, { title: "Engineer · " + room.name, thread: "general", message_id: msg.id, badge: 2 })
+  assert.match(body, /^Long x+…$/)
+  assert.equal(body.length, 160)
+
+  fail = true
+  await ask({ parent_id: msg.id })
+  assert.equal(sent[1].notification.parent_id, msg.id)
+  assert.equal(sent[1].notification.badge, 3)
+  const replies = (await api(path + "?parent_id=" + msg.id)).messages
+  assert.deepEqual(replies.map((m) => m.sender_type), ["user", "bot"])
+
+  const state = await api()
+  assert.equal(state.settings.has_push_webhook, true)
+  assert.ok(!JSON.stringify(state).includes("relay.test"))
+  await rejects(/https/, "settings", "PUT", { push_webhook_url: "http://relay.test" })
+})
+
+test("a saved push webhook works without environment settings", async (t) => {
+  const { api, finish, tasks } = setup(t)
+  await api("settings", "PUT", { push_webhook_url: "https://saved.test/send" })
+  await api("push/register", "POST", { kind: "apns", token: "device" })
+  await api("threads/chief/messages", "POST", { text: "Hi" })
+  await finish()
+  // The mock records every POST, including the webhook call.
+  const { notification, registrations } = tasks.at(-1)
+  assert.equal(notification.title, "Chief of Staff")
+  assert.equal(notification.badge, 1)
+  assert.equal(registrations[0].token, "device")
+})
+
+test("unread counts follow bots, groups and reply threads until read", async (t) => {
+  const { api, rejects, finish, db, writes } = setup(t)
+  const say = async (thread, data) => {
+    await api("threads/" + thread + "/messages", "POST", { text: "Hi", ...data })
+    await finish()
+  }
+  const unread = async () => (await api()).unread
+  const none = { total: 0, threads: {}, replies: {} }
+  assert.deepEqual(await unread(), none)
+  await say("engineer")
+  await say("engineer")
+  await say("general")
+  const parent = (await api("threads/engineer/messages")).messages[0].id
+  await say("engineer", { parent_id: parent })
+  // Both members of #general answer.
+  const all = { total: 5, threads: { engineer: 2, general: 2 }, replies: { [parent]: 1 } }
+  assert.deepEqual(await unread(), all)
+  const before = writes()
+  assert.deepEqual(await api("state/unread"), all)
+  assert.equal(writes(), before)
+
+  // An empty body marks only the main conversation.
+  const read = await api("threads/engineer/read", "POST")
+  assert.deepEqual(read, { ok: true, unread: { total: 3, threads: { general: 2 }, replies: { [parent]: 1 } } })
+  assert.deepEqual(await unread(), read.unread)
+  await api("threads/engineer/read", "POST", { parent_id: parent })
+  assert.deepEqual(await unread(), { total: 2, threads: { general: 2 }, replies: {} })
+  await api("threads/general/read", "POST", {})
+  assert.deepEqual(await unread(), none)
+  await rejects(/not found/, "threads/engineer/read", "POST", { parent_id: "missing" })
+
+  await say("engineer")
+  await say("engineer", { parent_id: parent })
+  assert.equal((await unread()).total, 2)
+  await api("bots/engineer", "DELETE")
+  assert.deepEqual(await unread(), none)
+  assert.deepEqual(db.get("unread"), {})
+})
+
+test("errors and user messages are not unread", async (t) => {
+  const { api, finish } = setup(t, () => ({ status: "failed", error: "Broken" }))
+  await api("threads/chief/messages", "POST", { text: "Hi" })
+  await finish()
+  assert.equal((await api("threads/chief/messages")).messages.at(-1).sender_type, "system")
+  assert.equal((await api()).unread.total, 0)
 })
 
 test("browser script parses and only looks up elements that exist", () => {

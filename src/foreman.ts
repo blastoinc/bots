@@ -6,6 +6,7 @@ export const defaults = {
   max_hops: 5,
   poll_timeout_s: 180,
   voice_model: "auto",
+  push_webhook_url: "",
 }
 export type Settings = typeof defaults
 

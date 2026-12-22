@@ -126,6 +126,7 @@ test("browser sessions proxy to core and keep its errors in the envelope", async
   const session = { id: "s1", bot_id: "chief", url: "https://core.test/", title: "Core", controller: "ai" }
   let failure
   const calls = core(t, ({ route, body }) => {
+    if (route === "GET /api/capabilities") return Response.json({ capabilities: {} })
     if (failure) return failure()
     if (route === "GET /api/browser/sessions") return Response.json({ ok: true, data: { sessions: [session] } })
     if (route === "POST /api/browser/sessions" || route === "GET /api/browser/sessions/s1") return Response.json({ session })
@@ -212,7 +213,7 @@ test("low-disk warnings use strict 15 percent and 10 GB limits", () => {
 test("UI includes Live Browser and Workers hooks with a valid script", () => {
   for (const id of ["liveBrowser", "browser", "frame", "address", "control", "controlStatus", "quickAction", "actions", "workers"])
     assert.ok(html.includes('id="' + id + '"'), id)
-  for (const text of ["Take control", "Hand back to AI", "AI controlling", "You have control — AI paused", "Low disk"])
+  for (const text of ["Take control", "Hand back to AI", "AI controlling", "You have control · AI paused", "Low disk"])
     assert.ok(html.includes(text), text)
   new Function(html.match(/<script>([\s\S]*)<\/script>/)[1])
 })

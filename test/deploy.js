@@ -5,6 +5,7 @@ import { options, backendAction, deployedUrl, generateToken, plan } from "../scr
 test("bootstrap dry-run plans, flags and existing wiring", () => {
   const config = options(["--dry-run", "--foreman-path", "../agent"])
   assert.ok(config.dry)
+  assert.equal(options(["--core-path", "../core"]).path, "../core")
   assert.match(plan(config).join(" "), /local Blasto Core/)
   assert.equal(backendAction(config, false), "deploy")
   assert.equal(backendAction(config, true), "preserve")

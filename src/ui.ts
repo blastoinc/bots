@@ -1,3 +1,4 @@
+import { trustDialog, trustScript } from "./trust_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
@@ -139,7 +140,7 @@ section,header{padding:12px}button{padding:8px}}
 <textarea rows="2" id="draft" required placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
 </div>
 <div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select><small id="modelInfo"></small>
-<button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
+<button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
 </form>
 </section>
 <aside hidden id="panel"></aside>
@@ -164,6 +165,7 @@ section,header{padding:12px}button{padding:8px}}
 </main>
 ${remoteDialogs}
 ${helpDialog}
+${trustDialog}
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
 const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
@@ -268,8 +270,13 @@ $('logout').onclick=async()=>{
 async function api(path,method='GET',data){
   const headers={'Content-Type':'application/json','Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
-  if(res.status===401)location.replace('/')
   const result=await res.json()
+  if(res.status===401&&!result.code)location.replace('/')
+  if(res.status===409&&result.code==='approval_required'&&result.approval?.status==='pending'&&
+     method==='POST'&&!data?.dry_run&&!data?.approval_id&&!path.startsWith('trust/')){
+    if(await guardrails.confirmAction(result.approval))return api(path,method,{...data,approval_id:result.approval.id})
+    throw Error(t('trust_cancelled'))
+  }
   if(!res.ok)throw Object.assign(Error(result.error?.message||result.error||res.status),{status:res.status})
   return result
 }
@@ -369,7 +376,10 @@ async function vibe(){
     '<p>RECENT ACTIVITY</p>'+entries.slice(0,5).map(x=>'<div><small>'+esc(x.project_id)+' · '+esc(x.author.name)+'</small>'+
       (x.marked?'<span class="badge">'+esc(x.mark_label||'Marked')+'</span> ':'')+esc(x.message)+'</div>').join(''),async d=>{
       const {project,marked,vibe_url,...data}=d
-      const result=await api('vibe/projects/'+project+'/activity','POST',{...data,marked:!!marked,vibe_url:vibe_url||undefined})
+      const path='vibe/projects/'+project+'/activity'
+      const body={...data,task_id:crypto.randomUUID(),marked:!!marked,vibe_url:vibe_url||undefined}
+      if(!await guardrails.preview(path,body))return
+      const result=await api(path,'POST',body)
       $('error').textContent=result.forwarded?'Posted to Blasto Vibe':'Saved locally · Not forwarded'
       setTimeout(()=>$('error').textContent='',4500)
     })
@@ -399,8 +409,9 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
+    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
   bindSwitcher()
+  guardrails.discover()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('openRemote').onclick=()=>openRemote()
@@ -689,7 +700,13 @@ $('composer').onsubmit=async e=>{
   clearTimeout(timer)
   $('send').disabled=true
   try{
-    await api(thread(),'POST',current.kind==='shared_space'?{content:text}:{text,...turn()})
+    const path=thread()
+    const body=current.kind==='shared_space'?{content:text}:{text,...turn()}
+    if(current.kind==='shared_space'&&botQuery()){
+      body.task_id=crypto.randomUUID()
+      if(!await guardrails.preview(path,body))return
+    }
+    await api(path,'POST',body)
     if(v===version)$('draft').value=''
   }finally{if(v===version)poll(v)}
 }
@@ -766,7 +783,7 @@ async function watchBrowser(v){
 function drawBrowser(s){
   human=s.controller==='human'
   viewport=s.viewport
-  $('controlStatus').textContent=human?'You have control — AI paused':'AI controlling'
+  $('controlStatus').textContent=human?t('trust_humanControl'):t('trust_aiControl')
   $('control').textContent=human?'Hand back to AI':'Take control'
   if(document.activeElement!==$('address'))$('address').value=s.url
   $('frame').hidden=!s.frame
@@ -1027,7 +1044,9 @@ async function health(){
     if(v===version)await health()
   })
   $('log').querySelectorAll('[data-recover]').forEach(b=>action(b,async()=>{
-    await api('health/recover','POST',{worker_id:b.dataset.recover})
+    const body={worker_id:b.dataset.recover}
+    if(!await guardrails.preview('health/recover',body))return
+    await api('health/recover','POST',body)
     b.replaceWith('Recovery requested')
   }))
   $('log').querySelectorAll('[data-restore]').forEach(b=>action(b,async()=>{
@@ -1078,7 +1097,11 @@ async function sourceControl(){
     const {product,provider,repo,number,title,head,base,description,body,strategy,workflow,ref,run}=Object.fromEntries(new FormData(form))
     const target={provider,repo}
     const get=path=>api('vcs/'+path+'?'+new URLSearchParams(target))
-    const post=(path,data)=>api('vcs/'+path,'POST',{...target,...data})
+    const post=async(path,data)=>{
+      const body={...target,...data}
+      if(path!=='bindings'&&!await guardrails.preview('vcs/'+path,body))return
+      return api('vcs/'+path,'POST',body)
+    }
     const label=(provider||'auto')+' · '+repo
     async function submit(){
       if(action==='save'||action==='clear'){
@@ -1263,7 +1286,7 @@ function choices(q,a={}){
   const value=a.value??q.default_value
   const options=q.options||[]
   const selected=v=>value===undefined?options.some(o=>o.value===v&&o.recommended):[].concat(value).includes(v)
-  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' — '+esc(o.description):'')
+  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' · '+esc(o.description):'')
   let body=input('Answer','value',value)
   if(q.input_type==='select')body='<select name="value" aria-label="Answer"><option value="">Choose…</option>'+
     options.map(o=>'<option value="'+esc(o.value)+'" '+(selected(o.value)?'selected':'')+'>'+label(o)+'</option>').join('')+'</select>'
@@ -1571,6 +1594,7 @@ ${remoteScript}
 return {openRemote,openVault}
 })()
 ${helpScript}
+${trustScript}
 load().then(helpCenter.shortcut)
 </script></html>`
 }

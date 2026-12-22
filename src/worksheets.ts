@@ -41,7 +41,7 @@ export function exportWorksheetMarkdown(w: Worksheet) {
     for (const q of s.questions) {
       const a = w.answers[q.id]
       lines.push("### " + q.prompt, q.note, (a && decision({ ...a, note: undefined }, q)) || "Undecided",
-        a?.note && "Note — " + a.note)
+        a?.note && "Note · " + a.note)
     }
   }
   return lines.filter(Boolean).join("\n\n") + "\n"
@@ -116,7 +116,7 @@ export function worksheetRoute(db: SyncKvStorage, method: string, id: string, su
       if (!decision({ ...a, note: undefined }, q)) return []
       const source_ref = "worksheet/" + w.id + "/" + q.id
       return [{ id: source_ref.replaceAll("/", ":"), source_ref, category: "project_learning" as const,
-        content: w.title + " — " + q.prompt + " " + decision(a, q) }]
+        content: w.title + " · " + q.prompt + " " + decision(a, q) }]
     })
     learn(db, entries)
   }

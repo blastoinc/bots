@@ -1,4 +1,4 @@
-import type { Settings } from "./foreman.ts"
+import { ForemanError, type Settings } from "./foreman.ts"
 
 export const capabilities = {
   api_version: "2026-12-22",
@@ -74,16 +74,20 @@ async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage)
   try {
     const target = new URL(s.foreman_url)
     target.pathname = target.pathname.replace(/\/$/, "") + "/api" + path
-    for (const [k, v] of new URL(req.url).searchParams) if (k !== "project") target.searchParams.append(k, v)
+    for (const [k, v] of new URL(req.url).searchParams) if (k !== "project" && k !== "lease_token") target.searchParams.append(k, v)
     if (s.foreman_project) target.searchParams.set("project", s.foreman_project)
     const res = await fetch(target, {
       method: req.method,
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
-      headers: { Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json" },
+      headers: { "X-Blasto-Surface": req.headers.get("X-Blasto-Surface") || "web", Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json" },
       body: req.body ? await req.arrayBuffer() : undefined,
     })
-    if (!res.ok) return reply({ error: "Core request failed" }, res.status >= 400 ? res.status : 502)
+    if (!res.ok) {
+      const failure = await res.json<Data>().catch(() => null)
+      if (failure?.api_version === "v1" && failure.code) throw new ForemanError("", res.status, failure)
+      return reply({ error: "Core request failed" }, res.status >= 400 ? res.status : 502)
+    }
     if (req.method === "DELETE" && path.startsWith("/remote-sessions/"))
       db.delete("remote-alias/" + path.split("/")[2])
     if (res.status === 204) return reply({ ok: true })
@@ -97,7 +101,8 @@ async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage)
       if (typeof id === "string") db.put("remote-alias/" + id, true)
     }
     return reply(result, res.status)
-  } catch {
+  } catch (e) {
+    if (e instanceof ForemanError) throw e
     return reply({ error: "Core unavailable" }, 502)
   }
 }

@@ -78,7 +78,7 @@ async function main() {
     } else url = "existing URL preserved (Cloudflare hides secret values)"
     console.log("Deploying Blasto Bots…")
     const team = deployedUrl(wrangler(".", ...args))
-    console.log("Blasto Bots:", team, "— open immediately to finish owner setup.")
+    console.log("Blasto Bots:", team, "· Open immediately to finish owner setup.")
     console.log("Blasto Core:", url)
     console.log("Keep the Blasto Core admin token safe.", file || "")
   } finally { rmSync(temp, { recursive: true, force: true }) }

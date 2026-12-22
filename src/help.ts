@@ -10,6 +10,7 @@ const topics = [
   ["browser-control", "Control"],
   ["mobile-desktop", "Apps"],
   ["troubleshooting", "Support"],
+  ["trust-guardrails", "Trust"],
 ] as const
 
 export function articles(language: Language) {

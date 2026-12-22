@@ -89,7 +89,7 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 
 ## Troubleshooting
 
-- **Missing code** — Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
-- **401 or wrong workspace** — Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
-- **Provider pending** — Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.
-- **Task stuck** — Check the backend job and worker logs, then review the poll timeout in Settings. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.
+- **Missing code** · Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
+- **401 or wrong workspace** · Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
+- **Provider pending** · Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.
+- **Task stuck** · Check the backend job and worker logs, then review the poll timeout in Settings. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.

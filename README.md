@@ -2,7 +2,56 @@
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
 
-**Agent Foreman** runs every AI task and manages models, difficulty, providers, and tools. This app only calls its HTTP API. Keep provider keys and integrations in the Foreman Control Plane.
+**Agent Foreman** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Foreman machine.
+
+## Deploy to Cloudflare
+
+Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run:
+
+```sh
+npm run deploy:cloudflare
+```
+
+**Open the printed Foreman Team URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
+
+The script checks your Cloudflare login and existing Worker secrets. Supply both `FOREMAN_URL` and `FOREMAN_API_TOKEN` in the environment or follow the prompts. The flags `--foreman-url` and `--foreman-token` also work, but command arguments may appear in shell history. Without an existing backend, the script clones `blasto333/agent-foreman`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
+
+```sh
+npm run deploy:cloudflare -- --dry-run
+npm run deploy:cloudflare -- --foreman-path ../agent-foreman
+```
+
+The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in the ignored `.foreman-team-deploy.json` (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
+
+## Setup chat
+
+After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
+
+1. Enter the Agent Foreman URL and admin token, or select **Verify** for an existing connection. Worker settings `FOREMAN_URL` and `FOREMAN_API_TOKEN` take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
+2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
+3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Foreman's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Foreman accepted the configuration. It does not test model access.
+4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
+
+Set credentials on the machine running the Foreman agent. Never paste provider keys into chat. OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY` with Claude CLI, xAI Grok uses `XAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
+
+**Settings** shows onboarding status. **Re-run Setup Chat** starts a fresh conversation and retains saved configuration. **Re-sync to Agent Foreman** reapplies saved choices after a backend reset while preserving unrelated configuration. Neither action reopens owner registration.
+
+For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wrangler.jsonc`. Only built-in instructions go to Workers AI. The steps and buttons are deterministic, and built-in prompts work when the binding is absent or fails. This binding is independent of the Foreman task provider.
+
+## Sign in and manage security
+
+Open **Security** in the sidebar. All sign-in methods grant full owner access.
+
+- **Owner** changes the username or password after checking the current password. Credentials use salted PBKDF2-SHA256. Saving signs out other browser sessions. Signed session cookies expire after 30 days. **Sign out** revokes the current cookie.
+- **GitHub** shows the callback URL (`https://<your-host>/auth/github/callback`). Register it in a GitHub OAuth app and save the client ID, client secret and one allowed GitHub username. The login page then offers **Sign in with GitHub**. The saved secret stays in the Durable Object.
+- **Cloudflare Access** accepts a team domain such as `myteam.cloudflareaccess.com`, the application's AUD tag and one allowed email. Configure the Access application in Cloudflare first. The Worker verifies the assertion header or Access cookie on each request. A valid Access session can sign you straight back in after local sign-out. Sign out of Access separately. Either provider can be disabled in Security.
+- **API key** generates, rotates or revokes a script credential. Copy it immediately into a secret store. Only its SHA-256 hash is retained. Rotation invalidates the previous key. The Agent Foreman admin token is exclusively for outbound calls.
+
+```sh
+curl -H "Authorization: Bearer $TEAM_API_KEY" https://your-worker.example.com/api/state
+```
+
+Protected API requests without valid credentials return JSON with HTTP 401. Browser writes must come from the same origin.
 
 ## Local development
 
@@ -10,10 +59,12 @@ Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm in
 
 ```sh
 npm ci
+cp .dev.vars.example .dev.vars
+# Set or remove both optional Agent Foreman values.
 npm run dev
 ```
 
-Open the local URL and save **Settings** with the Agent Foreman URL, admin token, and optional project. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
+Open the localhost URL, register the owner and follow **#setup**. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
 
 Open a DM and use **Bot inspector** to edit the bot and its files. In a room, mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
 
@@ -21,9 +72,7 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 
 ## Configuration and deployment
 
-**Restrict access before exposing the Worker.** This single-team app has no built-in login. Anyone with access can read chats and files, edit settings, and submit work using the configured admin credentials. Use a private route or Cloudflare Access covering the UI and API.
-
-Deploy with `npx wrangler deploy`. Optionally set Worker secrets with `npx wrangler secret put FOREMAN_URL` and `npx wrangler secret put FOREMAN_API_TOKEN`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
+For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put FOREMAN_URL` and `npx wrangler secret put FOREMAN_API_TOKEN`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
 Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and model are prompt hints since this Foreman version ignores those fields. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
@@ -33,7 +82,8 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/state` | Bots with files, rooms, and settings without the token |
+| GET | `/state` | Bots with files, rooms, onboarding progress and settings without the token |
+| POST | `/onboarding` | Send the current `revision` with `text` (or `token` at the token step), or send `action` set to `restart` or `sync` |
 | POST | `/bots`, `/rooms` | Create a bot or room with a name. Rooms take a `members` array of bot IDs |
 | PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete |
 | POST | `/bots/:id/files` | Add a file with `name` and `content` |

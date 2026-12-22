@@ -1,6 +1,10 @@
 {
   "name": "foreman-team",
   "main": "src/index.ts",
+  // Configure the owner in the GUI immediately after deployment. FOREMAN_URL pins the backend.
+  // Optional secret FOREMAN_API_TOKEN authenticates outbound calls to Agent Foreman.
+  // Optional Workers AI phrasing for Setup. Leave commented to use built-in prompts.
+  // "ai": { "binding": "AI" },
   "compatibility_date": "2026-05-01",
   "durable_objects": { "bindings": [{ "name": "BOTS", "class_name": "BotsDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotsDO"] }]

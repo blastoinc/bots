@@ -25,7 +25,7 @@ function setup(env = {}) {
       return structuredClone((reverse ? entries.reverse() : entries).slice(0, limit))
     },
   }
-  const app = new App(db, env, async () => {
+  let app = new App(db, env, async () => {
     writes++
   })
   async function api(path = "state", method = "GET", data) {
@@ -34,7 +34,7 @@ function setup(env = {}) {
     assert.equal(res.status, 200, JSON.stringify(value))
     return value
   }
-  return { api, writes: () => writes, step: () => app.alarm() }
+  return { api, db, reload: () => { app = new App(db, env, async () => {}) }, writes: () => writes, step: () => app.alarm() }
 }
 const thread = "threads/general/messages"
 const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "secret" }
@@ -199,4 +199,293 @@ test("a poll deadline stops the turn and clears thinking", async (t) => {
   const result = await api(thread)
   assert.equal(result.thinking, false)
   assert.match(result.messages.at(-1).text, /timed out/)
+})
+
+const { gate } = await import("../src/auth.ts")
+const owner = { username: "owner", password: "test password" }
+const cookie = response => response.headers.getSetCookie().at(-1).split(";")[0]
+
+function auth(http = async () => { throw Error("Unexpected fetch") }) {
+  const map = new Map()
+  let writes = 0
+  const db = {
+    get: key => structuredClone(map.get(key)),
+    put(key, value) { writes++; map.set(key, structuredClone(value)) },
+    delete(key) { writes++; map.delete(key) },
+  }
+  const app = new App(db, env, async () => { writes++ })
+  async function request(path, method = "GET", data, headers = {}) {
+    const before = writes
+    const req = new Request("https://local" + path, { method, headers, body: JSON.stringify(data) })
+    const res = await gate(req, db, http) ?? await app.fetch(req)
+    if (method === "GET") assert.equal(writes, before, path)
+    return res
+  }
+  const create = async () => ({ Cookie: cookie(await request("/api/setup", "POST", owner)) })
+  return { request, create, db }
+}
+
+test("setup is open once, even for concurrent requests, and immediately signs in", async () => {
+  const { request, db } = auth()
+  assert.match(await (await request("/")).text(), /Setup/)
+  assert.equal((await request("/api/state")).status, 401)
+  assert.equal((await request("/api/setup", "POST", owner, { Origin: "https://other" })).status, 403)
+  assert.equal((await request("/api/setup", "POST", { ...owner, password: "short" })).status, 400)
+  const results = await Promise.all([1, 2].map(() => request("/api/setup", "POST", owner)))
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+  const created = results.find(r => r.ok)
+  assert.match(created.headers.get("set-cookie"), /HttpOnly; Secure; SameSite=Lax; Path=\//)
+  assert.equal((await request("/api/state", "GET", undefined, { Cookie: cookie(created) })).status, 200)
+  assert.equal((await request("/api/setup", "POST", owner)).status, 409)
+  assert.ok(db.get("owner").iterations >= 100000)
+  assert.ok(!JSON.stringify(db.get("owner")).includes(owner.password))
+  assert.match(await (await request("/")).text(), /Sign in/)
+})
+
+test("login, credential rotation and logout invalidate old cookies", async () => {
+  const { request, create } = auth()
+  const first = await create()
+  const state = async headers => (await request("/api/state", "GET", undefined, headers)).status
+  const login = data => request("/api/login", "POST", data)
+  assert.equal((await login({ ...owner, password: "incorrect" })).status, 401)
+  assert.equal((await login({ ...owner, username: "other" })).status, 401)
+  const second = { Cookie: cookie(await login(owner)) }
+  assert.equal(await state(second), 200)
+  assert.equal(await state({ Cookie: second.Cookie + "x" }), 401)
+  const updated = { username: "new", password: "new password" }
+  const change = current => request("/api/security/owner", "PUT", { ...updated, current }, first)
+  assert.equal((await change("wrong")).status, 403)
+  const rotated = { Cookie: cookie(await change(owner.password)) }
+  assert.equal(await state(first), 401)
+  assert.equal(await state(second), 401)
+  assert.equal(await state(rotated), 200)
+  assert.equal((await login(owner)).status, 401)
+  const other = { Cookie: cookie(await login(updated)) }
+  const logout = await request("/api/logout", "POST", {}, rotated)
+  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/)
+  assert.equal(await state(rotated), 401)
+  assert.equal(await state(other), 200)
+})
+
+test("API keys are hashed, rotatable, revocable and independent of Agent Foreman", async () => {
+  const { request, create, db } = auth()
+  const headers = await create()
+  const use = async key => (await request("/api/state", "GET", undefined, { Authorization: "Bearer " + key })).status
+  const generate = async () => (await (await request("/api/security/apiKey", "POST", {}, headers)).json()).key
+  assert.equal((await request("/api/security")).status, 401)
+  const key = await generate()
+  assert.notEqual(db.get("apiKey"), key)
+  assert.equal(await use(env.FOREMAN_API_TOKEN), 401)
+  assert.equal(await use(key), 200)
+  const next = await generate()
+  assert.equal(await use(key), 401)
+  assert.equal(await use(next), 200)
+  await request("/api/security/apiKey", "DELETE", undefined, headers)
+  assert.equal(await use(next), 401)
+})
+
+test("GitHub checks state before exchange, limits login and never exposes the saved secret", async () => {
+  let login = "other", calls = 0
+  const { request, create } = auth(async (url, init) => {
+    calls++
+    if (url === "https://github.com/login/oauth/access_token") {
+      assert.equal(init.body.get("client_secret"), "private")
+      assert.equal(init.body.get("redirect_uri"), "https://local/auth/github/callback")
+      return Response.json({ access_token: "oauth" })
+    }
+    assert.equal(url, "https://api.github.com/user")
+    assert.equal(init.headers.Authorization, "Bearer oauth")
+    return Response.json({ login })
+  })
+  const headers = await create()
+  const path = "/api/security/github"
+  await request(path, "PUT", { clientId: "id", secret: "private", login: "Owner" }, headers)
+  assert.ok(!(await (await request("/api/security", "GET", undefined, headers)).text()).includes("private"))
+  assert.match(await (await request("/")).text(), /Sign in with GitHub/)
+  const start = await request("/auth/github/login")
+  const url = new URL(start.headers.get("location"))
+  assert.equal(url.origin, "https://github.com")
+  const state = url.searchParams.get("state")
+  const callback = value => request("/auth/github/callback?code=x&state=" + value, "GET", undefined, { Cookie: cookie(start) })
+  assert.equal((await callback("wrong")).status, 403)
+  assert.equal(calls, 0)
+  assert.equal((await callback(state)).status, 403)
+  login = "owner"
+  const signed = await callback(state)
+  assert.equal(signed.status, 302)
+  assert.equal((await request("/api/state", "GET", undefined, { Cookie: cookie(signed) })).status, 200)
+  await request(path, "DELETE", undefined, headers)
+  assert.equal((await callback(state)).status, 401)
+})
+
+test("Access validates team domain, RS256, claims and email, caches keys and can be disabled", async () => {
+  const alg = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }
+  const pair = await crypto.subtle.generateKey({ ...alg, modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]) }, true, ["sign", "verify"])
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  const config = { domain: "mine.cloudflareaccess.com", aud: "app", email: "Owner@example.org" }
+  let calls = 0
+  const { request, create } = auth(async url => {
+    calls++
+    assert.equal(url, "https://" + config.domain + "/cdn-cgi/access/certs")
+    return Response.json({ keys: [{ ...jwk, kid: "one" }] })
+  })
+  const headers = await create()
+  const path = "/api/security/access"
+  assert.equal((await request(path, "PUT", { ...config, domain: "evil.test/#.cloudflareaccess.com" }, headers)).status, 400)
+  assert.equal((await request(path, "PUT", config, headers)).status, 200)
+  const encode = obj => Buffer.from(JSON.stringify(obj)).toString("base64url")
+  const now = Math.floor(Date.now() / 1000)
+  async function jwt(overrides) {
+    const payload = { iss: "https://" + config.domain, aud: ["app"], email: "owner@example.org", exp: now + 300, nbf: now - 10, ...overrides }
+    const data = encode({ alg: "RS256", kid: "one" }) + "." + encode(payload)
+    const sig = await crypto.subtle.sign(alg, pair.privateKey, Buffer.from(data))
+    return data + "." + Buffer.from(sig).toString("base64url")
+  }
+  const state = async token => (await request("/api/state", "GET", undefined, { "Cf-Access-Jwt-Assertion": token })).status
+  const good = await jwt()
+  assert.equal(await state(good), 200)
+  assert.equal((await request("/api/state", "GET", undefined, { Cookie: "CF_Authorization=" + good })).status, 200)
+  assert.equal(await state(good.slice(0, -6) + "AAAAAA"), 401)
+  for (const claim of [{ aud: ["other"] }, { iss: "wrong" }, { exp: now }, { nbf: now + 100 }, { email: "other" }])
+    assert.equal(await state(await jwt(claim)), 401)
+  assert.equal(calls, 1)
+  await request(path, "DELETE", undefined, headers)
+  assert.equal(await state(good), 401)
+})
+
+function concierge(t, bindings = {}) {
+  const app = setup(bindings)
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ path: url.pathname, method: init.method, auth: init.headers.Authorization,
+      body: init.body && JSON.parse(init.body) })
+    if (url.pathname === "/api/config") return Response.json({
+      config: { max_jobs: 7, providers: { codex: {}, claude: { options: { stream_json: true } } } },
+      config_version: 12,
+    })
+    if (url.pathname === "/api/projects") return Response.json({
+      active_project: "default", projects: [{ id: "default", repos: ["org/old"] }],
+    })
+    return Response.json({})
+  })
+  const read = async () => (await app.api()).onboarding
+  async function reply(text) {
+    const { revision, step } = await read()
+    const result = await app.api("onboarding", "POST", { revision, [step === "token" ? "token" : "text"]: text })
+    assert.deepEqual(result, { ok: true })
+    return read()
+  }
+  return { ...app, calls, read, reply }
+}
+
+test("Setup resumes at the saved step and stores the token only in settings", async t => {
+  const prompts = []
+  const { reply, api, read, db, reload, calls, writes } = concierge(t, {
+    AI: { async run(_, input) { prompts.push(input.prompt); throw Error("offline") } },
+  })
+  assert.equal((await read()).step, "url")
+  assert.equal(writes(), 0)
+  const token = "private-foreman-credential"
+  const masked = await reply("https://control.test")
+  assert.equal(masked.step, "token")
+  reload()
+  assert.deepEqual(await read(), masked)
+  const connected = await reply(token)
+  assert.equal(connected.step, "repo")
+  assert.equal(calls[0].auth, "Bearer " + token)
+  assert.equal(calls[0].path, "/api/state")
+  assert.equal(calls[0].method, "GET")
+  assert.equal(db.get("team").settings.foreman_token, token)
+  assert.ok(prompts.length)
+  assert.ok(!JSON.stringify([await api(), db.get("onboarding"), prompts]).includes(token))
+  const before = writes()
+  reload()
+  assert.deepEqual(await read(), connected)
+  assert.equal(writes(), before)
+  assert.equal((await reply("org/new")).step, "routing")
+  assert.equal((await reply("least_busy")).step, "provider")
+  await reply("OpenAI")
+  assert.equal((await reply("gpt-4o-mini")).step, "team")
+  assert.deepEqual(calls.at(-1).body, { primary_repo: "org/new", repos: ["org/old", "org/new"] })
+  assert.equal((await reply("Finish")).complete, true)
+  reload()
+  assert.equal((await read()).complete, true)
+  await api("onboarding", "POST", { action: "sync" })
+  const put = calls.filter(c => c.method === "PUT" && c.path === "/api/config")
+  assert.equal(put.length, 2)
+  assert.deepEqual(put[1].body, {
+    max_jobs: 7, policy: "least_busy",
+    providers: { codex: {}, claude: { options: { stream_json: true } }, openai: {
+      type: "openai_compatible", model: "gpt-4o-mini",
+      options: { base_url: "https://api.openai.com/v1", api_key_env: "OPENAI_API_KEY" },
+    } },
+  })
+  await api("onboarding", "POST", { action: "restart" })
+  assert.equal((await read()).step, "verify")
+})
+
+test("Setup verifies pinned credentials and rejects premature completion and stale replies", async t => {
+  const { reply, read, calls, api } = concierge(t, env)
+  assert.equal((await read()).step, "verify")
+  await reply("Verify")
+  assert.equal(calls[0].auth, "Bearer " + env.FOREMAN_API_TOKEN)
+  await reply("Skip")
+  const required = await reply("Skip")
+  await assert.rejects(reply("Finish"), /suggested replies/)
+  await assert.rejects(api("onboarding", "POST", { revision: 0, text: "Finish" }), /Reload/)
+  await assert.rejects(api("onboarding", "POST", { action: "sync" }), /provider first/)
+  assert.deepEqual(await read(), required)
+  assert.equal(required.complete, false)
+  assert.equal(calls.length, 1)
+})
+
+test("Setup maps multiple providers to Foreman options and keeps existing CLI settings", async t => {
+  const { reply, calls, read } = concierge(t, env)
+  for (const value of ["Verify", "Skip", "Skip"]) await reply(value)
+  for (const [choice, endpoint] of [
+    ["Workers AI", "a".repeat(32)], ["Anthropic"], ["Grok"], ["Ollama", "http://local:11434"],
+    ["OpenRouter"], ["Custom", "https://models.test/v1"],
+  ]) {
+    if ((await read()).step === "team") await reply("Add provider")
+    await reply(choice)
+    if (endpoint) await reply(endpoint)
+    await reply("my-model")
+  }
+  const p = calls.at(-1).body.providers
+  assert.equal(p.workers_ai.options.api_key_env, "CLOUDFLARE_API_TOKEN")
+  assert.equal(p.claude.options.stream_json, true)
+  assert.deepEqual(p.grok.options, {})
+  assert.equal(p.ollama.type, "ollama")
+  assert.equal(p.openrouter.type, "openrouter")
+  assert.equal(p.custom.options.base_url, "https://models.test/v1")
+})
+
+test("Setup stays at the masked token step on verification failure without echoing errors", async t => {
+  const { api, db, writes } = setup({ FOREMAN_URL: env.FOREMAN_URL })
+  const token = "bad-private-token"
+  t.mock.method(globalThis, "fetch", async () => { throw Error(token) })
+  const before = await api()
+  assert.equal(before.onboarding.step, "token")
+  await assert.rejects(api("onboarding", "POST", { revision: 0, token }), error => {
+    assert.match(error.message, /Agent Foreman request failed/)
+    return !error.message.includes(token)
+  })
+  assert.deepEqual(await api(), before)
+  assert.equal(writes(), 0)
+  assert.equal(db.get("team"), undefined)
+})
+
+test("Setup requires a model and successful config sync before team confirmation", async t => {
+  const { reply, read, db } = concierge(t, { ...env, AI: { run: async () => ({ response: "Happy to help!" }) } })
+  for (const value of ["Verify", "Skip", "Skip", "OpenAI"]) await reply(value)
+  const model = await read()
+  assert.match(model.messages.at(-1).text, /^Happy to help! .*OPENAI_API_KEY/)
+  await assert.rejects(reply("Finish"), /model name/)
+  await assert.rejects(reply("Skip"), /model name/)
+  await assert.rejects(reply("sk-provided-by-mistake"), /model name/)
+  t.mock.method(globalThis, "fetch", async (_, init) =>
+    init.method === "PUT" ? new Response(null, { status: 403 }) : Response.json({ config: { providers: {} } }))
+  await assert.rejects(reply("gpt-4o-mini"), /request failed/)
+  assert.deepEqual(await read(), model)
+  assert.deepEqual(db.get("onboarding").providers, {})
 })

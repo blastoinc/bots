@@ -1,0 +1,43 @@
+import { randomBytes } from "node:crypto"
+import { parseArgs } from "node:util"
+
+export function options(args, env = {}) {
+  const { values } = parseArgs({ args, options: {
+    "dry-run": { type: "boolean" }, overwrite: { type: "boolean" },
+    "foreman-path": { type: "string" }, "foreman-url": { type: "string" }, "foreman-token": { type: "string" },
+  } })
+  const url = values["foreman-url"] || env.FOREMAN_URL
+  const token = values["foreman-token"] || env.FOREMAN_API_TOKEN
+  if (!!url !== !!token) throw Error("Provide both FOREMAN_URL and FOREMAN_API_TOKEN.")
+  if (url && !/^https:\/\//i.test(url)) throw Error("Use an HTTPS Agent Foreman URL.")
+  return { url, token, path: values["foreman-path"], dry: values["dry-run"], overwrite: values.overwrite }
+}
+
+export const generateToken = () => randomBytes(32).toString("hex")
+
+export function deployedUrl(output) {
+  const url = output.match(/https:\/\/[\w-]+\.[\w-]+\.workers\.dev\b/i)?.[0]
+  if (!url) throw Error("No workers.dev URL in Wrangler output. Check that workers.dev is enabled.")
+  return url
+}
+
+export function backendAction(config, wired, existing) {
+  if (wired && !config.overwrite) return "preserve"
+  if (config.url || existing) return "connect"
+  if (config.path || existing === false) return "deploy"
+  return "ask"
+}
+
+export function plan(config) {
+  const action = backendAction(config, false)
+  return [
+    "Check npx wrangler whoami and list Worker secrets.",
+    config.overwrite ? "Replace existing wiring." : "Preserve existing wiring if present.",
+    ...(action === "ask" ? ["Ask whether to connect an existing Agent Foreman or deploy one."] : []),
+    ...(action === "connect" ? ["Use supplied Agent Foreman credentials."] : [
+      (config.path ? "Use local Agent Foreman" : "Clone blasto333/agent-foreman") +
+      " if deploying. Install dependencies, save a fresh admin token locally, deploy and set the secret.",
+    ]),
+    "Deploy foreman-team with npx wrangler deploy, supplying backend secrets if needed. Finish setup in the GUI.",
+  ]
+}

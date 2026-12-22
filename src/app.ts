@@ -1,8 +1,10 @@
+import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
 
 export interface Config {
+  AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
 }
@@ -40,6 +42,8 @@ function errorText(e: unknown, token = "") {
 }
 
 export class App {
+  private settingUp = false
+
   constructor(
     private db: SyncKvStorage,
     private env: Config,
@@ -80,19 +84,27 @@ export class App {
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
-        /^\/api\/(state|settings|bots|rooms|threads|foreman)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
+        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
-      const d = write ? await req.json<Record<string, any>>() : {}
+      const d = write ? await req.json<Record<string, any>>().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
       const stored = this.db.get<Team>("team")
       // Show the starter team in memory until the first mutation persists it; GETs never write.
       const team = stored ?? { ...starters(), settings: { ...defaults } }
       const { bots, rooms, settings } = team
       const s = this.settings(settings)
+      const setup = () => {
+        const x = this.db.get<Setup>("onboarding")
+        if (!x) return initial(s)
+        // A redeploy can supply previously missing credentials.
+        if ((x.step === "url" && s.foreman_url) || (x.step === "token" && s.foreman_token))
+          return initial(s, x)
+        return x
+      }
       const bot = bots.find((b) => b.id === id)
       const room = rooms.find((r) => r.id === id)
       const busy = this.db.get<Work>("work/" + id)
@@ -105,6 +117,7 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, ...summary } = s
           return json({
+            onboarding: view(setup()),
             bots,
             rooms,
             settings: {
@@ -128,7 +141,40 @@ export class App {
         return missing()
       }
 
+      if (route === "onboarding" && !id && method === "POST") {
+        check(!this.settingUp, "Setup is busy. Please retry.")
+        const x = setup()
+        check(!d.action || d.action === "sync" || d.action === "restart")
+        const step = x.step
+        const connecting = !d.action && (step === "url" || step === "token")
+        if (connecting) {
+          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
+          check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
+        }
+        this.settingUp = true
+        try {
+          const next = await advance(x, s, d, this.env.AI)
+          if (next) {
+            // Other team edits may have landed during a network call.
+            const latest = this.db.get<Team>("team")
+            const target = (latest ?? team).settings
+            if (connecting) {
+              if (step === "url") {
+                target.foreman_url = s.foreman_url
+                target.foreman_token = ""
+              } else target.foreman_token = s.foreman_token
+            }
+            if (connecting || !latest) this.db.put("team", latest ?? team)
+            this.db.put("onboarding", next)
+          }
+          return json({ ok: true })
+        } finally {
+          this.settingUp = false
+        }
+      }
+
       if (route === "settings" && !id && method === "PUT") {
+        check(!this.settingUp, "Setup is busy. Please retry.")
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
@@ -138,17 +184,7 @@ export class App {
             "Invalid limit",
           )
         }
-        if (settings.foreman_url) {
-          const url = new URL(settings.foreman_url)
-          check(
-            ["http:", "https:"].includes(url.protocol) &&
-              !url.username &&
-              !url.password &&
-              !url.search &&
-              !url.hash,
-            "Invalid Control Plane URL",
-          )
-        }
+        check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
         check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
           check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
@@ -158,6 +194,10 @@ export class App {
           !Array.from(this.db.list({ prefix: "work/", limit: 1 })).length,
           "Wait for active turns before changing settings",
         )
+        const x = this.db.get<Setup>("onboarding")
+        const updated = this.settings(settings)
+        if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
+          this.db.put("onboarding", initial(updated, x))
         return save({ ok: true })
       }
 

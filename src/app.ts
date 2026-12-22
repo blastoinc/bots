@@ -1,3 +1,4 @@
+import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
 import { metadata as vcsMetadata, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
@@ -37,7 +38,8 @@ const capabilities = {
 }
 const metadata = { ok: true, api_version: API_VERSION, capabilities }
 
-export interface Config extends VcsConfig, StorageEnv {
+export interface Config extends VcsConfig, StorageEnv, EmailConfig {
+  CORE_URL?: string
   VIBE_URL?: string
   VIBE_API_TOKEN?: string
   [name: `VIBE_${string}_TOKEN`]: string | undefined
@@ -278,6 +280,83 @@ class Workspace {
     return msg
   }
 
+  private async setupAndEmail(req: Request, path: string) {
+    const method = req.method
+    const owner = this.db.get<{ email?: string; verified?: boolean }>("owner")
+    const email = owner?.email
+    const configured = !!this.env.EMAIL
+    const identity = JSON.stringify([sender(this.env), email])
+    const tested = configured && this.db.get("emailTest") === identity
+    if (method === "GET" && path === "/api/email/status")
+      return json({ configured, tested, ...sender(this.env), email, verified: !!owner?.verified })
+    if (method === "POST" && path === "/api/email/test") {
+      check(email, "Add an owner email in Security first")
+      const delivery = await send(this.env, email, "notification", "Your Blasto Bots test email arrived.")
+      if (delivery === "sent") this.db.put("emailTest", identity)
+      else this.db.delete("emailTest")
+      return json({ ok: delivery !== "failed", delivery })
+    }
+    if (method === "POST" && path === "/api/invites") {
+      const to = address((await req.json<{ email?: string }>())?.email)
+      check(to, "Invalid recipient")
+      const delivery = await send(this.env, to, "invite",
+        "You’re invited to visit " + new URL(req.url).origin + ". Contact the owner for access.")
+      return json({ ok: delivery !== "failed", delivery })
+    }
+    if (path === "/api/notifications/email/preferences") {
+      const prefs = preferences(this.db)
+      if (method === "GET") return json(prefs)
+      if (method === "PUT") {
+        const updates = await req.json<Record<string, unknown>>()
+        check(updates && typeof updates === "object" && !Array.isArray(updates))
+        for (const key of Object.keys(notices) as (keyof typeof notices)[]) {
+          const value = updates[key]
+          if (value === undefined) continue
+          check(typeof value === "boolean")
+          prefs[key] = value
+        }
+        this.db.put("preferences", prefs)
+        return json(prefs)
+      }
+    }
+    if ((method === "GET" && path === "/api/setup/walkthrough") ||
+        (method === "POST" && path === "/api/setup/walkthrough/progress")) {
+      const update = method === "POST" ? await req.json<Record<string, unknown>>() : {}
+      check(update && typeof update === "object" && !Array.isArray(update))
+      const progress = this.db.get<{ dismissed: boolean; mobile: boolean }>("walkthrough") ??
+        { dismissed: false, mobile: false }
+      for (const key of ["dismissed", "mobile"] as const) {
+        const value = update[key]
+        if (value === undefined) continue
+        check(typeof value === "boolean")
+        progress[key] = value
+      }
+      if (method === "POST") this.db.put("walkthrough", progress)
+      const settings = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
+      let connected = false
+      if (settings.foreman_url && settings.foreman_token) {
+        try {
+          const result = await foreman<{ config?: { providers?: object } }>(settings, "/api/config", undefined, 5000)
+          connected = !!Object.keys(result.config?.providers ?? {}).length
+        } catch { /* Keep setup available while the backend is offline. */ }
+      }
+      const core = this.env.CORE_URL, vibe = this.env.VIBE_URL
+      return json({
+        api_version: "1", capabilities: ["setup_walkthrough", "email_preferences", "email_test", "email_verification", "password_reset", "invites"],
+        ...progress, configured, tested,
+        steps: [
+          { id: "owner", label: "Owner account and authentication", status: owner ? "complete" : "pending" },
+          { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" },
+          { id: "email", label: "Cloudflare Email Sending · test acceptance", status: tested ? "complete" : configured ? "pending" : "optional" },
+          { id: "worker", label: "Worker and provider · connect in #setup", status: connected ? "complete" : "pending" },
+          { id: "services", label: "Blasto Core and Blasto Vibe URLs", status: core && vibe && validUrl(core) && validUrl(vibe) ? "complete" : core || vibe ? "pending" : "optional" },
+          { id: "mobile", label: "Mobile pairing · owner confirmation", status: progress.mobile ? "complete" : "optional" },
+        ],
+      })
+    }
+    return json({ error: "Not found" }, { status: 404 })
+  }
+
   private objects = () => new ObjectStore(this.db, this.env)
 
   private async hydrate(bot: Bot) {
@@ -465,6 +544,8 @@ class Workspace {
     if (versioned) return this.versioned(req, versioned)
     try {
       const method = req.method
+      if (/^\/api\/(setup\/walkthrough|email|notifications\/email|invites)(\/|$)/.test(pathname))
+        return await this.setupAndEmail(req, pathname)
       if (/^\/api\/(health|snapshots|storage\/(status|objects))(\/|$)/.test(pathname)) {
         const team = this.team()
         return await this.resilience(req, pathname, team)
@@ -587,6 +668,7 @@ class Workspace {
             workspace_id: workspace, user_id: user,
             ...metadata,
             onboarding: view(setup()),
+            walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b)))),
             rooms: pinnedFirst(rooms),
             models: catalog([
@@ -636,7 +718,7 @@ class Workspace {
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
-          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
+          check(!this.env.FOREMAN_API_TOKEN, "Pin the Blasto Core URL alongside the admin token")
           check(!this.busy(), "Wait for active turns")
         }
         this.setups.add(this.context.prefix)
@@ -685,7 +767,7 @@ class Workspace {
         check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
         check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
-          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
+          check(!this.env.FOREMAN_API_TOKEN, "Pin the Blasto Core URL alongside the admin token")
           if (!d.foreman_token) settings.foreman_token = ""
         }
         check(
@@ -901,6 +983,7 @@ class Workspace {
     const s = this.settings(team.settings)
     const vibe = new VibeBridgeClient(this.db, s)
     const bot = team.bots.find((b) => b.id === turn.bot)
+    let notice: keyof typeof notices | undefined
     const posted: Message[] = []
     try {
       check(bot, "Bot was removed.")
@@ -915,8 +998,10 @@ class Workspace {
         const remaining = turn.deadline! - Date.now()
         check(remaining > 0, "Blasto Core timed out.")
         const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
+        if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         const report = answer(result)
         if (report !== null) {
+          notice = result.status === "review" || /planning worksheet.*awaiting input/i.test(report) ? "human_needed" : "bot_activity"
           turns.shift()
           const { visible, sends } = parseDirectives(
             redact(report, s.foreman_token),
@@ -947,6 +1032,7 @@ class Workspace {
         }
       }
     } catch (e) {
+      notice ??= "worker_health"
       turns.shift()
       this.add(thread, errorText(e, s.foreman_token), "system", "System", turn.hop, undefined, scope)
     }
@@ -954,6 +1040,8 @@ class Workspace {
       work.due = turns[0] === turn ? Math.min(Date.now() + 2000, turn.deadline!) : Date.now()
       this.db.put(key, work)
     } else this.db.delete(key)
-    return () => this.push(team, posted)
+    return async () => {
+      await Promise.all([this.push(team, posted), notice && notify(this.db, this.env, notice)])
+    }
   }
 }

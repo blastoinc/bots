@@ -1,5 +1,7 @@
 # [Blasto](https://blasto.dev) Bots
 
+Start with the [setup walkthrough and architecture guide](docs/SETUP.md) for deployment, mobile pairing and Cloudflare Email Sending.
+
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
 
 **Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
@@ -79,7 +81,7 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 
 ## Configuration and deployment
 
-For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put FOREMAN_URL` and `npx wrangler secret put FOREMAN_API_TOKEN`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
+For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
 Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
@@ -115,6 +117,8 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | POST | `/icons/generate` | Preview an icon without saving |
 | POST | `/bots/:id/files` | Add a file with `name` and `content` |
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
+| GET | `/setup/walkthrough` | Check configuration and discover optional capabilities |
+| POST | `/setup/walkthrough/progress` | Update walkthrough dismissal or mobile confirmation |
 | GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
 | POST | `/threads/:id/voice` | Send a voice turn: `text` with optional `voice_model`, `model` and `parent_id` |
 | POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |

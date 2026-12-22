@@ -25,7 +25,7 @@ button:hover,.selected,a,.thinking{color:var(--accent);border-color:var(--accent
 :disabled{opacity:.6;cursor:default}
 input:not([type=checkbox]),textarea,select{width:100%}
 textarea{resize:vertical}
-nav button{width:100%;text-align:left;margin:2px 0}
+nav button{white-space:normal;width:100%;text-align:left;margin:2px 0}
 nav button:not(.selected){border-color:transparent}
 small,label,.note,p{color:var(--muted);font-size:13px}
 label input,label textarea,label select{color:var(--ink);font-size:15px}
@@ -62,6 +62,12 @@ nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
 #panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
+dialog section{padding:0}
+#notice:not(:empty){position:sticky;bottom:0;background:var(--card);padding:10px;border:1px solid var(--line);border-radius:8px}
+.checklist{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}
+.checklist small{text-transform:capitalize}
+.checklist .complete{color:var(--good)}
+.checklist .pending{color:var(--accent)}
 #source .row{flex-wrap:wrap}#results{white-space:pre-wrap;max-height:32vh;overflow:auto;font-size:14px}
 dialog::backdrop{background:#14110d88}
 #menu,[hidden]{display:none!important}
@@ -317,12 +323,13 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML=switcher(false)+'<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="vibeActivity">Blasto Vibe</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="vibeActivity">Blasto Vibe</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="walk">'+(state.walkthrough_dismissed?'Reopen ':'')+'Setup Walkthrough</button><button id="settings">Settings</button><button id="security">Security</button>'
   bindSwitcher()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('workers').onclick=workers
   $('vcs').onclick=sourceControl
+  $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
   $('settings').onclick=settings
   $('security').onclick=security
   $('health').onclick=health
@@ -1054,6 +1061,7 @@ async function security(){
     root.append(form)
   }
   section('owner','Owner',input('Username','username',s.username,'text','required')+
+    input('Recovery email · optional','email',s.email,'email')+
     input('Current password','current','','password','autocomplete="current-password" required')+
     input('New password · leave blank to keep','password','','password','autocomplete="new-password" minlength="8"'))
   section('github','GitHub'+(s.github?' · enabled':''),
@@ -1171,7 +1179,51 @@ async function storage(){
     $('checks').textContent=ok?'Valid configuration. No network calls made.':checks.filter(c=>!c.ok).map(c=>c.field+' · '+c.message).join(' · ')
   }
 }
-function settings(){
+function delivery(result){
+  return {sent:'Accepted by Cloudflare',outbox:'Saved to dev outbox only',failed:'Delivery failed'}[result.delivery]
+}
+function emailTest(refresh){
+  $('mailTest').onclick=async()=>{
+    const result=await api('email/test','POST',{})
+    await refresh(result)
+    $('notice').textContent=delivery(result)
+  }
+}
+const testButton='<button type="button" id="mailTest">Send test email</button>'
+async function walkthrough(update){
+  const path='setup/walkthrough'
+  const w=await (update?api(path+'/progress','POST',update):api(path))
+  state.walkthrough_dismissed=w.dismissed
+  $('walk').textContent='Setup Walkthrough'
+  const modal=$('modal')
+  $('nav').classList.remove('open')
+  modal.innerHTML='<section class="stack"><h2>Setup Walkthrough</h2>'+
+    '<div class="checklist">'+w.steps.map((step,i)=>'<span>'+ (i+1)+'. '+esc(step.label)+'</span><small class="'+esc(step.status)+'">'+esc(step.status)+'</small>').join('')+'</div>'+
+    '<small>Save your email in Security. Configure companion URLs in Worker settings. Pair with the workspace URL and an API key from Security.</small>'+
+    '<label><input type="checkbox" id="paired" '+(w.mobile?'checked':'')+'> I connected my mobile app</label>'+
+    testButton+'<small id="notice" role="status"></small><button id="refresh">Refresh checks</button><button id="dismiss">Dismiss</button></section>'
+  if(!modal.open)modal.showModal()
+  $('paired').onchange=e=>walkthrough({mobile:e.target.checked})
+  $('refresh').onclick=()=>walkthrough()
+  $('dismiss').onclick=async()=>{
+    await api(path+'/progress','POST',{dismissed:true})
+    modal.close()
+    state.walkthrough_dismissed=true
+    $('walk').textContent='Reopen Setup Walkthrough'
+  }
+  emailTest(()=>walkthrough())
+}
+const categories={human_needed:'Human input and Planning Worksheets',bot_activity:'Bot milestones',worker_health:'Worker health and rollout alerts'}
+async function settings(){
+  const [mail,prefs]=await Promise.all([api('email/status'),api('notifications/email/preferences')])
+  const controls='<hr><h3>Cloudflare Email Sending</h3><small id="mailState">'+
+    (mail.configured?(mail.tested?'Test accepted':'Configured · test pending'):'Dev outbox only')+' · '+esc(mail.from.email)+'</small>'+
+    testButton+'<small>'+esc(mail.email||'Add your email in Security')+(mail.verified?' · verified':'')+'</small>'+
+    (mail.email&&!mail.verified?'<button type="button" id="resend">Request verification code</button>'+input('Verification code','code')+'<button type="button" id="verify">Verify Email</button>':'')+
+    '<h3>Email Notification Preferences</h3><small>Verify your address to receive notifications. Security and recovery emails are always enabled.</small>'+
+    Object.entries(categories).map(([key,label])=>'<label><input type="checkbox" name="'+key+'" '+(prefs[key]?'checked':'')+'> '+label+'</label>').join('')+
+    '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
+    input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
   const s=state.settings
   editor('Settings',input('Blasto Core URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
     input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
@@ -1184,12 +1236,31 @@ function settings(){
     (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
     '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto Core</button>'+
-    '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
+    '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>'+controls,async d=>{
+      for(const key of [...Object.keys(categories),'code','recipient'])delete d[key]
       if(!d.vibe_token)delete d.vibe_token
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  $('savePrefs').onclick=async()=>{
+    const updates={}
+    for(const key of Object.keys(categories))updates[key]=$('modal').querySelector('[name="'+key+'"]').checked
+    await api('notifications/email/preferences','PUT',updates)
+    $('prefStatus').textContent='Email preferences saved.'
+  }
+  emailTest(result=>{$('mailState').textContent=delivery(result)})
+  $('invite').onclick=async()=>{
+    $('notice').textContent=delivery(await api('invites','POST',{email:$('modal').querySelector('[name=recipient]').value}))
+  }
+  if($('resend')){
+    $('resend').onclick=async()=>{$('notice').textContent=delivery(await api('auth/verify-email/request','POST',{}))}
+    $('verify').onclick=async()=>{
+      await api('auth/verify-email/confirm','POST',{token:$('modal').querySelector('[name=code]').value})
+      $('notice').textContent='Email verified.'
+      $('verify').disabled=$('resend').disabled=true
+    }
+  }
   licensePanel()
   $('storage').onclick=storage
   $('restart').onclick=async()=>{
@@ -1223,12 +1294,31 @@ label{display:block;text-align:left}
 <h2>${setup?'Setup · Create owner':'Sign in'}</h2>
 <form id="login" method="post">
 <label>Username<input name="username" autocomplete="username" required></label>
+${setup?'<label>Recovery email · optional<input type="email" name="email" autocomplete="email"></label>':''}
 <label>Password${setup?' · at least 8 characters':''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
 <button>${setup?'Create owner':'Sign in'}</button>
 </form>
 ${github?'<a href="/auth/github/login">Sign in with GitHub</a>':''}
+${setup?'': `
+<details><summary>Forgot Password</summary>
+<form method="post" data-action="forgot-password"><label>Verified email<input type="email" name="email" required></label><button>Request reset code</button></form></details>
+<details><summary>Reset Password</summary>
+<form method="post" data-action="reset-password"><label>Reset code<input name="token" required></label>
+<label>New password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button>Reset Password</button></form></details>
+<details><summary>Verify Email</summary>
+<form method="post" data-action="verify-email/confirm"><label>Code from signup or Settings<input name="token" required></label><button>Verify Email</button></form></details>`}
 <p id="notice" role="alert"></p>
 <script>
+for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
+  e.preventDefault()
+  const action=form.dataset.action
+  const res=await fetch('/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(Object.fromEntries(new FormData(form)))})
+  document.getElementById('notice').textContent=!res.ok?(await res.json()).error:
+    action==='forgot-password'?'If eligible, check your email for a reset code.':
+    action==='reset-password'?'Password changed. Sign in again.':'Email verified.'
+  if(res.ok)form.reset()
+}
 document.getElementById('login').onsubmit=async e=>{
   e.preventDefault()
   const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},

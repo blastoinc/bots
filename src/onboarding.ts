@@ -84,7 +84,7 @@ async function sync(x: Setup, s: Settings) {
   await remote(s, "/api/config", { ...config, ...(x.policy && { policy: x.policy }) })
   if (x.repo) {
     const data = await remote<{ active_project: string; projects: { id: string; repos: string[] }[] }>(s, "/api/projects")
-    const project = data.projects.find(p => p.id === data.active_project)
+    const project = data.projects.find(p => p.id === (s.foreman_project || data.active_project))
     requireValue(project, "Project not found.")
     await remote(s, "/api/projects/" + encodeURIComponent(project.id), {
       primary_repo: x.repo, repos: [...new Set([...project.repos, x.repo])],

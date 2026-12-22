@@ -34,7 +34,16 @@ function setup(env = {}) {
     assert.equal(res.status, 200, JSON.stringify(value))
     return value
   }
-  return { api, db, reload: () => { app = new App(db, env, async () => {}) }, writes: () => writes, step: () => app.alarm() }
+  function client(user, workspace = "default") {
+    const headers = { "X-Blasto-User-Id": user, "X-Blasto-Workspace-Id": workspace }
+    return async (path, method = "GET", data, status = 200) => {
+      const res = await app.fetch(new Request("https://local/api/" + path, { method, headers, body: JSON.stringify(data) }))
+      const body = await res.json()
+      assert.equal(res.status, status, path + " " + JSON.stringify(body))
+      return body
+    }
+  }
+  return { api, client, db, reload: () => { app = new App(db, env, async () => {}) }, writes: () => writes, step: () => app.alarm() }
 }
 const thread = "threads/general/messages"
 const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "secret" }
@@ -256,6 +265,7 @@ test("login, credential rotation and logout invalidate old cookies", async () =>
   const change = current => request("/api/security/owner", "PUT", { ...updated, current }, first)
   assert.equal((await change("wrong")).status, 403)
   const rotated = { Cookie: cookie(await change(owner.password)) }
+  assert.equal((await (await request("/api/state", "GET", undefined, rotated)).json()).user_id, owner.username)
   assert.equal(await state(first), 401)
   assert.equal(await state(second), 401)
   assert.equal(await state(rotated), 200)
@@ -490,4 +500,137 @@ test("Setup requires a model and successful config sync before team confirmation
   assert.deepEqual(db.get("onboarding").providers, {})
 })
 
+test("private workspace data survives reload and stays isolated even with identical starter IDs", async () => {
+  const { api, client, reload } = setup()
+  const a = client("alice", "team")
+  const info = await api("capabilities")
+  assert.equal(info.api_version, "2026-12-22")
+  for (const key of ["multi_tenant_workspaces", "project_sharing", "system_wide_bots", "shared_spaces", "vibe_bot_activity"])
+    assert.equal(info.capabilities[key], true)
+  const bot = await a("bots", "POST", { name: "Private" })
+  assert.equal(bot.workspace_id, "team")
+  assert.equal(bot.visibility_scope, "workspace")
+  await a("bots/chief/files", "POST", { name: "private", content: "secret" })
+  await a("settings", "PUT", { max_hops: 7 })
+  await a(thread, "POST", { text: "private chat" })
+  reload()
+  for (const other of [client("bob", "team"), client("alice"), client("bob")]) {
+    const state = await other("state")
+    assert.equal(state.bots.length, 2)
+    assert.deepEqual(state.bots[0].files, [])
+    assert.notEqual(state.settings.max_hops, 7)
+    assert.deepEqual((await other(thread)).messages, [])
+    await other("bots/" + bot.id + "/scope", "PATCH", { visibility_scope: "system_wide" }, 404)
+  }
+  assert.equal((await a("state")).bots[0].files[0].content, "secret")
+  assert.equal((await a(thread)).messages[0].text, "private chat")
+  assert.equal((await api()).workspace_id, "default")
+})
+
+test("project roles govern grants, linked spaces and activity access including revocation", async () => {
+  const { client } = setup()
+  const a = client("alice"), b = client("bob")
+  const path = "projects/demo/shares"
+  const grant = role => a(path, "POST", { user_id: "bob", role })
+  await a(path, "POST", { user_id: "bob", role: "invalid" }, 400)
+  await grant("viewer")
+  assert.equal((await b("projects/shared")).projects[0].role, "viewer")
+  await b(path, "POST", { user_id: "eve" }, 403)
+  const { space } = await a("spaces", "POST", { name: "Demo", scope: "shared", project_id: "demo" })
+  const chat = "spaces/" + space.id + "/messages"
+  await b(chat)
+  assert.equal((await b("spaces")).spaces[0].can_post, false)
+  await b(chat, "POST", { content: "no" }, 403)
+  await b("vibe/projects/demo/activity", "POST", { message: "no" }, 403)
+  for (const role of ["collaborator", "editor"]) {
+    await grant(role)
+    await b(chat, "POST", { content: role })
+    await b(path + "/bob", "DELETE", undefined, 403)
+  }
+  await grant("admin")
+  await b(path, "POST", { user_id: "eve", role: "viewer" })
+  assert.equal((await a(path)).shares.length, 2)
+  await a(path + "/bob", "DELETE")
+  assert.deepEqual((await b("projects/shared")).projects, [])
+  await b(chat, "GET", undefined, 403)
+})
+
+test("human and bot participants have verified authors and system-wide scope is checked on every read", async () => {
+  const { client } = setup()
+  const a = client("alice"), b = client("bob")
+  const { space } = await a("spaces", "POST", { name: "Team", scope: "shared" })
+  const path = "spaces/" + space.id
+  assert.deepEqual((await b("spaces")).spaces, [])
+  await a(path + "/participants", "POST", { kind: "human", id: "bob", display_name: "Bob" })
+  const { message } = await b(path + "/messages", "POST", { content: "Hi", author: { id: "alice" } })
+  assert.deepEqual(message.author, { id: "bob", kind: "human", display_name: "Bob" })
+  await a(path + "/participants/bob", "DELETE")
+  await b(path + "/messages", "GET", undefined, 403)
+  const system = (await a("spaces", "POST", { name: "Public", scope: "system_wide" })).space
+  const prefix = "spaces/" + system.id
+  const join = status => a(prefix + "/participants", "POST", { kind: "bot", bot_id: "chief", visibility_scope: "system_wide" }, status)
+  const read = prefix + "/messages?bot_id=chief"
+  await join(403)
+  await a(read, "GET", undefined, 403)
+  await a("bots/chief/scope", "PATCH", { visibility_scope: "system_wide" })
+  assert.equal((await a("spaces?bot_id=chief")).spaces[0].can_post, false)
+  await a(read, "POST", { content: "not a member" }, 403)
+  await join(200)
+  assert.equal((await a("spaces?bot_id=chief")).spaces[0].can_post, true)
+  await a(prefix + "/messages", "POST", { content: "Hello", bot_id: "chief" })
+  assert.equal((await a(read)).messages[0].author.display_name, "Chief of Staff")
+  await b(read, "GET", undefined, 403)
+  await a("bots/chief/scope", "PATCH", { visibility_scope: "workspace" })
+  await a(read, "GET", undefined, 403)
+  assert.equal((await a("spaces?bot_id=chief")).spaces.length, 0)
+  assert.equal((await b("spaces")).spaces[0].participants.length, 1)
+})
+
+test("Blasto Vibe attributes marks to local bots and keeps entries when forwarding fails", async t => {
+  const { client } = setup({ VIBE_URL: "https://vibe.test" })
+  const a = client("alice"), b = client("bob")
+  const path = "vibe/projects/demo/activity"
+  const sent = []
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    sent.push([url, JSON.parse(init.body)])
+    return new Response(null, { status: sent.length === 1 ? 201 : 503 })
+  })
+  const data = { bot_id: "engineer", message: "Done", marked: true, mark_label: "Ready", target_ref: "task-1", tags: ["done"] }
+  const { entry, forwarded } = await a(path, "POST", data)
+  assert.equal(forwarded, true)
+  assert.deepEqual(sent[0], ["https://vibe.test/api/projects/demo/activity", entry])
+  assert.deepEqual(entry.author, { kind: "bot", id: "engineer", bot_id: "engineer", name: "Engineer" })
+  assert.equal(entry.marked, true)
+  assert.equal(entry.mark_label, "Ready")
+  assert.equal((await a(path, "POST", { message: "Again", vibe_url: "https://other.test" })).forwarded, false)
+  assert.equal(sent[1][0], "https://other.test/api/projects/demo/activity")
+  assert.equal((await a(path)).entries.length, 2)
+  assert.deepEqual((await b("vibe/activity")).entries, [])
+  await a("projects/demo/shares", "POST", { user_id: "bob", role: "viewer" })
+  assert.equal((await b("vibe/activity")).entries[1].id, entry.id)
+})
+
+test("queued turns keep private credentials and context across reloads", async t => {
+  const { client, reload, step } = setup(env)
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url.host, init.headers.Authorization, JSON.parse(init.body).prompt])
+    return Response.json({ task_ids: ["job"] })
+  })
+  for (const name of ["alice", "bob"]) {
+    const api = client(name)
+    await api("settings", "PUT", { foreman_url: "https://" + name + ".test", foreman_token: name })
+    await api("threads/chief/messages", "POST", { text: name + " only" })
+  }
+  reload()
+  await step()
+  await step()
+  assert.equal(calls.length, 2)
+  for (const [host, auth, prompt] of calls) {
+    const name = host.split(".")[0]
+    assert.equal(auth, "Bearer " + name)
+    assert.ok(prompt.includes(name + " only"))
+    assert.ok(!prompt.includes((name === "alice" ? "bob" : "alice") + " only"))
+  }
+})
 import "./vibe_storage.js"

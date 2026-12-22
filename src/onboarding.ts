@@ -28,7 +28,7 @@ export interface Setup {
 function prompt(x: Setup): [string, string[]] {
   const [, , model, key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
-    case "url": return ["Welcome! What’s your Blasto Core URL?", []]
+    case "url": return ["Welcome! What’s your Blasto Core Control Plane URL?", []]
     case "token": return ["Enter the Blasto Core admin token. It stays out of chat history.", []]
     case "verify": return ["Let’s check your saved Blasto Core connection.", ["Verify"]]
     case "repo": return ["Connected. Which primary repository should this project use? Enter owner/repo or keep the current default.", ["Skip"]]

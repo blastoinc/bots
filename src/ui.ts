@@ -104,7 +104,7 @@ section,header{padding:12px}button{padding:8px}}
 <div class="row">
 <textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
 </div>
-<div class="row bar"><select id="model" aria-label="Model"></select><small id="modelInfo"></small>
+<div class="row bar" id="modelBar"><select id="model" aria-label="Model"></select><small id="modelInfo"></small>
 <button type="button" id="voice" aria-pressed="false" style="margin-left:auto">Voice mode</button></div>
 </form>
 </section>
@@ -202,6 +202,103 @@ async function api(path,method='GET',data){
   if(!res.ok)throw Object.assign(Error(result.error?.message||result.error||res.status),{status:res.status})
   return result
 }
+function switcher(shared){
+  return '<select id="workspace" aria-label="Workspace"><option>Personal Workspace</option><option '+(shared?'selected':'')+'>Shared Spaces</option></select>'
+}
+function bindSwitcher(){
+  $('workspace').onchange=e=>e.target.selectedIndex?spaces():load(null)
+  $('vibeActivity').onclick=vibe
+}
+function badge(bot){
+  return '<small class="badge">'+(bot.visibility_scope==='system_wide'?'System-Wide':'Workspace')+'</small>'
+}
+function botQuery(id=$('viewAs')?.value){
+  return id?'?bot_id='+encodeURIComponent(id):''
+}
+async function spaces(id,botId=$('viewAs')?.value){
+  clearTimeout(timer)
+  const v=++version
+  const {spaces:items}=await api('spaces'+botQuery(botId))
+  if(version!==v)return
+  current=items.find(x=>x.id===id)||items[0]
+  room=null
+  last=newest=''
+  hush()
+  closeBrowser()
+  $('avatar').textContent=''
+  $('liveBrowser').hidden=$('vibe').hidden=$('modelBar').hidden=$('voiceBar').hidden=true
+  $('nav').classList.remove('open')
+  $('nav').innerHTML=switcher(true)+'<label>View as<select id="viewAs"><option value="">Human · '+esc(state.user_id)+'</option>'+
+    state.bots.map(b=>'<option value="'+b.id+'" '+(botId===b.id?'selected':'')+'>Bot · '+esc(b.name)+'</option>').join('')+
+    '</select></label><p>SHARED SPACES</p>'+items.map(x=>
+    '<button data-space="'+x.id+'" class="'+(x===current?'selected':'')+'">'+esc(x.name)+'<small>'+esc(x.scope.replace('_',' '))+'</small></button>'
+  ).join('')+'<button id="createSpace">+ New space</button><hr><button id="vibeActivity">Blasto Vibe</button>'
+  bindSwitcher()
+  $('viewAs').onchange=()=>spaces()
+  $('createSpace').hidden=!!botId
+  $('nav').querySelectorAll('[data-space]').forEach(b=>b.onclick=()=>spaces(b.dataset.space))
+  $('createSpace').onclick=()=>editor('New space',input('Name','name','','text','required')+
+    area('Description','description','',2)+'<label>Visibility<select name="scope"><option value="shared">Shared</option><option value="workspace">Workspace</option><option value="system_wide">System-Wide</option></select></label>'+
+    input('Linked project ID (optional)','project_id'),async d=>{
+      const {space}=await api('spaces','POST',d)
+      await spaces(space.id)
+    })
+  $('setupChat').hidden=$('thinking').hidden=$('panel').hidden=true
+  $('title').textContent=current?.name||'Shared Spaces'
+  $('edit').hidden=$('composer').hidden=!current
+  $('draft').value=''
+  $('log').textContent=current?.description||''
+  if(!current){
+    if(botId){$('log').textContent='No spaces visible to this bot.';return}
+    $('log').innerHTML='<p>Create a space to chat with people and bots.</p><button id="firstSpace">New space</button>'
+    $('firstSpace').onclick=$('createSpace').onclick
+    return
+  }
+  $('edit').textContent='Participants ('+current.participants.length+')'
+  $('edit').onclick=()=>participants(current)
+  $('composer').hidden=!current.can_post
+  $('draft').placeholder='Message '+current.name
+  $('send').disabled=true
+  poll(v)
+}
+function participants(space){
+  const path='spaces/'+space.id+'/participants'
+  const admin=!botQuery()&&space.participants.some(p=>p.kind==='human'&&p.id===state.user_id&&p.role==='admin')
+  const eligible=state.bots.filter(b=>space.owner_user_id===state.user_id&&space.workspace_id===state.workspace_id&&
+    !space.participants.some(p=>p.bot_id===b.id)&&(space.scope!=='system_wide'||b.visibility_scope==='system_wide'))
+  const choices=eligible.map(b=>'<option value="'+b.id+'">Bot · '+esc(b.name)+'</option>').join('')
+  const list=space.participants.map(p=>'<div class="row"><span class="badge">'+(p.kind==='bot'?'Bot':'Human')+
+    '</span><div style="flex:1">'+esc(p.display_name)+'<small>'+esc(p.role)+'</small></div>'+
+    (admin&&p.id!==space.owner_user_id?'<button type="button" data-remove="'+esc(p.id)+'">Remove</button>':'')+'</div>').join('')
+  editor('Participants',list+(admin?'<hr><label>Add participant<select name="bot_id"><option value="">Human</option>'+choices+'</select></label>'+
+    input('User ID','user_id')+'<label>Role<select name="role"><option>collaborator</option><option>viewer</option><option>editor</option><option>admin</option></select></label>':''),async d=>{
+    if(!admin)return
+    await api(path,'POST',d.bot_id?{kind:'bot',bot_id:d.bot_id,role:d.role}:{kind:'human',user_id:d.user_id,role:d.role})
+    await spaces(space.id)
+  })
+  $('modal').querySelector('.primary').textContent=admin?'Add participant':'Done'
+  $('modal').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{
+    await api(path+'/'+b.dataset.remove,'DELETE')
+    $('modal').close()
+    await spaces(space.id)
+  })
+}
+async function vibe(){
+  const {entries}=await api('vibe/activity')
+  editor('Blasto Vibe',input('Project ID','project',state.settings.foreman_project,'text','required pattern="[A-Za-z0-9_\-]+"')+
+    '<label>Post as<select name="bot_id" required>'+state.bots.map(b=>'<option value="'+b.id+'" '+(current?.id===b.id?'selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select></label>'+
+    area('Activity','message','',3)+input('Item reference','target_ref')+
+    '<label><input type="checkbox" name="marked"> Mark item</label>'+input('Mark label','mark_label')+
+    input('Blasto Vibe server (optional)','vibe_url','','url')+
+    '<p>RECENT ACTIVITY</p>'+entries.slice(0,5).map(x=>'<div><small>'+esc(x.project_id)+' · '+esc(x.author.name)+'</small>'+
+      (x.marked?'<span class="badge">'+esc(x.mark_label||'Marked')+'</span> ':'')+esc(x.message)+'</div>').join(''),async d=>{
+      const {project,marked,vibe_url,...data}=d
+      const result=await api('vibe/projects/'+project+'/activity','POST',{...data,marked:!!marked,vibe_url:vibe_url||undefined})
+      $('error').textContent=result.forwarded?'Posted to Blasto Vibe':'Saved locally · Not forwarded'
+      setTimeout(()=>$('error').textContent='',4500)
+    })
+  $('modal').querySelector('.primary').textContent='Post activity'
+}
 async function load(id=current?.id){
   state=await api('state')
   sidebar()
@@ -211,13 +308,14 @@ async function load(id=current?.id){
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
 function sidebar(){
-  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+'<small>'+esc(x.members?x.description:x.role)+'</small></span>'+pill(x.id)+'</button>'+
+  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:x.role)+'</small></span>'+pill(x.id)+'</button>'+
     '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?'Unpin ':'Pin ')+esc(x.name)+'" title="'+(x.pinned?'Unpin':'Pin')+'">📌</button></div>'
   const all=[...state.bots,...state.rooms]
   const pinned=all.filter(x=>x.pinned)
-  $('nav').innerHTML='<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
+  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="vibeActivity">Blasto Vibe</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="settings">Settings</button><button id="security">Security</button>'
+  bindSwitcher()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('workers').onclick=workers
@@ -256,6 +354,8 @@ function select(id){
     $('draft').value=''
     $('model').value='auto'
   }
+  $('modelBar').hidden=false
+  $('voiceBar').hidden=!voice
   $('avatar').innerHTML=icons(current)
   $('log').textContent=''
   $('thinking').hidden=true
@@ -312,7 +412,9 @@ function setupChat(){
     }
   }
 }
-function thread(){return 'threads/'+current.id+'/messages'}
+function thread(){
+  return current.kind==='shared_space'?'spaces/'+current.id+'/messages'+botQuery():'threads/'+current.id+'/messages'
+}
 function modelStatus(){
   const model=$('model').value,spoken=$('voiceModel').value
   const active=model==='auto'?(room?state.models[0]:current.active_model):state.models.find(m=>m.model===model)
@@ -371,6 +473,7 @@ function speak(messages){
   for(const m of messages)if(m.sender_type==='bot'&&!m.to)speechSynthesis.speak(new SpeechSynthesisUtterance(m.text))
 }
 function bubble(m,replies=true){
+  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?'Bot':'Human')+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div></div>'
   if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
   const bot=m.sender_type==='bot'&&state.bots.find(b=>m.bot_id?b.id===m.bot_id:b.name===m.sender)
   const c=bot&&bot.icon.bubble
@@ -442,22 +545,26 @@ async function poll(v){
   try{
     const [{messages,thinking,vibe},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
-    viewed(unread)
-    $('vibe').hidden=false
-    $('pick').textContent=vibe?'Vibe · '+vibe.project.name:'Link Vibe project'
-    $('pick').disabled=$('createVibe').disabled=thinking
-    $('context').textContent=vibe?vibe.subprojects.length+' subprojects · '+vibe.entries.length+' recent events':''
-    $('pick').onclick=()=>pickProject(current.id,vibe?.project.id)
-    $('createVibe').onclick=()=>createInVibe(current.id,vibe?.project)
+    if(current.kind==='shared_space'){
+      badges(unread)
+    }else{
+      viewed(unread)
+      $('vibe').hidden=false
+      $('pick').textContent=vibe?'Vibe · '+vibe.project.name:'Link Vibe project'
+      $('pick').disabled=$('createVibe').disabled=thinking
+      $('context').textContent=vibe?vibe.subprojects.length+' subprojects · '+vibe.entries.length+' recent events':''
+      $('pick').onclick=()=>pickProject(current.id,vibe?.project.id)
+      $('createVibe').onclick=()=>createInVibe(current.id,vibe?.project)
+    }
     $('thinking').hidden=!thinking
-    $('send').disabled=thinking
+    $('send').disabled=current.kind==='shared_space'?!current.can_post:thinking
     const tail=messages.at(-1)?.id||'empty'
     const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
     if(last===key)return
     if(last)speak(messages.slice(messages.findIndex(m=>m.id===newest)+1))
     last=key
     $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
-      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
+      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||current.role||''))+'</p>'
     // A new reply count alone should not move the reader.
     if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
     newest=tail
@@ -479,7 +586,7 @@ $('composer').onsubmit=async e=>{
   clearTimeout(timer)
   $('send').disabled=true
   try{
-    await api(thread(),'POST',{text,...turn()})
+    await api(thread(),'POST',current.kind==='shared_space'?{content:text}:{text,...turn()})
     if(v===version)$('draft').value=''
   }finally{if(v===version)poll(v)}
 }
@@ -735,6 +842,12 @@ function inspect(bot={}){
   }
   if(bot.id)$('iconAuto').onclick=()=>setIcon({})
   if(!bot.id)return
+  const system=bot.visibility_scope==='system_wide'
+  $('panel').insertAdjacentHTML('afterbegin','<div class="row">'+badge(bot)+'<button id="scope">'+(system?'Limit to workspace':'Make system-wide')+'</button></div>')
+  $('scope').onclick=async()=>{
+    await api(path+'/scope','PATCH',{visibility_scope:system?'workspace':'system_wide'})
+    await load(bot.id)
+  }
   $('panel').insertAdjacentHTML('beforeend','<label>Upload icon to object storage<input id="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>')
   $('icon').onchange=async e=>{
     const file=e.target.files[0]

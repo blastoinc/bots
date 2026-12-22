@@ -1,0 +1,278 @@
+import { API_VERSION as api_version } from "./core-client.ts"
+import type { Bot } from "./team.ts"
+import { validUrl } from "./onboarding.ts"
+
+export interface Context {
+  user: string
+  workspace: string
+  prefix: string
+}
+
+const identifier = (v: unknown): v is string => typeof v === "string" && /^[\w.@+-]{1,128}$/.test(v)
+export function identity(req: Request, db: SyncKvStorage): Context {
+  // The gate authenticates one installation owner. Keep that account's
+  // original storage keys across username changes and upgrades.
+  const owner = db.get<{ user_id?: string; username: string }>("owner")
+  const account = owner?.user_id ?? owner?.username
+  const principal = identifier(account) ? account : "default"
+  const user = req.headers.get("X-Blasto-User-Id") ?? principal
+  const workspace = req.headers.get("X-Blasto-Workspace-Id") ?? "default"
+  if (!identifier(user) || !identifier(workspace)) throw Error("Invalid workspace or user")
+  const prefix = user === principal && workspace === "default" ? "" : "tenant/" + user + "/" + workspace + "/"
+  return { user, workspace, prefix }
+}
+
+const roles = ["viewer", "collaborator", "editor", "admin"] as const
+type Role = typeof roles[number]
+interface Owned {
+  owner_user_id: string
+  workspace_id: string
+}
+interface Share {
+  user_id: string
+  role: Role
+}
+interface Project extends Owned {
+  id: string
+  shares: Share[]
+}
+interface Participant {
+  id: string
+  kind: "human" | "bot"
+  role: Role
+  display_name: string
+  email?: string
+  bot_id?: string
+  visibility_scope?: Bot["visibility_scope"]
+  joined_at: string
+}
+interface Space extends Owned {
+  id: string
+  kind: "shared_space"
+  name: string
+  description?: string
+  scope: "workspace" | "shared" | "system_wide"
+  project_id?: string
+  participants: Participant[]
+  created_at: string
+  updated_at: string
+}
+
+export const collaborationCapabilities = {
+  multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
+  shared_spaces: true, vibe_bot_activity: true,
+}
+
+const json = Response.json.bind(Response)
+const forbidden = () => json({ error: "Forbidden" }, { status: 403 })
+const missing = () => json({ error: "Not found" }, { status: 404 })
+function text(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) throw Error("Expected nonempty text")
+  return value.trim()
+}
+function strings(value: unknown) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw Error("Expected a list")
+  return value.map(text)
+}
+function role(value: any): Role {
+  if (!roles.includes(value)) throw Error("Invalid role")
+  return value
+}
+
+export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot[], vibeUrl: string | undefined,
+  req: Request, [, route, id, sub, target]: RegExpMatchArray, d: Record<string, any>) {
+  const get = req.method === "GET", post = req.method === "POST", remove = req.method === "DELETE"
+  const { user, workspace } = context
+  const owner = { owner_user_id: user, workspace_id: workspace }
+  const owns = (x: Owned) => x.owner_user_id === user && x.workspace_id === workspace
+  const now = new Date().toISOString()
+  const list = <T>(prefix: string, limit?: number) => Array.from(db.list<T>({ prefix, reverse: true, limit }), ([, value]) => value)
+  const project = (key: string) => db.get<Project>("project/" + key)
+  const access = (p?: Project) => p && (owns(p) ? "admin" : p.shares.find(s => s.user_id === user)?.role)
+
+  if (route === "projects") {
+    if (get && id === "shared" && !sub) {
+      const projects = list<Project>("project/").flatMap(({ shares, ...p }) => {
+        const share = shares.find(s => s.user_id === user)
+        return share ? [{ ...p, project_id: p.id, role: share.role }] : []
+      })
+      return json({ projects })
+    }
+    if (!id || sub !== "shares") return missing()
+    const p = project(id) ?? { ...owner, id, shares: [] }
+    if (access(p) !== "admin") return forbidden()
+    if (get && !target) return json({ shares: p.shares })
+    if (post && !target) {
+      if (!identifier(d.user_id) || d.user_id === p.owner_user_id) throw Error("Invalid recipient")
+      const share = { user_id: d.user_id, role: role(d.role ?? "viewer") }
+      p.shares = [...p.shares.filter(s => s.user_id !== share.user_id), share]
+      db.put("project/" + id, p)
+      return json({ share })
+    }
+    if (remove && target) {
+      if (!p.shares.some(s => s.user_id === target)) return missing()
+      p.shares = p.shares.filter(s => s.user_id !== target)
+      db.put("project/" + id, p)
+      return json({ ok: true })
+    }
+  }
+
+  if (route === "vibe") {
+    const scoped = id === "projects" && sub && /^[\w-]+$/.test(sub) && target === "activity"
+    if (!scoped && !(id === "activity" && !sub && get)) return missing()
+    const p = scoped ? project(sub) : undefined
+    if (p && !access(p)) return forbidden()
+    if (get) {
+      const entries = []
+      const allowed = new Map<string, boolean>()
+      for (const [, entry] of db.list<{ project_id: string }>({ prefix: "activity/", reverse: true })) {
+        const key = entry.project_id
+        if (scoped && key !== sub) continue
+        if (!allowed.has(key)) allowed.set(key, !!access(project(key)))
+        if (allowed.get(key)) entries.push(entry)
+        if (entries.length === 100) break
+      }
+      return json({ api_version, entries })
+    }
+    if (!post) return missing()
+    if (access(p) === "viewer") return forbidden()
+    const bot = d.bot_id === undefined ? bots[0] : bots.find(b => b.id === d.bot_id)
+    if (!bot) return missing()
+    const base = textIfSet(d.vibe_url) ?? vibeUrl
+    if (base && !validUrl(base)) throw Error("Invalid Blasto Vibe URL")
+    const entry = {
+      id: crypto.randomUUID(), project_id: sub, workspace_id: workspace, created_at: now,
+      author: { kind: "bot", id: bot.id, name: bot.name, bot_id: bot.id },
+      kind: text(d.kind ?? "activity"), message: text(d.message), tags: strings(d.tags),
+      marked: d.marked === true, mark_label: textIfSet(d.mark_label), target_ref: textIfSet(d.target_ref),
+    }
+    if (!p) db.put("project/" + sub, { ...owner, id: sub, shares: [] })
+    append(db, "activity/", entry)
+    let forwarded = false
+    if (base) {
+      const endpoint = base.replace(/\/$/, "") + "/api/projects/" + sub + "/activity"
+      forwarded = await fetch(endpoint, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry),
+        redirect: "manual", signal: AbortSignal.timeout(10000),
+      }).then(r => r.ok, () => false)
+    }
+    return json({ api_version, entry, forwarded })
+  }
+
+  if (route !== "spaces") return missing()
+  const botId = new URL(req.url).searchParams.get("bot_id") ?? req.headers.get("X-Blasto-Bot-Id")
+    ?? (sub === "messages" ? d.bot_id ?? d.author?.bot_id : undefined)
+  const actor = bots.find(b => b.id === botId)
+  const human = (s: Space) => s.participants.find(m => m.kind === "human" && m.id === user)
+  const visible = (s: Space) => {
+    if (botId != null) {
+      if (!actor) return false
+      if (s.scope === "system_wide") return actor.visibility_scope === "system_wide"
+      return owns(s) && s.participants.some(m => m.bot_id === actor.id)
+    }
+    if (owns(s) || s.scope === "system_wide") return true
+    if (s.scope === "workspace") return s.workspace_id === workspace && !!human(s)
+    return !!human(s) || !!(s.project_id && access(project(s.project_id)))
+  }
+  const canPost = (s: Space) => {
+    if (actor && !owns(s)) return false
+    const member = actor ? s.participants.find(m => m.bot_id === actor.id) : human(s)
+    const permission = member?.role ?? (s.scope === "shared" && s.project_id && access(project(s.project_id)))
+    return !!permission && permission !== "viewer"
+  }
+  if (get && !id) {
+    const spaces = list<Space>("space/").filter(visible).map(s => ({ ...s, can_post: canPost(s) }))
+    return json({ spaces })
+  }
+  if (post && !id) {
+    if (botId != null) return forbidden()
+    const scope = d.scope ?? "workspace"
+    if (!["workspace", "shared", "system_wide"].includes(scope)) throw Error("Invalid scope")
+    const project_id = textIfSet(d.project_id)
+    if (project_id && !/^[\w-]+$/.test(project_id)) throw Error("Invalid project ID")
+    const linked = project_id && project(project_id)
+    if (linked && access(linked) !== "admin") return forbidden()
+    const space: Space = {
+      ...owner, id: crypto.randomUUID(), kind: "shared_space", scope, project_id,
+      name: text(d.name), description: textIfSet(d.description), created_at: now, updated_at: now,
+      participants: [{ id: user, kind: "human", display_name: user, role: "admin", joined_at: now }],
+    }
+    if (project_id && !linked) db.put("project/" + project_id, { ...owner, id: project_id, shares: [] })
+    db.put("space/" + space.id, space)
+    return json({ space })
+  }
+  const s = db.get<Space>("space/" + id)
+  if (!s) return missing()
+  const save = () => db.put("space/" + id, { ...s, updated_at: now })
+  if (sub === "participants") {
+    if (botId != null || !visible(s) || (!owns(s) && human(s)?.role !== "admin")) return forbidden()
+    if (remove && target) {
+      if (target === s.owner_user_id) return forbidden()
+      s.participants = s.participants.filter(m => m.id !== target)
+      save()
+      return json({ ok: true })
+    }
+    if (!post || target) return missing()
+    const kind = d.kind ?? (d.bot_id ? "bot" : "human")
+    const memberId = kind === "bot" ? d.bot_id ?? d.id : d.user_id ?? d.id
+    if (!identifier(memberId) || !["bot", "human"].includes(kind)) throw Error("Invalid participant")
+    if (s.participants.some(m => m.id === memberId)) throw Error("Already a participant")
+    const participant: Participant = {
+      kind, id: memberId, role: role(d.role ?? "collaborator"), joined_at: now,
+      display_name: text(d.display_name ?? memberId),
+    }
+    if (kind === "bot") {
+      if (!owns(s)) return forbidden()
+      const bot = bots.find(b => b.id === memberId)
+      if (!bot) return missing()
+      if (s.scope === "system_wide" && bot.visibility_scope !== "system_wide") return forbidden()
+      Object.assign(participant, { bot_id: bot.id, display_name: bot.name, visibility_scope: bot.visibility_scope })
+    } else {
+      participant.email = textIfSet(d.email)
+    }
+    s.participants.push(participant)
+    save()
+    return json({ participant })
+  }
+  if (!visible(s)) return forbidden()
+  if (sub !== "messages" || target) return missing()
+  const prefix = "chat/" + id + "/"
+  if (get) return json({ messages: list(prefix, 100).reverse() })
+  if (!post) return missing()
+  if (!canPost(s)) return forbidden()
+  const author = actor
+    ? { id: actor.id, kind: "bot", bot_id: actor.id, display_name: actor.name }
+    : { id: user, kind: "human", display_name: human(s)?.display_name ?? user }
+  const message = { id: crypto.randomUUID(), space_id: id, author, content: text(d.content),
+    mentions: strings(d.mentions), created_at: now }
+  append(db, prefix, message)
+  save()
+  return json({ message })
+}
+
+function textIfSet(value: unknown) {
+  return value == null || value === "" ? undefined : text(value)
+}
+
+function append(db: SyncKvStorage, prefix: string, value: unknown) {
+  const seq = (db.get<number>("sharedSeq") ?? 0) + 1
+  db.put("sharedSeq", seq)
+  db.put(prefix + String(seq).padStart(16, "0"), value)
+}
+
+// Starter IDs repeat across workspaces. Only update spaces belonging to this team.
+export function syncParticipant(db: SyncKvStorage, context: Context, bot: Bot, removed = false) {
+  for (const [key, space] of db.list<Space>({ prefix: "space/" })) {
+    if (space.workspace_id !== context.workspace || space.owner_user_id !== context.user) continue
+    const member = space.participants.find(p => p.bot_id === bot.id)
+    if (!member) continue
+    if (removed || (space.scope === "system_wide" && bot.visibility_scope !== "system_wide"))
+      space.participants = space.participants.filter(p => p !== member)
+    else {
+      member.visibility_scope = bot.visibility_scope
+      member.display_name = bot.name
+    }
+    db.put(key, { ...space, updated_at: new Date().toISOString() })
+  }
+}

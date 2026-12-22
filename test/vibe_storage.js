@@ -38,6 +38,8 @@ test("version and capabilities are additive for legacy teams", async () => {
   assert.deepEqual(await api("capabilities"), {
     ok: true, api_version: API_VERSION, service: "bots", core_connected: false, core: null,
     capabilities: {
+      multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
+      shared_spaces: true, vibe_bot_activity: true,
       browser_control: true, browser_stream: true, human_takeover: true,
       bot_browser_sessions: true, worker_telemetry: true,
       vcs_api_version: 1, vcs_providers: ["github", "bitbucket", "origin"],

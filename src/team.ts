@@ -3,6 +3,9 @@ import type { Context } from "./vibe.ts"
 import { compatible, type ModelInfo } from "./models.ts"
 
 export interface Bot {
+  visibility_scope?: "workspace" | "system_wide"
+  workspace_id?: string
+  owner_user_id?: string
   icon?: Pointer & { id: string }
   id: string
   name: string

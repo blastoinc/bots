@@ -2,6 +2,7 @@ import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
 
 interface Owner {
+  user_id?: string
   username: string
   salt: string
   iterations: number
@@ -64,7 +65,7 @@ async function saveOwner(db: SyncKvStorage, d: Record<string, unknown>, owner?: 
   if (!username || typeof password !== "string" || password.length < 8)
     return fail("Enter a username and a password of at least 8 characters")
   const params = { salt: random(16), iterations: 100000 }
-  const next = { ...params, username, signingKey: random(), hash: await derive(password, params) }
+  const next = { ...params, user_id: owner?.user_id ?? owner?.username ?? username, username, signingKey: random(), hash: await derive(password, params) }
   // Another setup or rotation may have completed while deriving the password.
   if (db.get<Owner>("owner")?.signingKey !== owner?.signingKey) return fail("Owner changed", 409)
   db.put("owner", next)

@@ -6,6 +6,7 @@ import {
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
 import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
@@ -20,6 +21,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 export { API_VERSION }
 const capabilities = {
   ...contract.capabilities,
+  ...collaborationCapabilities,
   ...coreCapabilities,
   ...vcsMetadata.capabilities,
   vcs_api_version: vcsMetadata.api_version,
@@ -56,6 +58,7 @@ interface Turn {
   deadline?: number
 }
 interface Work extends TurnOptions {
+  context?: Context
   thread: string
   turns: Turn[]
   due: number
@@ -85,14 +88,86 @@ function errorText(e: unknown, token = "") {
 }
 
 export class App {
-  private settingUp = false
-  private browsers = new Browsers()
+  private browsers = new Map<string, Browsers>()
+  private setups = new Set<string>()
 
   constructor(
     private db: SyncKvStorage,
     private env: Config,
     private schedule: (at: number) => Promise<void>,
   ) {}
+
+  async fetch(req: Request) {
+    try {
+      const context = identity(req, this.db)
+      return this.workspace(context).fetch(req)
+    } catch (e) {
+      return json({ error: errorText(e) }, { status: 400 })
+    }
+  }
+
+  private workspace(context: Context) {
+    const env = context.prefix ? { AI: this.env.AI, VIBE_URL: this.env.VIBE_URL } : this.env
+    const browsers = this.browsers.get(context.prefix) ?? new Browsers()
+    this.browsers.set(context.prefix, browsers)
+    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
+  }
+
+  // One HTTP request per alarm. Persist the job ID between polls and across evictions.
+  async alarm() {
+    const pending = () =>
+      Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
+    const work = pending()
+    if (!work) return
+    if (work.due > Date.now()) return this.schedule(work.due)
+    const notify = await this.workspace(work.context ?? { user: "default", workspace: "default", prefix: "" }).run(work)
+    const next = pending()
+    if (next) await this.schedule(next.due)
+    // Schedule before waiting for a potentially slow webhook.
+    await notify()
+  }
+}
+
+// Scope all private storage, including bridge, object and snapshot keys.
+// Keep queued turns under work/ so a single alarm can discover every workspace.
+function workspaceStorage(db: SyncKvStorage, prefix: string): SyncKvStorage {
+  if (!prefix) return db
+  const key = (name: string) => name.startsWith("work/") ? "work/" + prefix + name.slice(5) : prefix + name
+  return {
+    get<T>(name: string) { return db.get<T>(key(name)) },
+    put(name: string, value: unknown) { db.put(key(name), value) },
+    delete(name: string) { return db.delete(key(name)) },
+    *list<T>({ prefix = "", start, startAfter, end, ...options }: SyncKvListOptions = {}): Iterable<[string, T]> {
+      const scoped = key(prefix)
+      const rows = db.list<T>({
+        ...options, prefix: scoped,
+        ...(start !== undefined && { start: key(start) }),
+        ...(startAfter !== undefined && { startAfter: key(startAfter) }),
+        ...(end !== undefined && { end: key(end) }),
+      })
+      for (const [name, value] of rows) yield [prefix + name.slice(scoped.length), value]
+    },
+  }
+}
+
+class Workspace {
+  private db: SyncKvStorage
+
+  constructor(
+    private shared: SyncKvStorage,
+    private env: Config,
+    private schedule: (at: number) => Promise<void>,
+    private context: Context,
+    private setups: Set<string>,
+    private browsers: Browsers,
+  ) {
+    this.db = workspaceStorage(shared, context.prefix)
+  }
+
+  private busy() {
+    return Array.from(this.db.list<Work>({ prefix: "work/" }))
+      .some(([, work]) => (work.context?.prefix ?? "") === this.context.prefix)
+  }
 
   settings(saved: Settings) {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
@@ -258,7 +333,7 @@ export class App {
       const seq = this.db.get("seq")
       const data: Workspace = JSON.parse(new TextDecoder().decode(await store.get(snapshot)))
       check(data.version === 1, "Unsupported snapshot")
-      check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
+      check(!this.busy(), "Wait for active turns")
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
       for (const prefix of ["msg/", "reply/", "replies/", "icon/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
@@ -306,8 +381,19 @@ export class App {
     return fail("Not found", 404)
   }
 
+  private team(): Team {
+    // Normalize starter and legacy bots in memory. GETs never write.
+    const team = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+    for (const bot of team.bots) {
+      bot.visibility_scope ??= "workspace"
+      bot.workspace_id = this.context.workspace
+      bot.owner_user_id ??= this.context.user
+    }
+    return team
+  }
+
   private unchanged(team: Team) {
-    const current = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+    const current = this.team()
     return JSON.stringify(team) === JSON.stringify(current)
   }
 
@@ -374,17 +460,17 @@ export class App {
     try {
       const method = req.method
       if (/^\/api\/(health|snapshots|storage\/(status|objects))(\/|$)/.test(pathname)) {
-        const team = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+        const team = this.team()
         return await this.resilience(req, pathname, team)
       }
       if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db)
       const match = pathname.match(
-        /^\/api\/(storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding|icons|push)(?:\/([\w-]+)(?:\/([\w-]+)(?:\/([\w-]+))?)?)?$/,
+        /^\/api\/(storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: "Not found" }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
-      const write = method === "POST" || method === "PUT"
+      const write = method === "POST" || method === "PUT" || method === "PATCH"
       const readBody = async () => {
         const raw = await req.text()
         const emptyTest = route === "storage" && id === "test" && method === "POST"
@@ -394,10 +480,12 @@ export class App {
       const d: Record<string, any> | null =
         write || (route === "push" && method === "DELETE") ? await readBody().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
-      const stored = this.db.get<Team>("team")
-      // Show the starter team in memory until the first mutation persists it; GETs never write.
-      const team = stored ?? { ...starters(), settings: { ...defaults } }
+      const team = this.team()
       const { bots, rooms, settings } = team
+      const { user, workspace } = this.context
+      if (route === "projects" || route === "spaces" ||
+          (route === "vibe" && (id === "activity" || (id === "projects" && fileId === "activity"))))
+        return await collaborate(this.shared, this.context, bots, this.env.VIBE_URL, req, match, d)
       const s = this.settings(settings)
       const vibe = new VibeBridgeClient(this.db, s)
       const result = (data: object) => json({ ok: true, api_version: API_VERSION, ...data })
@@ -481,6 +569,7 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, vibe_token, push_webhook_url, ...summary } = s
           return json({
+            workspace_id: workspace, user_id: user,
             ...metadata,
             onboarding: view(setup()),
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b)))),
@@ -526,16 +615,16 @@ export class App {
       }
 
       if (route === "onboarding" && !id && method === "POST") {
-        check(!this.settingUp, "Setup is busy. Please retry.")
+        check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
         const x = setup()
         check(!d.action || d.action === "sync" || d.action === "restart")
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
           check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
-          check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
+          check(!this.busy(), "Wait for active turns")
         }
-        this.settingUp = true
+        this.setups.add(this.context.prefix)
         try {
           const next = await advance(x, s, d, this.env.AI)
           if (next) {
@@ -553,12 +642,12 @@ export class App {
           }
           return json({ ok: true })
         } finally {
-          this.settingUp = false
+          this.setups.delete(this.context.prefix)
         }
       }
 
       if (route === "settings" && !id && method === "PUT") {
-        check(!this.settingUp, "Setup is busy. Please retry.")
+        check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
@@ -585,7 +674,7 @@ export class App {
           if (!d.foreman_token) settings.foreman_token = ""
         }
         check(
-          !Array.from(this.db.list({ prefix: "work/", limit: 1 })).length,
+          !this.busy(),
           "Wait for active turns before changing settings",
         )
         const x = this.db.get<Setup>("onboarding")
@@ -646,6 +735,7 @@ export class App {
           voice: voice ? describe(voice) : undefined,
         })
         const work: Work = {
+          context: this.context,
           thread: id,
           turns: targets.map((b) => ({ bot: b.id, hop: 0 })),
           due: Date.now(),
@@ -666,6 +756,14 @@ export class App {
         return response
       }
 
+      if (method === "PATCH") {
+        if (route !== "bots" || !bot || sub !== "scope" || fileId) return missing()
+        if (bot.owner_user_id !== user) return json({ error: "Forbidden" }, { status: 403 })
+        check(["workspace", "system_wide"].includes(d.visibility_scope), "Invalid visibility scope")
+        bot.visibility_scope = d.visibility_scope
+        syncParticipant(this.shared, this.context, bot)
+        return save(bot)
+      }
       const create = method === "POST"
       const remove = method === "DELETE"
       if (!write && !remove) return missing()
@@ -710,6 +808,8 @@ export class App {
           const next: Bot = {
             ...(bot?.icon && { icon: bot.icon }),
             id: id || uuid(),
+            owner_user_id: user, workspace_id: workspace,
+            visibility_scope: bot?.visibility_scope ?? "workspace",
             name,
             role: field(d.role ?? bot?.role ?? ""),
             system_instructions: field(d.system_instructions ?? bot?.system_instructions ?? ""),
@@ -734,8 +834,8 @@ export class App {
             check(d.icon && typeof d.icon === "object", "Invalid icon")
             this.db.put("icon/" + next.id, makeIcon(d.icon, next))
           }
+          if (bot && bot.name !== name) syncParticipant(this.shared, this.context, next)
           if (bot) Object.assign(bot, next)
-          else if (!stored) team.bots = [...starters().bots, next]
           else bots.push(next)
           return save(this.show(response))
         }
@@ -764,6 +864,7 @@ export class App {
         !busy && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length,
         "Wait for the thread to finish",
       )
+      if (bot) syncParticipant(this.shared, this.context, bot, true)
       this.db.delete("vibe/link/" + id)
       for (const prefix of ["msg/", "reply/"])
         for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
@@ -776,13 +877,7 @@ export class App {
     }
   }
 
-  // One Blasto Core request per alarm. Persist the job ID between polls and across evictions.
-  async alarm() {
-    const pending = () =>
-      Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
-    const work = pending()
-    if (!work) return
-    if (work.due > Date.now()) return this.schedule(work.due)
+  async run(work: Work) {
     const { thread, turns, parent } = work
     const key = workKey(thread, parent?.id)
     const scope = { parent_id: parent?.id }
@@ -844,9 +939,6 @@ export class App {
       work.due = turns[0] === turn ? Math.min(Date.now() + 2000, turn.deadline!) : Date.now()
       this.db.put(key, work)
     } else this.db.delete(key)
-    const next = pending()
-    if (next) await this.schedule(next.due)
-    // Last, so a slow webhook cannot delay saving or scheduling turns.
-    await this.push(team, posted)
+    return () => this.push(team, posted)
   }
 }

@@ -93,3 +93,48 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | GET | `/foreman/test` | Check Foreman's `/api/state` with saved credentials |
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
+
+## Vibe projects and shared context
+
+`GET /api/capabilities` advertises the Bots contract version (`2026-12-22`) and supported backends. `GET /api/state` includes the same version and capabilities.
+
+Leave the Vibe URL blank to keep projects in this workspace's Durable Object. For a remote service, set `VIBE_URL` and provision `VIBE_API_TOKEN` as a Worker secret. These override Settings. For a custom connection, `PUT /api/settings` accepts `vibe_url` and an optional `vibe_token` **environment variable name** matching `VIBE_*_TOKEN`. Use HTTPS for remote services.
+
+In a chat, choose **Create in Vibe** to create a project, then **Link Vibe project** to share future messages, including bot handoffs. Linked chats can create tasks, artifacts and subprojects. Foreman receives project details, subprojects and up to 20 recent events. Choose **No project** to stop sharing. Previously shared events remain in the project.
+
+| Bots API | Request |
+| --- | --- |
+| GET `/api/vibe/projects?q=demo` | Search projects and subprojects |
+| POST `/api/vibe/projects` | Send `name`, optional `description` and optional `parent_id` |
+| POST `/api/vibe/projects/:id/actions` | Send `type` (`create_subproject`, `create_task` or `create_artifact`), `title` and optional `description` or `content` |
+| POST `/api/threads/:id/link-vibe` | Send `project_id` or set it to `null` to unlink |
+| POST `/api/vibe/context/sync` | Send `thread_id`, `project_id` and optional `entries` to push events and pull the latest project context |
+
+Give each entry a stable `event_id` or `id` for deduplication. Omit entries to pull only. If sync fails during chat, Bots keeps the last snapshot and posts a warning. Retry by sending the message as an entry with its original ID.
+
+The remote bridge expects JSON under the configured URL. It uses GET and POST on `/api/projects` (returning `{projects}` and `{project}`), PATCH on `/api/projects/:id` (returning `{project}`), POST on `/api/projects/:id/actions` (returning `{project}`, `{task}` or `{artifact}`), and GET and POST on `/api/projects/:id/context` (returning `{entries}` in chronological order and `{entry}`). The service should deduplicate concurrent writes by event ID.
+
+## Independent storage setup
+
+Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Foreman and Vibe. This configures provider metadata only. Existing chat and workspace data stay in the Durable Object. Saving does not provision resources, migrate data or switch runtime reads and writes.
+
+| Provider | Required fields | Optional fields |
+| --- | --- | --- |
+| Database · `durable_object` (default) | None | |
+| `d1` | `binding`, `database_id` | |
+| `hyperdrive` | `binding`, `hyperdrive_id` | `connection_env` |
+| Object storage · `r2` (default) | `binding` (defaults to `BUCKET` in initial settings) | `bucket`, `endpoint`, `prefix` |
+| `s3` | `bucket`, `region`, `access_key_env`, `secret_key_env` | `endpoint`, `prefix` |
+| `azure_blob` | `account`, `container`, `credential_env` | `endpoint`, `prefix` |
+| `gcs` | `bucket`, `project_id`, `credential_env` | `endpoint`, `prefix` |
+| `local` | None | |
+
+Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2. Keep credentials in Worker secrets. Enter only their variable names, including for Azure SAS or shared keys and GCS HMAC or service account credentials. Omit credentials and query strings from endpoints.
+
+Read `GET /api/storage/config` for the current `config`. PUT or POST to the same path replaces just the supplied sections. For example, to change the database and keep object storage unchanged, send
+
+```json
+{"database":{"provider":"d1","binding":"DB","database_id":"your-database-id"}}
+```
+
+POST that same body to `/api/storage/test` for offline validation, or send `{}` to check saved settings. Inspect `ok` and the per-field `checks`. The test makes no writes and requires no cloud credentials.

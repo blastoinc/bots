@@ -1,4 +1,6 @@
 export const defaults = {
+  vibe_url: "",
+  vibe_token: "",
   foreman_url: "",
   foreman_token: "",
   foreman_project: "",
@@ -6,7 +8,8 @@ export const defaults = {
   max_hops: 5,
   poll_timeout_s: 180,
 }
-export type Settings = typeof defaults
+type VibeSettings = "vibe_url" | "vibe_token"
+export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>>
 
 interface Result {
   task_ids?: string[]

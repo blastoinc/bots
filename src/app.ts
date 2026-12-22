@@ -2,8 +2,25 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { VibeBridgeClient } from "./vibe.ts"
+import { defaultStorage, fields, validateStorage, type StorageConfig } from "./storage_config.ts"
+
+export const API_VERSION = "2026-12-22"
+const capabilities = {
+  vibe_bridge: true,
+  bidirectional_context_sync: true,
+  chat_project_actions: true,
+  storage_backends: {
+    database: Object.keys(fields.database),
+    object_storage: Object.keys(fields.object_storage),
+  },
+}
+const metadata = { ok: true, api_version: API_VERSION, capabilities }
 
 export interface Config {
+  VIBE_URL?: string
+  VIBE_API_TOKEN?: string
+  [name: `VIBE_${string}_TOKEN`]: string | undefined
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
@@ -34,6 +51,9 @@ function field(value: unknown, required = false) {
   check(typeof value === "string" && (!required || value.trim()), "Missing or invalid text")
   return required ? value.trim() : value
 }
+function tokenName(value?: string): value is `VIBE_${string}_TOKEN` {
+  return !!value && /^VIBE_[A-Z0-9_]+_TOKEN$/.test(value)
+}
 function redact(text: string, token = "") {
   return token.length >= 8 ? text.replaceAll(token, "[redacted]") : text
 }
@@ -51,8 +71,11 @@ export class App {
   ) {}
 
   settings(saved: Settings) {
+    const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
     return {
       ...saved,
+      vibe_url: this.env.VIBE_URL || saved.vibe_url || "",
+      vibe_token: this.env.VIBE_API_TOKEN || token || "",
       foreman_url: this.env.FOREMAN_URL || saved.foreman_url,
       foreman_token: this.env.FOREMAN_API_TOKEN || saved.foreman_token,
     }
@@ -83,20 +106,69 @@ export class App {
   async fetch(req: Request) {
     try {
       const method = req.method
-      const match = new URL(req.url).pathname.match(
-        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
+      const url = new URL(req.url)
+      const match = url.pathname.match(
+        /^\/api\/(capabilities|storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/([\w-]+)(?:\/([\w-]+))?)?)?$/,
       )
-      const missing = () => json({ error: "Not found" }, { status: 404 })
+      const missing = () => json({ ok: false, api_version: API_VERSION, error: "Not found" }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
-      const d = write ? await req.json<Record<string, any>>().catch(() => null) : {}
+      const emptyTest = route === "storage" && id === "test" && method === "POST" && !req.body
+      const d = write && !emptyTest ? await req.json<Record<string, any>>().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
       const stored = this.db.get<Team>("team")
       // Show the starter team in memory until the first mutation persists it; GETs never write.
       const team = stored ?? { ...starters(), settings: { ...defaults } }
       const { bots, rooms, settings } = team
       const s = this.settings(settings)
+      const vibe = new VibeBridgeClient(this.db, s)
+      const result = (data: object) => json({ ok: true, api_version: API_VERSION, ...data })
+      if (route === "capabilities" && !id && method === "GET") return json({ ...metadata, service: "bots" })
+      if (route === "storage" && !sub) {
+        const current = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+        if (id === "config" && method === "GET") return result({ config: current })
+        const test = id === "test" && method === "POST"
+        if (!test && !(id === "config" && (method === "PUT" || method === "POST"))) return missing()
+        const { config, checks } = validateStorage(test && !Object.keys(d).length ? current : d, current)
+        if (!config) return json({ ok: false, api_version: API_VERSION, error: "Invalid storage settings", checks }, { status: test ? 200 : 400 })
+        if (!test) this.db.put("storage/config", config)
+        return result({ config, checks })
+      }
+      if (route === "vibe" && id === "projects") {
+        if (!sub && method === "GET")
+          return result({ projects: await vibe.listProjects(url.searchParams.get("q") ?? url.searchParams.get("query") ?? "") })
+        if (method !== "POST") return missing()
+        if (!sub) {
+          const project = await vibe.createProject({
+            name: field(d.name, true),
+            description: field(d.description ?? ""),
+            parent_id: d.parent_id == null ? undefined : field(d.parent_id, true),
+          })
+          return result({ project })
+        }
+        if (fileId !== "actions") return missing()
+        const type: unknown = d.type ?? d.action
+        check(type === "create_subproject" || type === "create_task" || type === "create_artifact", "Invalid project action")
+        const action = await vibe.performAction(sub, {
+          type, title: field(d.title ?? d.name, true), description: field(d.description ?? ""), content: field(d.content ?? ""),
+        })
+        return result({ project: action.project, task: action.task, artifact: action.artifact })
+      }
+      const link = route === "threads" && sub === "link-vibe"
+      if (method === "POST" && !fileId && (link || (route === "vibe" && id === "context" && sub === "sync"))) {
+        const thread = link ? id : field(d.thread_id, true)
+        check([...bots, ...rooms].some(x => x.id === thread), "Unknown thread")
+        check(!this.db.get("work/" + thread), "Wait for the thread to finish")
+        if (link && d.project_id === null) {
+          this.db.delete("vibe/link/" + thread)
+          return result({ thread_id: thread, project_id: null })
+        }
+        const projectId = field(d.project_id ?? (link ? undefined : vibe.linked(thread)?.project.id), true)
+        check(d.entries === undefined || Array.isArray(d.entries), "Invalid entries")
+        const context = await vibe.syncContext(thread, projectId, d.entries)
+        return result({ thread_id: thread, project_id: projectId, ...context })
+      }
       const setup = () => {
         const x = this.db.get<Setup>("onboarding")
         if (!x) return initial(s)
@@ -115,13 +187,17 @@ export class App {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { foreman_token, ...summary } = s
+          const { foreman_token, vibe_token, ...summary } = s
           return json({
+            ...metadata,
             onboarding: view(setup()),
             bots,
             rooms,
             settings: {
               ...summary,
+              has_vibe_token: !!vibe_token,
+              vibe_url_locked: !!this.env.VIBE_URL,
+              vibe_token_locked: !!this.env.VIBE_API_TOKEN,
               has_token: !!foreman_token,
               url_locked: !!this.env.FOREMAN_URL,
               token_locked: !!this.env.FOREMAN_API_TOKEN,
@@ -137,7 +213,7 @@ export class App {
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room))
-          return json({ messages: this.messages(id), thinking: !!busy })
+          return json({ messages: this.messages(id), thinking: !!busy, vibe: vibe.linked(id) })
         return missing()
       }
 
@@ -184,6 +260,14 @@ export class App {
             "Invalid limit",
           )
         }
+        if ("vibe_url" in d) settings.vibe_url = field(d.vibe_url).trim()
+        if ("vibe_token" in d) settings.vibe_token = field(d.vibe_token).trim()
+        check(!settings.vibe_url || validUrl(settings.vibe_url), "Invalid Vibe URL")
+        check(!settings.vibe_token || tokenName(settings.vibe_token), "Use a Vibe token environment variable name")
+        if (!this.env.VIBE_URL && (settings.vibe_url || "") !== s.vibe_url) {
+          check(!this.env.VIBE_API_TOKEN, "Set VIBE_URL alongside VIBE_API_TOKEN")
+          if (!d.vibe_token) settings.vibe_token = ""
+        }
         check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
         check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
@@ -210,13 +294,12 @@ export class App {
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
           this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
-        else {
-          this.db.put("work/" + id, work)
-          const response = save(msg)
-          await this.schedule(work.due)
-          return response
-        }
-        return save(msg)
+        else this.db.put("work/" + id, work)
+        const response = save(msg)
+        const warning = await vibe.record(msg)
+        if (warning) this.add(id, warning)
+        if (s.foreman_url) await this.schedule(work.due)
+        return response
       }
 
       const create = method === "POST"
@@ -289,14 +372,15 @@ export class App {
         }
       } else return missing()
       check(!busy, "Wait for the thread to finish")
+      this.db.delete("vibe/link/" + id)
       for (const [key] of this.db.list({ prefix: "msg/" + id + "/" })) this.db.delete(key)
       return save({ ok: true })
     } catch (e) {
-      return json({ error: errorText(e) }, { status: 400 })
+      return json({ ok: false, api_version: API_VERSION, error: errorText(e) }, { status: 400 })
     }
   }
 
-  // One HTTP request per alarm. Persist the job ID between polls and across evictions.
+  // One Foreman request per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
     const pending = () =>
       Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
@@ -307,11 +391,12 @@ export class App {
     const turn = turns[0]
     const team = this.db.get<Team>("team")!
     const s = this.settings(team.settings)
+    const vibe = new VibeBridgeClient(this.db, s)
     const bot = team.bots.find((b) => b.id === turn.bot)
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
-        const body = payload(bot, team.bots, this.messages(thread, 80))
+        const body = payload(bot, team.bots, this.messages(thread, 80), vibe.linked(thread))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
         check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
@@ -326,12 +411,16 @@ export class App {
           const { visible, sends } = parseDirectives(
             redact(report, s.foreman_token),
           )
-          if (visible) this.add(thread, visible, "bot", bot.name, turn.hop)
+          const reply = async (text: string, hop: number, to?: string) => {
+            const warning = await vibe.record(this.add(thread, text, "bot", bot.name, hop, to))
+            if (warning) this.add(thread, warning)
+          }
+          if (visible) await reply(visible, turn.hop)
           for (const send of sends) {
             const target = handoff(team.bots, bot, send.to, turn.hop, s.max_hops)
             if (typeof target === "string") this.add(thread, target, "system", "System", turn.hop)
             else {
-              this.add(thread, send.message, "bot", bot.name, turn.hop + 1, target.name)
+              await reply(send.message, turn.hop + 1, target.name)
               turns.push({ bot: target.id, hop: turn.hop + 1 })
             }
           }

@@ -94,7 +94,7 @@ function placeholder({ url, title, viewport: { width, height } }: Session) {
   return "data:image/svg+xml," + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="system-ui" fill="#302d29">` +
       '<rect width="100%" height="100%" fill="#f7f6f2"/>' + line(42, 36, title) + line(50, 20, url.slice(0, 90)) +
-      line(60, 18, "Simulated session. Live pages need Agent Foreman with a browser worker.") + "</svg>",
+      line(60, 18, "Simulated session. Live pages need Blasto Core with a browser worker.") + "</svg>",
   )
 }
 const paused = () => new ApiError(409, "paused_for_human", "A human has control of this browser. AI actions are paused.")

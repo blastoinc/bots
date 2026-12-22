@@ -67,10 +67,10 @@ export function normalizeWorker(raw: Raw): Worker {
 }
 
 export async function fleet(core: Core) {
-  let message = core ? "No workers have registered yet." : "Connect Agent Foreman in Settings to see workers."
+  let message = core ? "No workers have registered yet." : "Connect Blasto Core in Settings to see workers."
   const raw = await core?.workers().catch((e) => {
     if (!missingRoute(e)) throw e
-    message = "This Agent Foreman version does not report workers."
+    message = "This Blasto Core version does not report workers."
     return []
   })
   const workers = (raw ?? []).map(normalizeWorker)

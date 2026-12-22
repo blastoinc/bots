@@ -35,15 +35,15 @@ async function main() {
   if (action === "ask") {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
-      const answer = await rl.question("Do you already have an Agent Foreman URL and token? [y/n] ")
+      const answer = await rl.question("Do you already have a Blasto Core URL and token? [y/n] ")
       if (!/^(y(es)?|no?)$/i.test(answer)) throw Error("Expected yes or no.")
       action = backendAction(config, false, /^y/i.test(answer))
       if (action === "connect") {
-        url = (await rl.question("Agent Foreman HTTPS URL: ")).trim()
+        url = (await rl.question("Blasto Core HTTPS URL: ")).trim()
         // Suppress readline echo for the token.
         rl.close()
         const hidden = createInterface({ input: process.stdin, terminal: true })
-        process.stdout.write("Agent Foreman admin token: ")
+        process.stdout.write("Blasto Core admin token: ")
         try { token = (await hidden.question("")).trim() } finally { hidden.close(); console.log() }
         options([], { FOREMAN_URL: url, FOREMAN_API_TOKEN: token })
         if (!token) throw Error("Missing credentials.")
@@ -56,16 +56,16 @@ async function main() {
   try {
     if (action === "deploy") {
       const repo = config.path ? resolve(config.path) : join(temp, "agent-foreman")
-      if (!config.path) run("git", ["clone", "--depth", "1", "https://github.com/blasto333/agent-foreman.git", repo])
+      if (!config.path) run("git", ["clone", "--depth", "1", "https://github.com/blastoinc/core.git", repo])
       const cwd = join(repo, "cloudflare")
-      console.log("Installing Agent Foreman dependencies…")
+      console.log("Installing Blasto Core dependencies…")
       run("npm", ["install"], cwd)
       if (secrets(cwd).includes("FOREMAN_API_TOKEN") && !config.overwrite)
-        throw Error("Agent Foreman already has a token. Supply its URL and token or explicitly use --overwrite.")
+        throw Error("Blasto Core already has a token. Supply its URL and token or explicitly use --overwrite.")
       token = generateToken()
       file = resolve(".foreman-team-deploy" + (config.overwrite ? "-" + Date.now() : "") + ".json")
       writeFileSync(file, JSON.stringify({ FOREMAN_API_TOKEN: token }), { mode: 0o600, flag: "wx" })
-      console.log("Saved Agent Foreman admin token in", file)
+      console.log("Saved Blasto Core admin token in", file)
       url = deployedUrl(wrangler(cwd, "deploy"))
       run("npx", ["wrangler", "secret", "put", "FOREMAN_API_TOKEN"], cwd, token + "\n")
       writeFileSync(file, JSON.stringify({ FOREMAN_URL: url, FOREMAN_API_TOKEN: token }))
@@ -76,11 +76,11 @@ async function main() {
       writeFileSync(path, JSON.stringify({ FOREMAN_URL: url, FOREMAN_API_TOKEN: token }), { mode: 0o600 })
       args.push("--secrets-file", path)
     } else url = "existing URL preserved (Cloudflare hides secret values)"
-    console.log("Deploying foreman-team…")
+    console.log("Deploying Blasto Bots…")
     const team = deployedUrl(wrangler(".", ...args))
-    console.log("Foreman Team:", team, "— open immediately to finish owner setup.")
-    console.log("Agent Foreman:", url)
-    console.log("Keep the Agent Foreman admin token safe.", file || "")
+    console.log("Blasto Bots:", team, "— open immediately to finish owner setup.")
+    console.log("Blasto Core:", url)
+    console.log("Keep the Blasto Core admin token safe.", file || "")
   } finally { rmSync(temp, { recursive: true, force: true }) }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

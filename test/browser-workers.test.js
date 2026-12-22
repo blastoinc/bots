@@ -172,7 +172,7 @@ test("workers are empty standalone and normalized with a fleet summary from core
   const empty = await setup()("workers")
   assert.deepEqual(empty.workers, [])
   assert.deepEqual(empty.summary, { total_workers: 0, online: 0, browser_capable: 0, low_disk_warnings: 0 })
-  assert.match(empty.message, /Connect Agent Foreman/)
+  assert.match(empty.message, /Connect Blasto Core/)
 
   const GB = 1024 ** 3
   core(t, ({ route }) => {

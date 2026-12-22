@@ -77,7 +77,7 @@ export const missingRoute = (e: unknown) => e instanceof ApiError && [404, 405, 
 const codes: Record<number, string> = { 401: "core_unauthorized", 403: "core_unauthorized", 404: "not_found", 409: "conflict" }
 function coreError(e: unknown) {
   if (!(e instanceof ForemanError))
-    return new ApiError(502, "core_unreachable", "Agent Foreman is unreachable or returned an invalid response.")
+    return new ApiError(502, "core_unreachable", "Blasto Core is unreachable or returned an invalid response.")
   const error = (e.body as Raw | null)?.error
   // A core credential failure must not look like the visitor's own session expiring.
   const relay = e.status === 501 || (e.status >= 400 && e.status < 500 && ![401, 403].includes(e.status))
@@ -92,7 +92,7 @@ const image = (frame: unknown, mime = "image/jpeg") =>
   typeof frame !== "string" || !frame ? null : frame.startsWith("data:image/") ? frame : "data:" + mime + ";base64," + frame
 
 function session(raw: Raw): Session {
-  if (typeof raw.id !== "string") throw new ApiError(502, "invalid_response", "Agent Foreman returned no browser session")
+  if (typeof raw.id !== "string") throw new ApiError(502, "invalid_response", "Blasto Core returned no browser session")
   return {
     id: raw.id,
     bot_id: raw.bot_id ?? null,
@@ -115,7 +115,7 @@ export function coreClient(s: Settings) {
       throw coreError(e)
     })
     if (raw?.ok === false)
-      throw new ApiError(502, raw.error?.code ?? "core_error", raw.error?.message ?? "Agent Foreman request failed")
+      throw new ApiError(502, raw.error?.code ?? "core_error", raw.error?.message ?? "Blasto Core request failed")
     return raw?.data ?? raw ?? {}
   }
   const root = "/api/browser/sessions"

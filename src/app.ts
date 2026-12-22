@@ -5,15 +5,12 @@ import {
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
-<<<<<<< HEAD
 import { API_VERSION, ApiError, type Raw, capabilities, coreClient, notFound } from "./core-client.ts"
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
-=======
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
 import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
->>>>>>> origin/main
 
 export interface Config {
   AI?: Ai
@@ -438,7 +435,7 @@ export class App {
         }
         if (!s.foreman_url)
           this.add(
-            id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.",
+            id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.",
             "system", "System", 0, undefined, { parent_id: parent?.id },
           )
         else {
@@ -571,12 +568,12 @@ export class App {
         const body = payload(bot, team.bots, this.messages(thread, parent ? 79 : 80, parent?.id), work)
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, "Blasto Core timed out.")
         const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
         const report = answer(result)
         if (report !== null) {
@@ -584,7 +581,7 @@ export class App {
           const { visible, sends } = parseDirectives(
             redact(report, s.foreman_token),
           )
-          // Prefer the model Foreman reports over the requested one.
+          // Prefer the model Blasto Core reports over the requested one.
           const used = typeof result.model === "string" && result.model ? result.model : work.model
           const extra: Partial<Message> = {
             ...scope,

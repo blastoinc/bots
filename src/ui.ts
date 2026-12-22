@@ -1,6 +1,6 @@
 export const html = String.raw`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Foreman Team</title>
+<title>Blasto Bots</title>
 <style>
 :root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
 :root.dark{color-scheme:dark;--bg:#1f1e1d;--card:#282725;--ink:#eeeae3;--muted:#b2aba1;--line:#45413d;--accent:#f29a75;--blue:#a0cafa;--good:#70dbab;--bad:#ff9393}
@@ -69,9 +69,9 @@ dialog::backdrop{background:#14110d88}
 #snapshot:empty{display:none}
 .wrap{flex-wrap:wrap}
 .card{max-width:640px;margin:14px 0;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
-.bar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
-.bar div{height:100%;background:var(--good)}
-.low .bar div{background:var(--bad)}
+.diskBar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
+.diskBar div{height:100%;background:var(--good)}
+.low .diskBar div{background:var(--bad)}
 .badge.warn{color:var(--bad)}
 @media(max-width:760px){
 #browser{width:96vw}
@@ -80,15 +80,11 @@ nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
+<header><button id="menu">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
-<<<<<<< HEAD
-<div class="row"><h2 id="title"></h2><button id="liveBrowser" hidden>Live Browser</button><button id="edit" hidden></button></div>
-=======
-<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="edit" hidden></button></div>
->>>>>>> origin/main
+<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>Live Browser</button><button id="edit" hidden></button></div>
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden>Thinking…</div>
 <form id="setupChat" hidden>
@@ -130,10 +126,7 @@ section,header{padding:12px}button{padding:8px}}
 <script>
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-<<<<<<< HEAD
-let state,current,room,timer,version=0,last='',errorTimer
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
-=======
 let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,listening
 const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(bot.icon.src)+'">':''
 const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
@@ -154,7 +147,7 @@ async function appBadge(n){
 function badges(unread){
   state.unread=unread
   document.querySelectorAll('[data-unread]').forEach(el=>el.textContent=unreadText(el.dataset.unread))
-  document.title=(unread.total?'('+unread.total+') ':'')+'Foreman Team'
+  document.title=(unread.total?'('+unread.total+') ':'')+'Blasto Bots'
   appBadge(unread.total)
 }
 // Mark the open conversation or reply thread as read, unless the tab is in the background.
@@ -173,7 +166,6 @@ async function watch(v){
     if(v===version)timer=setTimeout(()=>watch(v),6000)
   }
 }
->>>>>>> origin/main
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
   $('theme').textContent=dark?'Light mode':'Dark mode'
@@ -205,11 +197,6 @@ async function api(path,method='GET',data){
 }
 async function load(id=current?.id){
   state=await api('state')
-<<<<<<< HEAD
-  $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
-    '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="settings">Settings</button><button id="security">Security</button>'
-=======
   sidebar()
   badges(state.unread)
   $('model').innerHTML=options(state.models,$('model').value||'auto')
@@ -223,8 +210,7 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
->>>>>>> origin/main
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('workers').onclick=workers
@@ -254,17 +240,13 @@ function select(id){
   $('panel').hidden=true
   closeBrowser()
   $('edit').hidden=$('composer').hidden=!current
-<<<<<<< HEAD
   $('liveBrowser').hidden=!current||!!room||id==='setup'
-  if(changed)$('draft').value=''
-=======
   if(changed){
     hush()
     $('draft').value=''
     $('model').value='auto'
   }
   $('avatar').innerHTML=icons(current)
->>>>>>> origin/main
   $('log').textContent=''
   $('thinking').hidden=true
   $('title').textContent=current?.name||'Build your team'
@@ -276,7 +258,7 @@ function select(id){
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('log').innerHTML='<p>Connect Blasto Core in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
     $('start').onclick=settings
     watch(version)
     return
@@ -394,6 +376,7 @@ $('log').onclick=e=>{
   if(button)openThread(button.dataset.reply)
 }
 function openThread(id){
+  closeBrowser()
   const panel=$('panel'),path=thread()
   panel.innerHTML='<div class="stack"><div class="row"><h2>Thread</h2><button aria-label="Close">×</button></div><div></div>'+
     '<div class="thinking" hidden>Thinking…</div><form><textarea rows="2" required placeholder="Reply in thread" aria-label="Reply in thread"></textarea>'+
@@ -509,7 +492,6 @@ function editor(title,fields,submit,remove,panel=false){
   if(panel){closeBrowser();el.hidden=false}
   else el.showModal()
 }
-<<<<<<< HEAD
 function closeBrowser(){
   browserVersion++
   clearTimeout(browserTimer)
@@ -652,12 +634,12 @@ async function workers(){
     badge(summary.browser_capable+' browser-capable')+badge(summary.low_disk_warnings+' low disk',summary.low_disk_warnings)+'</div>'+
     (workers.map(w=>'<div class="card'+(w.low_disk?' low':'')+'"><div class="row wrap"><h2>'+esc(w.name)+'</h2>'+badge(w.status,w.status==='offline')+(w.low_disk?badge('Low disk',true):'')+'</div>'+
       '<small>Disk · '+gb(w.disk_free_gb,w.disk_total_gb)+(w.disk_free_pct===null?'':' ('+w.disk_free_pct+'% free)')+'</small>'+
-      (w.disk_free_pct===null?'':'<div class="bar"><div style="width:'+Math.min(100,Math.max(0,100-w.disk_free_pct))+'%"></div></div>')+
+      (w.disk_free_pct===null?'':'<div class="diskBar"><div style="width:'+Math.min(100,Math.max(0,100-w.disk_free_pct))+'%"></div></div>')+
       '<small>RAM · '+gb(w.ram_free_gb,w.ram_total_gb)+'</small>'+
       '<small>CPU · '+(w.cpu_count??'?')+' cores · load '+(w.load_avg.join(' ')||'unknown')+' · up '+uptime(w.uptime_s)+'</small>'+
       '<small>'+esc([w.os,w.arch].filter(Boolean).join(' / ')||'Unknown OS')+' · '+w.active_workspaces+' workspaces · '+w.active_browser_sessions+' browser sessions</small>'+
       '<div class="row wrap">'+[...w.toolchains,...w.capabilities].map(x=>badge(x)).join('')+'</div></div>').join('')||'<p>'+esc(message)+'</p>')
-=======
+}
 async function readIcon(file){
   if(file.size>262144)throw Error('Choose an image up to 256 KB')
   const src=await new Promise((resolve,reject)=>{
@@ -687,7 +669,6 @@ async function readIcon(file){
   }
   const best=Object.values(buckets).sort((a,b)=>b[0]-a[0])[0]
   return {src,color:best&&'#'+best.slice(1).map(c=>Math.round(c/best[0]).toString(16).padStart(2,'0')).join('')}
->>>>>>> origin/main
 }
 function inspect(bot={}){
   const r=bot.routing||{}
@@ -822,14 +803,14 @@ async function security(){
 }
 function settings(){
   const s=state.settings
-  editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
+  editor('Settings',input('Blasto Core URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
     input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
     '<label>Default voice model<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
     (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
-    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Agent Foreman</button>'+
+    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto Core</button>'+
     '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
@@ -854,7 +835,7 @@ load()
 </script></html>`
 
 export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Foreman Team</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
 :root{color-scheme:light dark}
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
@@ -862,7 +843,7 @@ button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;ma
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
 </style>
-<h1>Foreman Team</h1>
+<h1>Blasto Bots</h1>
 <h2>${setup?'Setup · Create owner':'Sign in'}</h2>
 <form id="login" method="post">
 <label>Username<input name="username" autocomplete="username" required></label>

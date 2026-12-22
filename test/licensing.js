@@ -117,3 +117,20 @@ test("license API activates and redeems without disclosing keys or creating team
   assert.deepEqual(JSON.parse(http.mock.calls[2].arguments[1].body), { license_key: "issued" })
   assert.equal(db.get("team"), undefined)
 })
+
+test("workspace activation stays separate from the installation key and other workspaces", async () => {
+  const app = new App(storage(), { BLASTO_LICENSE_KEY: key, BLASTO_LICENSE_SIGNING_SECRET: secret }, async () => {})
+  const request = async (workspace, license_key) => {
+    const response = await app.fetch(new Request("https://bots.example/api/license/" + (license_key ? "activate" : "status"), {
+      headers: { "X-Blasto-Workspace-Id": workspace },
+      ...(license_key && { method: "POST", body: JSON.stringify({ license_key }) }),
+    }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  assert.deepEqual(await request("one"), selfHosted)
+  await request("one", sign({ ...trial, plan: "free_comp" }))
+  assert.equal((await request("one")).is_comped, true)
+  assert.deepEqual(await request("two"), selfHosted)
+  assert.equal((await request("default")).is_trial, true)
+})

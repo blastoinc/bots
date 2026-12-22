@@ -51,11 +51,11 @@ async function main() {
     } finally { rl.close() }
   }
 
-  const temp = mkdtempSync(join(tmpdir(), "foreman-team-"))
+  const temp = mkdtempSync(join(tmpdir(), "blasto-bots-"))
   let file
   try {
     if (action === "deploy") {
-      const repo = config.path ? resolve(config.path) : join(temp, "agent-foreman")
+      const repo = config.path ? resolve(config.path) : join(temp, "blasto-core")
       if (!config.path) run("git", ["clone", "--depth", "1", "https://github.com/blastoinc/core.git", repo])
       const cwd = join(repo, "cloudflare")
       console.log("Installing Blasto Core dependencies…")
@@ -63,7 +63,7 @@ async function main() {
       if (secrets(cwd).includes("FOREMAN_API_TOKEN") && !config.overwrite)
         throw Error("Blasto Core already has a token. Supply its URL and token or explicitly use --overwrite.")
       token = generateToken()
-      file = resolve(".foreman-team-deploy" + (config.overwrite ? "-" + Date.now() : "") + ".json")
+      file = resolve(".blasto-bots-deploy" + (config.overwrite ? "-" + Date.now() : "") + ".json")
       writeFileSync(file, JSON.stringify({ FOREMAN_API_TOKEN: token }), { mode: 0o600, flag: "wx" })
       console.log("Saved Blasto Core admin token in", file)
       url = deployedUrl(wrangler(cwd, "deploy"))

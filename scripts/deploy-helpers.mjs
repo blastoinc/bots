@@ -33,7 +33,7 @@ export function plan(config) {
   return [
     "Check npx wrangler whoami and list Worker secrets.",
     config.overwrite ? "Replace existing wiring." : "Preserve existing wiring if present.",
-    ...(action === "ask" ? ["Ask whether to connect an existing Blasto Core or deploy one."] : []),
+    ...(action === "ask" ? ["Ask whether to connect to an existing Blasto Core instance or deploy one."] : []),
     ...(action === "connect" ? ["Use supplied Blasto Core credentials."] : [
       (config.path ? "Use local Blasto Core" : "Clone blastoinc/core") +
       " if deploying. Install dependencies, save a fresh admin token locally, deploy and set the secret.",

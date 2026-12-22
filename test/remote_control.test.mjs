@@ -4,7 +4,8 @@ import { register } from "node:module"
 import { runInNewContext } from "node:vm"
 register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
-const { html, loginPage } = await import("../src/ui.ts")
+const { html: renderHtml, loginPage } = await import("../src/ui.ts")
+const html = renderHtml("en")
 const privateData = { password: "raw-password", totp_seed: "raw-seed", value: "raw-value", token: "raw-token" }
 function setup(env = {}) {
   const map = new Map()

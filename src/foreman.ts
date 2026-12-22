@@ -1,3 +1,5 @@
+import { en, translator } from "./i18n/messages.ts"
+
 export const defaults = {
   vibe_url: "",
   vibe_token: "",
@@ -33,7 +35,7 @@ export class ForemanError extends Error {
 }
 
 export async function foreman<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
-  if (!s.foreman_url) throw Error("Connect Blasto Core in Settings. Enter the Control Plane URL and token.")
+  if (!s.foreman_url) throw Error(en.offline)
   const url = new URL(s.foreman_url)
   url.pathname = url.pathname.replace(/\/$/, "") + path
   if (s.foreman_project) url.searchParams.set("project", s.foreman_project)
@@ -46,8 +48,8 @@ export async function foreman<T = Result>(s: Settings, path: string, body?: unkn
   })
   if (!res.ok) {
     const message = [401, 403].includes(res.status)
-      ? "Blasto Core reachable but token invalid."
-      : "Blasto Core returned HTTP " + res.status
+      ? en.badToken
+      : translator("en")("http", { status: res.status })
     throw new ForemanError(message, res.status, await res.json().catch(() => null))
   }
   if (res.status === 204) return {} as T
@@ -58,10 +60,10 @@ export function answer(job: Result) {
   if (job.status === "waiting" || job.status === "running") return null
   if (job.status === "completed" || job.status === "review") {
     if (job.report?.trim()) return job.report
-    throw Error("Blasto Core returned no report.")
+    throw Error(en.noReport)
   }
   throw Error(
-    ["Blasto Core", job.status || "invalid job", (typeof job.human_question === "string" ? job.human_question : job.human_question?.question) || job.error]
+    ["Blasto Core", job.status || en.invalidJob, (typeof job.human_question === "string" ? job.human_question : job.human_question?.question) || job.error]
       .filter(Boolean)
       .join(" "),
   )

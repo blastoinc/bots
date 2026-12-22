@@ -1,3 +1,5 @@
+import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
+import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
 import { metadata as vcsMetadata, vcsRequest, type VcsConfig } from "./vcs.ts"
@@ -79,11 +81,11 @@ const messagePrefix = (thread: string, parent?: string) =>
   parent ? "reply/" + thread + "/" + parent + "/" : "msg/" + thread + "/"
 const workKey = (thread: string, parent?: string) => "work/" + thread + (parent ? "/" + parent : "")
 const withBubble = (icon: Icon) => ({ ...icon, bubble: bubbleColors(icon.color) })
-function check(ok: unknown, message = "Invalid request"): asserts ok {
+function check(ok: unknown, message = en.invalid): asserts ok {
   if (!ok) throw Error(message)
 }
 function field(value: unknown, required = false) {
-  check(typeof value === "string" && (!required || value.trim()), "Missing or invalid text")
+  check(typeof value === "string" && (!required || value.trim()), en.invalidText)
   return required ? value.trim() : value
 }
 function tokenName(value?: string): value is `VIBE_${string}_TOKEN` {
@@ -93,7 +95,7 @@ function redact(text: string, token = "") {
   return token.length >= 8 ? text.replaceAll(token, "[redacted]") : text
 }
 function errorText(e: unknown, token = "") {
-  return redact(e instanceof Error ? e.message : "Request failed", token)
+  return redact(e instanceof Error ? e.message : en.failed, token)
 }
 
 export class App {
@@ -381,7 +383,7 @@ class Workspace {
         ],
       })
     }
-    return json({ error: "Not found" }, { status: 404 })
+    return json({ error: translator(requestLanguage(req, this.db))("missing") }, { status: 404 })
   }
 
   private objects = () => new ObjectStore(this.db, this.env)
@@ -445,7 +447,7 @@ class Workspace {
       const seq = this.db.get("seq")
       const data: Workspace = JSON.parse(new TextDecoder().decode(await store.get(snapshot)))
       check(data.version === 1, "Unsupported snapshot")
-      check(!this.busy(), "Wait for active turns")
+      check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
       for (const prefix of ["msg/", "reply/", "replies/", "icon/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
@@ -564,6 +566,8 @@ class Workspace {
   }
 
   async fetch(req: Request) {
+    const lang = requestLanguage(req, this.db)
+    const t = translator(lang)
     const url = new URL(req.url)
     if (/^\/api\/(context\/system|worksheets)(\/|$)/.test(url.pathname)) return this.planning(req, url)
     const { pathname, searchParams } = url
@@ -590,7 +594,7 @@ class Workspace {
       const match = pathname.match(
         /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|core|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
-      const missing = () => json({ ok: false, api_version: API_VERSION, error: "Not found" }, { status: 404 })
+      const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
       if (!match) {
         const s = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
         if (this.env.CORE_URL) {
@@ -672,7 +676,7 @@ class Workspace {
         check([...bots, ...rooms].some(x => x.id === thread), "Unknown thread")
         check(
           !this.db.get(workKey(thread)) && !Array.from(this.db.list({ prefix: workKey(thread) + "/", limit: 1 })).length,
-          "Wait for the thread to finish",
+          en.waitThread,
         )
         if (link && d.project_id === null) {
           this.db.delete("vibe/link/" + thread)
@@ -710,7 +714,7 @@ class Workspace {
           return json({
             workspace_id: workspace, user_id: user,
             ...metadata,
-            onboarding: view(setup()),
+            onboarding: view(setup(), lang),
             walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b)))),
             rooms: pinnedFirst(rooms),
@@ -722,6 +726,8 @@ class Workspace {
             unread: this.unread(),
             settings: {
               ...summary,
+              preferred_language: this.db.get("preferred_language") ?? null,
+              locale: lang,
               core_url: s.foreman_url,
               core_project: s.foreman_project,
               core_submit_path: s.foreman_submit_path,
@@ -740,32 +746,33 @@ class Workspace {
         if ((route === "foreman" || route === "core") && id === "test" && !sub) {
           try {
             await foreman(s, "/api/state")
-            return json({ ok: true, status: "Connected" })
+            return json({ ok: true, status: t("connected") })
           } catch (e) {
-            return json({ ok: false, status: errorText(e, s.foreman_token) })
+            return json({ ok: false, status: localize(errorText(e, s.foreman_token), lang) })
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
+          const localized = (m: Message) => m.sender_type === "system" ? { ...m, text: localize(m.text, lang) } : m
           if (parentId) {
             check(parent, "Message not found")
-            return json({ parent, messages: this.messages(id, undefined, parentId), thinking: !!busy, vibe: vibe.linked(id) })
+            return json({ parent, messages: this.messages(id, undefined, parentId).map(localized), thinking: !!busy, vibe: vibe.linked(id) })
           }
           const counts = this.replyCounts(id)
-          const messages = this.messages(id).map((m) => (counts[m.id] ? { ...m, reply_count: counts[m.id] } : m))
+          const messages = this.messages(id).map(localized).map((m) => (counts[m.id] ? { ...m, reply_count: counts[m.id] } : m))
           return json({ messages, thinking: !!busy, vibe: vibe.linked(id) })
         }
         return missing()
       }
 
       if (route === "onboarding" && !id && method === "POST") {
-        check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
+        check(!this.setups.has(this.context.prefix), en.busy)
         const x = setup()
         check(!d.action || d.action === "sync" || d.action === "restart")
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
-          check(!this.env.FOREMAN_API_TOKEN, "Pin the Blasto Core URL alongside the admin token")
-          check(!this.busy(), "Wait for active turns")
+          check(!this.env.FOREMAN_API_TOKEN, en.env)
+          check(!this.busy(), en.wait)
         }
         this.setups.add(this.context.prefix)
         try {
@@ -774,7 +781,7 @@ class Workspace {
             if (step === "token") d.token = value
             else d.text = value
           }
-          const next = await advance(x, s, d, this.env.AI)
+          const next = await advance(x, s, d, this.env.AI, lang)
           if (next) {
             // Other team edits may have landed during a network call.
             const latest = this.db.get<Team>("team")
@@ -795,7 +802,16 @@ class Workspace {
       }
 
       if (route === "settings" && !id && method === "PUT") {
-        check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
+        const language = normalizeLanguage(d.preferred_language ?? d.locale)
+        if ("preferred_language" in d || "locale" in d) {
+          check(language, en.invalidLanguage)
+          // Language changes are independent of jobs and setup in progress.
+          if (Object.keys(d).every(key => key === "preferred_language" || key === "locale")) {
+            this.db.put("preferred_language", language)
+            return json({ ok: true })
+          }
+        }
+        check(!this.setups.has(this.context.prefix), en.busy)
         for (const key of ["url", "token", "project", "submit_path"])
           if ("core_" + key in d) d["foreman_" + key] = d["core_" + key]
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
@@ -804,7 +820,7 @@ class Workspace {
           if (key in d) settings[key] = d[key]
           check(
             Number.isSafeInteger(settings[key]) && settings[key] >= (key === "max_hops" ? 0 : 1),
-            "Invalid limit",
+            en.limit,
           )
         }
         if ("vibe_url" in d) settings.vibe_url = field(d.vibe_url).trim()
@@ -816,21 +832,22 @@ class Workspace {
           if (!d.vibe_token) settings.vibe_token = ""
         }
         if ("voice_model" in d) settings.voice_model = modelName(d.voice_model)
-        check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
-        check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
+        check(!settings.foreman_url || validUrl(settings.foreman_url), en.invalidUrl)
+        check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), en.invalidPath)
         check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
-          check(!this.env.FOREMAN_API_TOKEN, "Pin the Blasto Core URL alongside the admin token")
+          check(!this.env.FOREMAN_API_TOKEN, en.env)
           if (!d.foreman_token) settings.foreman_token = ""
         }
         check(
           !this.busy(),
-          "Wait for active turns before changing settings",
+          en.waitSettings,
         )
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
           this.db.put("onboarding", initial(updated, x))
+        if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
       }
 
@@ -871,12 +888,12 @@ class Workspace {
       const speaking = sub === "voice" || d.mode === "voice"
       if (route === "threads" && method === "POST" && (sub === "messages" || sub === "voice") && !fileId && (room || bot)) {
         check(!parentId || parent, "Message not found")
-        check(!busy, "This thread is still thinking")
+        check(!busy, en.threadBusy)
         check(d.mode === undefined || d.mode === "chat" || d.mode === "voice", "Invalid mode")
         const reply = d.answer === undefined ? d.text : d.answer
         const text = field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
         const targets = bot ? [bot] : recipients(bots, room!, text)
-        check(targets.length, "Add members to this room first")
+        check(targets.length, en.addMembers)
         const model = modelName(d.model ?? d.model_override)
         const requested = modelName(d.voice_model)
         const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
@@ -904,7 +921,7 @@ class Workspace {
         }
         if (!s.foreman_url)
           this.add(
-            id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.",
+            id, en.offline,
             "system", "System", 0, undefined, { parent_id: parent?.id },
           )
         else this.db.put(workKey(id, parent?.id), work)
@@ -960,10 +977,10 @@ class Workspace {
           const name = field(d.name ?? bot?.name, true)
           check(
             !/[:@\r\n]/.test(name) && !bots.some((b) => b !== bot && b.name.toLowerCase() === name.toLowerCase()),
-            "Invalid or duplicate bot name",
+            en.duplicate,
           )
           const r = { difficulty: "auto", ...bot?.routing, ...d.routing }
-          check(["auto", "low", "medium", "high"].includes(r.difficulty), "Invalid difficulty")
+          check(["auto", "low", "medium", "high"].includes(r.difficulty), en.invalidDifficulty)
           const next: Bot = {
             ...(bot?.icon && { icon: bot.icon }),
             id: id || uuid(),
@@ -977,7 +994,7 @@ class Workspace {
             pinned: d.pinned ?? bot?.pinned ?? false,
           }
           if (create && d.files !== undefined) {
-            check(Array.isArray(d.files), "Invalid files")
+            check(Array.isArray(d.files), en.invalidFiles)
             next.files = d.files.map((f: Bot["files"][number]) => ({
               id: uuid(),
               name: field(f.name, true),
@@ -1005,7 +1022,7 @@ class Workspace {
           const members = d.members ?? room?.members ?? []
           check(
             Array.isArray(members) && members.every((m) => bots.some((b) => b.id === m)),
-            "Invalid room members",
+            en.invalidMembers,
           )
           const next: Room = {
             id: id || uuid(),
@@ -1021,7 +1038,7 @@ class Workspace {
       } else return missing()
       check(
         !busy && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length,
-        "Wait for the thread to finish",
+        en.waitThread,
       )
       if (bot) syncParticipant(this.shared, this.context, bot, true)
       this.db.delete("vibe/link/" + id)
@@ -1032,7 +1049,7 @@ class Workspace {
       this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
-      return json({ ok: false, api_version: API_VERSION, error: errorText(e) }, { status: 400 })
+      return json({ ok: false, api_version: API_VERSION, error: localize(errorText(e), lang) }, { status: 400 })
     }
   }
 
@@ -1048,19 +1065,19 @@ class Workspace {
     let notice: keyof typeof notices | undefined
     const posted: Message[] = []
     try {
-      check(bot, "Bot was removed.")
+      check(bot, en.removed)
       if (!turn.job) {
         const history = this.messages(thread, parent ? 79 : 80, parent?.id)
         const prompt = formatSystemContextPrompt(context(this.db).entries, history.at(-1)?.text)
         const body = payload(await this.hydrate(bot), team.bots, history, work, vibe.linked(thread), prompt)
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), en.noTask)
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Blasto Core timed out.")
+        check(remaining > 0, en.timedOut)
         const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         const question = result.status === "needs_human" ? result.human_question : undefined

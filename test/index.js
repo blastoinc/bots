@@ -601,7 +601,8 @@ test("walkthrough detects provider, companion config and successful admin test, 
 })
 
 test("generated login, signup and workspace scripts parse", async () => {
-  const { html, loginPage } = await import("../src/ui.ts")
+  const { html: renderHtml, loginPage } = await import("../src/ui.ts")
+  const html = renderHtml("en")
   for (const page of [html, loginPage(true,false), loginPage(false,true)])
     new Function(page.split("<script>")[1].split("</script>")[0])
 })

@@ -1,3 +1,4 @@
+import { en } from "./i18n/messages.ts"
 import type { Bot, Room } from "./team.ts"
 
 export function starters(): { bots: Bot[]; rooms: Room[] } {
@@ -5,13 +6,13 @@ export function starters(): { bots: Bot[]; rooms: Room[] } {
     [
       "chief",
       "Chief of Staff",
-      "Planning and coordination",
+      en.chiefRole,
       "Clarify priorities, delegate when useful and summarize next actions.",
     ],
     [
       "engineer",
       "Engineer",
-      "Software engineering",
+      en.engineerRole,
       "Give practical technical guidance. Explain tradeoffs and how to verify changes.",
     ],
   ].map(([id, name, role, system_instructions]): Bot => ({

@@ -1,3 +1,4 @@
+import { translator } from "./i18n/messages.ts"
 import type { Pointer } from "./storage.ts"
 import type { Context } from "./vibe.ts"
 import { compatible, type ModelInfo } from "./models.ts"
@@ -83,10 +84,11 @@ export function recipients(bots: Bot[], room: Room, text: string) {
 }
 
 export function handoff(bots: Bot[], from: Bot, to: string, hop: number, limit: number) {
+  const t = translator("en")
   const target = bots.find((b) => b.name.toLowerCase() === to.toLowerCase())
-  if (!target) return "Unknown bot: " + to
-  if (target.id === from.id) return "Cannot send a message to yourself: " + to
-  if (hop >= limit) return "Maximum hop limit reached (" + limit + ")."
+  if (!target) return t("unknown", { name: to })
+  if (target.id === from.id) return t("self", { name: to })
+  if (hop >= limit) return t("maxHops", { limit })
   return target
 }
 

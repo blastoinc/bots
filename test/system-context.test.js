@@ -4,7 +4,8 @@ import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { gate } = await import("../src/auth.ts")
-const { html } = await import("../src/ui.ts")
+const { html: renderHtml } = await import("../src/ui.ts")
+const html = renderHtml("en")
 const { formatSystemContextPrompt, extractAutoLearnedEntries } = await import("../src/system-context.ts")
 const { parseAnswer, decision, exportWorksheetMarkdown } = await import("../src/worksheets.ts")
 const path = "context/system"

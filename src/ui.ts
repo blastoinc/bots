@@ -1,8 +1,21 @@
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
+import { catalogs, translator } from "./i18n/messages.ts"
+import type { Language } from "./i18n/languages.ts"
+import { INTL_LOCALES } from "./i18n/locale-format.ts"
+import { dateTimeOptions } from "./i18n/datetime.ts"
 
-export const html = String.raw`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+function switcher(lang: Language = "en") {
+  const t = translator(lang)
+  return `<select id="language" aria-label="${t("language")}">
+<option lang="en" value="en" ${lang === "en" ? "selected" : ""}>English</option>
+<option lang="es" value="es" ${lang === "es" ? "selected" : ""}>Español</option></select>`
+}
+
+export function html(lang: Language = "en") {
+  const t = translator(lang)
+  return String.raw`<!doctype html>
+<html lang="${lang}" dir="ltr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blasto Bots</title>
 <style>
 :root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
@@ -25,6 +38,7 @@ button:hover,.selected,a,.thinking{color:var(--accent);border-color:var(--accent
 .primary:hover{color:white;filter:brightness(1.12)}
 :disabled{opacity:.6;cursor:default}
 input:not([type=checkbox]),textarea,select{width:100%}
+#language{width:auto}
 textarea{resize:vertical}
 nav button{white-space:normal;width:100%;text-align:left;margin:2px 0}
 nav button:not(.selected){border-color:transparent}
@@ -95,40 +109,41 @@ dialog::backdrop{background:#14110d88}
 .low .diskBar div{background:var(--bad)}
 .badge.warn{color:var(--bad)}
 @media(max-width:760px){
+header{gap:5px;font-size:12px}header strong{display:none}#language,header button{padding:6px}
 #browser{width:96vw}
 #menu{display:block!important}
 nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
+<header><button id="menu" aria-label="${t("menu")}">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
-<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>Live Browser</button><button id="edit" hidden></button></div>
+<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
 <div class="row" id="vibe" hidden style="flex-wrap:wrap">
-<button id="pick">Link Vibe project</button><button id="createVibe">Create in Vibe</button>
+<button id="pick">${t("linkVibe")}</button><button id="createVibe">${t("createVibe")}</button>
 <small id="context"></small></div>
 <div id="log"></div>
-<div id="thinking" class="thinking" hidden>Thinking…</div>
+<div id="thinking" class="thinking" hidden>${t("thinking")}</div>
 <form id="setupChat" hidden>
 <div id="replies" class="row" style="flex-wrap:wrap"></div>
-<div class="row"><input id="reply" required autocomplete="off" aria-label="Setup reply"><button class="primary">Send</button></div>
+<div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
 </form>
 <form id="composer" hidden>
-<div id="voiceBar" class="row bar" hidden><button type="button" id="mic">🎤 Speak</button>
-<select id="voiceModel" aria-label="Voice model"></select><small id="voiceInfo"></small>
-<label id="aloudLabel"><input type="checkbox" id="aloud" checked> Read replies aloud</label></div>
+<div id="voiceBar" class="row bar" hidden><button type="button" id="mic">${t("speak")}</button>
+<select id="voiceModel" aria-label="${t("voiceModel")}"></select><small id="voiceInfo"></small>
+<label id="aloudLabel"><input type="checkbox" id="aloud" checked> ${t("readAloud")}</label></div>
 <div class="row">
-<textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
+<textarea rows="2" id="draft" required placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
 </div>
-<div class="row bar" id="modelBar"><select id="model" aria-label="Model"></select><small id="modelInfo"></small>
-<button type="button" id="voice" aria-pressed="false" style="margin-left:auto">Voice mode</button></div>
+<div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select><small id="modelInfo"></small>
+<button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
 </form>
 </section>
 <aside hidden id="panel"></aside>
-<aside hidden id="browser" aria-label="Live Browser">
-<div class="row"><h2>Live Browser</h2><button id="closeBrowser" aria-label="Close">×</button></div>
+<aside hidden id="browser" aria-label="${t("browser")}">
+<div class="row"><h2>${t("browser")}</h2><button id="closeBrowser" aria-label="Close">×</button></div>
 <div class="row wrap"><span id="controlStatus" class="badge" role="status">Connecting…</span><button id="control" class="primary">Take control</button></div>
 <form id="addressBar"><div class="row">
 <button type="button" data-browser="back" aria-label="Back">←</button><button type="button" data-browser="forward" aria-label="Forward">→</button><button type="button" data-browser="reload" aria-label="Reload">↻</button>
@@ -149,6 +164,39 @@ section,header{padding:12px}button{padding:8px}}
 ${remoteDialogs}
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
+const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
+let strings=catalogs[document.documentElement.lang]
+function t(key,vars={}){
+  return strings[key].replace(/{{(\w+)}}/g,(_,name)=>vars[name])
+}
+const locales=${JSON.stringify(INTL_LOCALES)}
+let clock
+function formatDateTime(value){
+  const date=new Date(value)
+  return Number.isFinite(date.getTime())?clock.format(date):''
+}
+function applyLanguage(lang){
+  document.documentElement.lang=lang
+  document.documentElement.dir='ltr'
+  strings=catalogs[lang]
+  clock=new Intl.DateTimeFormat(locales[lang],${JSON.stringify(dateTimeOptions)})
+  $('language').value=lang
+  $('liveBrowser').textContent=$('browser').ariaLabel=$('browser').querySelector('h2').textContent=t('browser')
+  $('pick').textContent=t('linkVibe')
+  $('createVibe').textContent=t('createVibe')
+  $('voice').textContent=t('voiceMode')
+  $('model').ariaLabel=t('modelLabel')
+  $('voiceModel').ariaLabel=t('voiceModel')
+  $('aloudLabel').lastChild.textContent=' '+t('readAloud')
+  $('mic').textContent=!Recognition?t('speechUnavailable'):listening?t('stop'):t('speak')
+  $('language').ariaLabel=t('language')
+  $('menu').ariaLabel=t('menu')
+  $('reply').ariaLabel=t('reply')
+  $('thinking').textContent=t('thinking')
+  $('draft').placeholder=t('message')
+  $('send').textContent=$('setupChat').querySelector('button.primary').textContent=t('send')
+  theme(document.documentElement.classList.contains('dark'))
+}
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
@@ -163,7 +211,7 @@ const unreadText=id=>{
   const n=state.unread.threads[id]||state.unread.replies[id]
   return n>99?'99+':n||''
 }
-const pill=id=>'<span class="unread" title="Unread messages" data-unread="'+id+'">'+unreadText(id)+'</span>'
+const pill=id=>'<span class="unread" title="'+t('unread')+'" data-unread="'+id+'">'+unreadText(id)+'</span>'
 async function appBadge(n){
   try{
     if(n)await navigator.setAppBadge?.(n)
@@ -194,7 +242,7 @@ async function watch(v){
 }
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
-  $('theme').textContent=dark?'Light mode':'Dark mode'
+  $('theme').textContent=dark?t('light'):t('dark')
 }
 theme(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))
 $('theme').onclick=()=>{
@@ -214,12 +262,17 @@ $('logout').onclick=async()=>{
   location.replace('/')
 }
 async function api(path,method='GET',data){
-  const headers={'Content-Type':'application/json'}
+  const headers={'Content-Type':'application/json','Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
   if(res.status===401)location.replace('/')
   const result=await res.json()
   if(!res.ok)throw Object.assign(Error(result.error?.message||result.error||res.status),{status:res.status})
   return result
+}
+function displayRole(bot){
+  if(bot.id==='chief'&&bot.role===catalogs.en.chiefRole)return t('chiefRole')
+  if(bot.id==='engineer'&&bot.role===catalogs.en.engineerRole)return t('engineerRole')
+  return bot.role
 }
 function switcher(shared){
   return '<select id="workspace" aria-label="Workspace"><option>Personal Workspace</option><option '+(shared?'selected':'')+'>Shared Spaces</option></select>'
@@ -256,8 +309,8 @@ async function spaces(id,botId=$('viewAs')?.value){
   $('viewAs').onchange=()=>spaces()
   $('createSpace').hidden=!!botId
   $('nav').querySelectorAll('[data-space]').forEach(b=>b.onclick=()=>spaces(b.dataset.space))
-  $('createSpace').onclick=()=>editor('New space',input('Name','name','','text','required')+
-    area('Description','description','',2)+'<label>Visibility<select name="scope"><option value="shared">Shared</option><option value="workspace">Workspace</option><option value="system_wide">System-Wide</option></select></label>'+
+  $('createSpace').onclick=()=>editor('New space',input(t('name'),'name','','text','required')+
+    area(t('description'),'description','',2)+'<label>Visibility<select name="scope"><option value="shared">Shared</option><option value="workspace">Workspace</option><option value="system_wide">System-Wide</option></select></label>'+
     input('Linked project ID (optional)','project_id'),async d=>{
       const {space}=await api('spaces','POST',d)
       await spaces(space.id)
@@ -290,7 +343,7 @@ function participants(space){
     '</span><div style="flex:1">'+esc(p.display_name)+'<small>'+esc(p.role)+'</small></div>'+
     (admin&&p.id!==space.owner_user_id?'<button type="button" data-remove="'+esc(p.id)+'">Remove</button>':'')+'</div>').join('')
   editor('Participants',list+(admin?'<hr><label>Add participant<select name="bot_id"><option value="">Human</option>'+choices+'</select></label>'+
-    input('User ID','user_id')+'<label>Role<select name="role"><option>collaborator</option><option>viewer</option><option>editor</option><option>admin</option></select></label>':''),async d=>{
+    input('User ID','user_id')+'<label>'+t('role')+'<select name="role"><option>collaborator</option><option>viewer</option><option>editor</option><option>admin</option></select></label>':''),async d=>{
     if(!admin)return
     await api(path,'POST',d.bot_id?{kind:'bot',bot_id:d.bot_id,role:d.role}:{kind:'human',user_id:d.user_id,role:d.role})
     await spaces(space.id)
@@ -320,6 +373,7 @@ async function vibe(){
 }
 async function load(id=current?.id){
   state=await api('state')
+  applyLanguage(state.settings.locale)
   sidebar()
   badges(state.unread)
   $('model').innerHTML=options(state.models,$('model').value||'auto')
@@ -327,13 +381,13 @@ async function load(id=current?.id){
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
 function sidebar(){
-  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:x.role)+'</small></span>'+pill(x.id)+'</button>'+
-    '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?'Unpin ':'Pin ')+esc(x.name)+'" title="'+(x.pinned?'Unpin':'Pin')+'">📌</button></div>'
+  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
+    '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
   const all=[...state.bots,...state.rooms]
   const pinned=all.filter(x=>x.pinned)
-  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
-    ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="systemContext">System Context</button><button id="plans">Planning Worksheets</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">Remote Computer</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="walk">'+(state.walkthrough_dismissed?'Reopen ':'')+'Setup Walkthrough</button><button id="settings">Settings</button><button id="security">Security</button>'
+  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
+    ['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
+    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
   bindSwitcher()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
@@ -361,7 +415,7 @@ function select(id){
   version++
   last=newest=''
   const changed=current?.id!==id
-  current=[{id:"setup",name:"Setup"},...state.bots,...state.rooms].find(x=>x.id===id)
+  current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
@@ -382,7 +436,7 @@ function select(id){
   $('avatar').innerHTML=icons(current)
   $('log').textContent=''
   $('thinking').hidden=true
-  $('title').textContent=current?.name||'Build your team'
+  $('title').textContent=current?.name||t('build')
   $('vibe').hidden=true
   $('setupChat').hidden=true
   $('reply').value=''
@@ -392,30 +446,30 @@ function select(id){
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>Connect Blasto Core in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('log').innerHTML='<p>'+t('intro')+'</p><button id="start" class="primary">'+t('open')+'</button>'
     $('start').onclick=settings
     watch(version)
     return
   }
   $('send').disabled=true
   modelStatus()
-  $('edit').textContent=room?'Edit group':'Bot inspector'
+  $('edit').textContent=room?t('editRoom'):t('inspect')
   $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
-  $('draft').placeholder=room?'Mention @'+(state.bots.find(b=>room.includes(b.id))?.name||'bot')+' or message everyone':'Message '+current.name
+  $('draft').placeholder=room?t('mention',{name:state.bots.find(b=>room.includes(b.id))?.name||'bot'}):t('direct',{name:current.name})
   poll(++version)
 }
 function setupChat(){
-  const {step,messages,replies,revision,complete}=state.onboarding
+  const {step,messages,replies,replyLabels,revision,complete}=state.onboarding
   const form=$('setupChat'),input=$('reply'),log=$('log')
-  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender)+'</b><div>'+esc(m.text)+'</div></div>').join('')
+  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b><div>'+esc(m.text)+'</div></div>').join('')
   form.hidden=complete
   input.type=step==='token'?'password':'text'
-  input.placeholder=step==='token'?'Admin token':'Reply to Setup'
+  input.placeholder=step==='token'?t('token'):t('respond')
   $('replies').replaceChildren()
-  for(const reply of replies){
+  for(const [i,reply] of replies.entries()){
     const button=document.createElement('button')
     button.type='button'
-    button.textContent=reply
+    button.textContent=replyLabels[i]
     button.onclick=()=>{input.value=reply;form.requestSubmit()}
     $('replies').append(button)
   }
@@ -441,15 +495,14 @@ function thread(){
 function modelStatus(){
   const model=$('model').value,spoken=$('voiceModel').value
   const active=model==='auto'?(room?state.models[0]:current.active_model):state.models.find(m=>m.model===model)
-  $('modelInfo').textContent=(model==='auto'?'Auto-routed: ':'Active: ')+info(active)
-  $('voiceInfo').textContent='Voice: '+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
+  $('modelInfo').textContent=(model==='auto'?t('autoRouted'):t('active'))+info(active)
+  $('voiceInfo').textContent=t('voice')+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
 }
 $('model').onchange=$('voiceModel').onchange=modelStatus
 const turn=()=>({model:$('model').value,...(voice&&{mode:'voice',voice_model:$('voiceModel').value})})
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(!Recognition){
   $('mic').disabled=true
-  $('mic').textContent='Speech input unsupported · type instead'
 }
 $('aloudLabel').hidden=!window.speechSynthesis
 function hush(){
@@ -473,7 +526,7 @@ $('mic').onclick=()=>{
   hush()
   let heard=false
   listening=new Recognition()
-  listening.lang=navigator.language
+  listening.lang=locales[document.documentElement.lang]
   listening.interimResults=true
   listening.onresult=e=>{
     heard=true
@@ -481,32 +534,37 @@ $('mic').onclick=()=>{
   }
   listening.onerror=e=>{
     heard=false
-    if(e.error!=='no-speech')Promise.reject(Error('Speech input: '+e.error))
+    if(e.error!=='no-speech')Promise.reject(Error(t('speechInput')+e.error))
   }
   listening.onend=()=>{
     listening=null
     $('mic').textContent='🎤 Speak'
     if(heard&&!$('send').disabled)$('composer').requestSubmit()
   }
-  $('mic').textContent='■ Stop'
+  $('mic').textContent=t('stop')
   listening.start()
 }
 function speak(messages){
   if(!voice||!$('aloud').checked||!window.speechSynthesis)return
-  for(const m of messages)if(m.sender_type==='bot'&&!m.to)speechSynthesis.speak(new SpeechSynthesisUtterance(m.text))
+  for(const m of messages)if(m.sender_type==='bot'&&!m.to){
+    const utterance=new SpeechSynthesisUtterance(m.text)
+    utterance.lang=locales[document.documentElement.lang]
+    speechSynthesis.speak(utterance)
+  }
 }
 function bubble(m,replies=true){
-  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?'Bot':'Human')+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div></div>'
-  if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
+  const stamp=m.created_at?'<small>'+esc(formatDateTime(m.created_at))+'</small>':''
+  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+stamp+'</div>'
+  if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+stamp+'</div>'
   const bot=m.sender_type==='bot'&&state.bots.find(b=>m.bot_id?b.id===m.bot_id:b.name===m.sender)
   const c=bot&&bot.icon.bubble
   const colors=c?' style="'+['light','dark'].map(k=>'--'+k+':'+c[k].background+';--'+k+'-edge:'+c[k].border+';--'+k+'-name:'+c[k].accent).join(';')+'"':''
-  const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
+  const label=m.sender_type==='user'?t('you'):m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
   const details=[m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
   const n=m.reply_count
   return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
-    (details?'<small>'+esc(details)+'</small>':'')+
-    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?' reply':' replies'):'Reply in thread')+pill(m.id)+'</button>':'')+'</div>'
+    stamp+(details?'<small>'+esc(details)+'</small>':'')+
+    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
 }
 $('log').onclick=e=>{
   const button=e.target.closest('[data-reply]')
@@ -515,9 +573,9 @@ $('log').onclick=e=>{
 function openThread(id){
   closeBrowser()
   const panel=$('panel'),path=thread()
-  panel.innerHTML='<div class="stack"><div class="row"><h2>Thread</h2><button aria-label="Close">×</button></div><div></div>'+
-    '<div class="thinking" hidden>Thinking…</div><form><textarea rows="2" required placeholder="Reply in thread" aria-label="Reply in thread"></textarea>'+
-    '<button class="primary">Reply</button></form></div>'
+  panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button aria-label="Close">×</button></div><div></div>'+
+    '<div class="thinking" hidden>'+t('thinking')+'</div><form><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
+    '<button class="primary">'+t('respondThread')+'</button></form></div>'
   panel.hidden=false
   const root=panel.firstChild
   const [,log,busy,form]=root.children
@@ -592,7 +650,7 @@ async function poll(v){
     if(last)speak(messages.slice(messages.findIndex(m=>m.id===newest)+1))
     last=key
     $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
-      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||current.role||''))+'</p>'
+      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+t('members')+' · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||displayRole(current)||''))+'</p>'
     questionForms($('log'),messages,async answer=>{
       if($('send').disabled)return
       await api(thread(),'POST',{answer,...turn()})
@@ -632,13 +690,13 @@ function area(label,key,value,rows=5){
 function editor(title,fields,submit,remove,panel=false){
   $('nav').classList.remove('open')
   const el=$(panel?'panel':'modal')
-  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="Close">×</button></div>'+fields+
-    '<div class="row"><button class="primary">Save</button>'+(remove?'<button type="button">Delete</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
+  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="'+t('close')+'">×</button></div>'+fields+
+    '<div class="row"><button class="primary">'+t('save')+'</button>'+(remove?'<button type="button">'+t('delete')+'</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
   const close=()=>panel?el.hidden=true:el.close()
   const form=el.firstChild
   form.querySelector('button').onclick=close
   if(remove)form.querySelector('button.primary').nextSibling.onclick=async()=>{
-    if(confirm('Delete this item?')){await remove();close()}
+    if(confirm(t('confirmDelete'))){await remove();close()}
   }
   form.onsubmit=async e=>{
     e.preventDefault()
@@ -776,7 +834,7 @@ $('frame').onkeydown=e=>{
 async function workers(){
   select(null)
   const v=version
-  $('title').textContent='Workers'
+  $('title').textContent=t('workers')
   $('workers').classList.add('selected')
   $('log').innerHTML='<p>Loading…</p>'
   const {workers,summary,message}=await api('workers').catch(e=>{
@@ -831,13 +889,13 @@ function inspect(bot={}){
   const r=bot.routing||{}
   const path='bots/'+bot.id
   let newIcon
-  editor(bot.id?'Bot inspector':'New bot','<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
+  editor(bot.id?t('inspect'):t('newBot'),'<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
     '<label>Upload icon · up to 256 KB<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>'+
     '<div class="row"><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
-    (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
-    area('System instructions · Markdown','system_instructions',bot.system_instructions)+
-    '<label>Difficulty<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option '+(x===r.difficulty?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'+
-    input('Provider','provider',r.provider)+input('Model hint','model',r.model),async d=>{
+    (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
+    area(t('instructions'),'system_instructions',bot.system_instructions)+
+    '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
+    input(t('provider'),'provider',r.provider)+input(t('model'),'model',r.model),async d=>{
       const {name,role,system_instructions,...routing}=d
       const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
@@ -892,10 +950,10 @@ function inspect(bot={}){
     }
     reader.readAsDataURL(file)
   }
-  $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
+  $('panel').insertAdjacentHTML('beforeend','<p>'+t('files')+'</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
     const button=document.createElement('button')
-    button.textContent=f.name||'+ Add file'
+    button.textContent=f.name||t('addFile')
     $('files').append(button)
     button.onclick=()=>{
       const url=path+'/files'+(f.id?'/'+f.id:'')
@@ -906,7 +964,7 @@ function inspect(bot={}){
         inspect(current)
         $('panel').firstChild.replaceWith(form)
       }
-      editor('Bot file',input('Filename','name',f.name,'text','required')+area('Content','content',f.content,12),
+      editor(t('botFile'),input(t('filename'),'name',f.name,'text','required')+area(t('content'),'content',f.content,12),
         async d=>{await api(url,f.id?'PUT':'POST',d);await refresh()},
         f.id?async()=>{await api(url,'DELETE');await refresh()}:null)
     }
@@ -914,9 +972,9 @@ function inspect(bot={}){
 }
 function editRoom(x={}){
   const path='rooms/'+x.id
-  editor(x.id?'Edit group':'New group',input('Name','name',x.name,'text','required')+input('Description','description',x.description)+'<small>Bots in this group</small>'+
+  editor(x.id?t('editRoom'):t('newRoom'),input(t('name'),'name',x.name,'text','required')+input(t('description'),'description',x.description)+'<small>'+t('groupBots')+'</small>'+
     state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+icon(b)+' '+esc(b.name)+'</label>').join('')+
-    (!state.bots.length?'<small>Save first, then edit to add starter bots.</small>':''),async(d,data)=>{
+    (!state.bots.length?'<small>'+t('first')+'</small>':''),async(d,data)=>{
       const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,description:d.description,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
@@ -930,7 +988,7 @@ async function health(){
   const [h,{snapshots}]=await Promise.all([api('health/status'),api('snapshots')])
   if(v!==version)return
   const badge=status=>'<span class="badge" style="color:var(--'+(status==='healthy'?'good':status==='recovering'?'blue':'bad')+')">'+esc(status)+'</span>'
-  const time=value=>value?esc(new Date(value).toLocaleString()):'Unknown'
+  const time=value=>value?esc(formatDateTime(value)):'Unknown'
   $('log').innerHTML='<div class="stack" style="max-width:520px"><div class="row"><h2>Fleet '+badge(h.status)+'</h2><button id="refresh">Refresh</button></div>'+
     '<small>Last context sync · '+time(h.last_context_sync_at)+' · Core storage · '+esc(h.fleet.storage_backend||'Unknown')+'</small>'+
     h.workers.map(w=>'<div class="row"><div style="flex:1">'+esc(w.id)+' '+badge(w.status)+'<small>'+esc(w.storage_backend||'Unknown')+' · '+time(w.last_context_sync_at)+'</small></div>'+
@@ -972,14 +1030,14 @@ async function sourceControl(){
   let bindings=await api('vcs/bindings')
   const options=state.capabilities.vcs_providers.map(p=>
     '<option value="'+esc(p)+'">'+esc(({github:'GitHub',bitbucket:'Bitbucket',origin:'Origin (Cursor/Grok)'})[p]||p)+'</option>').join('')
-  modal.innerHTML='<form id="source"><div class="row"><h2>Source control</h2><button type="button" id="dismiss">Close</button></div>'+
+  modal.innerHTML='<form id="source"><div class="row"><h2>'+t('source')+'</h2><button type="button" id="dismiss">Close</button></div>'+
     '<div class="row"><label>Product<select name="product"><option>bots</option><option>core</option><option>vibe</option><option>blasto</option></select></label>'+
     '<label>Provider<select name="provider"><option value="">Auto from URL</option>'+options+'</select></label></div>'+
     input('Repository URL or owner/repo','repo')+
     '<button hidden disabled></button><div class="row"><button value="save">Save binding</button><button value="clear">Clear binding</button></div>'+
     '<div class="row"><button value="prs">Pull requests</button><button value="actions">Actions / pipelines</button></div>'+
     '<details><summary>New pull request</summary>'+input('Title','title')+input('Head branch','head')+input('Base branch','base','main')+
-    area('Description','description','',2)+'<button value="create">Create PR</button></details>'+
+    area(t('description'),'description','',2)+'<button value="create">Create PR</button></details>'+
     '<details><summary>Inspect, review or merge</summary>'+input('PR number','number')+
     '<div class="row"><button value="view">View</button><button value="reviews">Reviews</button><button value="comments">Comments</button></div>'+
     area('Comment','body','',2)+'<div class="row"><button value="comment">Comment</button><button value="approve">Approve</button></div>'+
@@ -1061,20 +1119,20 @@ async function security(){
   const v=version
   const s=await api('security')
   if(v!==version)return
-  $('title').textContent='Security'
+  $('title').textContent=t('security')
   $('security').classList.add('selected')
   $('log').innerHTML='<div class="stack" style="max-width:480px"></div>'
   const root=$('log').firstChild
   function section(name,title,fields,enabled){
     const form=document.createElement('form')
-    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">Save</button>'+
-      (enabled?'<button type="button">Disable</button>':'')+'<small></small></div><hr>'
+    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">'+t('save')+'</button>'+
+      (enabled?'<button type="button">'+t('disable')+'</button>':'')+'<small></small></div><hr>'
     const path='security/'+name
     form.onsubmit=async e=>{
       e.preventDefault()
       await api(path,'PUT',Object.fromEntries(new FormData(form)))
       await security()
-      if($('saved'+name))$('saved'+name).textContent='Saved'
+      if($('saved'+name))$('saved'+name).textContent=t('saved')
     }
     form.querySelector('.row small').id='saved'+name
     if(enabled)form.querySelector('button[type=button]').onclick=async()=>{
@@ -1083,32 +1141,32 @@ async function security(){
     }
     root.append(form)
   }
-  section('owner','Owner',input('Username','username',s.username,'text','required')+
-    input('Recovery email · optional','email',s.email,'email')+
-    input('Current password','current','','password','autocomplete="current-password" required')+
-    input('New password · leave blank to keep','password','','password','autocomplete="new-password" minlength="8"'))
-  section('github','GitHub'+(s.github?' · enabled':''),
-    '<small>Callback URL<br>'+esc(location.origin)+'/auth/github/callback</small>'+
-    input('Client ID','clientId',s.github?.clientId)+
-    input('Client secret'+(s.github?' · saved':''),'secret','','password','autocomplete="off"')+
-    input('Allowed GitHub username','login',s.github?.login),s.github)
-  section('access','Cloudflare Access'+(s.access?' · enabled':''),
-    input('Team domain','domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
-    input('Application AUD','aud',s.access?.aud)+input('Allowed email','email',s.access?.email,'email'),s.access)
-  root.insertAdjacentHTML('beforeend','<h2>API key</h2><div class="row"><button id="generate">'+
-    (s.apiKey?'Rotate':'Generate')+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>Revoke</button></div><div id="once"></div>')
+  section('owner',t('owner'),input(t('username'),'username',s.username,'text','required')+
+    input(t('recovery'),'email',s.email,'email')+
+    input(t('current'),'current','','password','autocomplete="current-password" required')+
+    input(t('newPassword'),'password','','password','autocomplete="new-password" minlength="8"'))
+  section('github','GitHub'+(s.github?t('enabled'):''),
+    '<small>'+t('callback')+'<br>'+esc(location.origin)+'/auth/github/callback</small>'+
+    input(t('client'),'clientId',s.github?.clientId)+
+    input(t('secret')+(s.github?t('stored'):''),'secret','','password','autocomplete="off"')+
+    input(t('allowed'),'login',s.github?.login),s.github)
+  section('access','Cloudflare Access'+(s.access?t('enabled'):''),
+    input(t('domain'),'domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
+    input(t('aud'),'aud',s.access?.aud)+input(t('email'),'email',s.access?.email,'email'),s.access)
+  root.insertAdjacentHTML('beforeend','<h2>'+t('apiKey')+'</h2><div class="row"><button id="generate">'+
+    (s.apiKey?t('rotate'):t('generate'))+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>'+t('revoke')+'</button></div><div id="once"></div>')
   $('generate').onclick=async e=>{
-    if(!$('revoke').hidden&&!confirm('Replace the existing API key?'))return
+    if(!$('revoke').hidden&&!confirm(t('replace')))return
     e.target.disabled=true
     try{
       const {key}=await api('security/apiKey','POST')
-      root.querySelector('#once').innerHTML=input('Copy now · shown only once','key',key,'text','readonly')
+      root.querySelector('#once').innerHTML=input(t('copy'),'key',key,'text','readonly')
       root.querySelector('#revoke').hidden=false
-      e.target.textContent='Rotate'
+      e.target.textContent=t('rotate')
     }finally{e.target.disabled=false}
   }
   $('revoke').onclick=async()=>{
-    if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
+    if(confirm(t('confirmRevoke'))){await api('security/apiKey','DELETE');await security()}
   }
 }
 function workspace(title,body){
@@ -1133,9 +1191,9 @@ async function contextPanel(q='',category='',notice=''){
     '<textarea name="content" aria-label="Context" required placeholder="What should Blasto Bots remember?">'+esc(e.content)+'</textarea>'+
     '<div class="row"><button class="primary">'+(e.id?'Save':'Add entry')+'</button>'+
     (e.id?'<button type="button">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
-  workspace('System Context','<details><summary>Learning and peer settings</summary><form id="peers">'+
+  workspace(t('context'),'<details><summary>Learning and peer settings</summary><form id="peers">'+
     '<label><input type="checkbox" name="auto_learn" '+(data.auto_learn?'checked':'')+'> Automatically learn from chat and worksheets</label>'+
-    input('Blasto Core URL','core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
+    input(t('url'),'core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
     input('Blasto Bots URL','bots_url',data.peers.bots_url,'url')+
     '<small>Sync shares all entries, including forgotten records, with the configured Blasto Core and Blasto Vibe servers.</small>'+
     '<div class="row"><button>Save settings</button><button value="sync">Save and sync</button></div></form></details>'+
@@ -1181,7 +1239,7 @@ function questionForms(log,messages,submit,offset=0){
     const q=messages[i].human_question
     if(!q)continue
     const form=document.createElement('form')
-    form.innerHTML=choices(q)+'<button class="primary">Reply</button>'
+    form.innerHTML=choices(q)+'<button class="primary">'+t('respondThread')+'</button>'
     form.onsubmit=async e=>{
       e.preventDefault()
       await submit(readChoice(form,q))
@@ -1207,7 +1265,7 @@ function readChoice(el,q){
 }
 async function worksheets(){
   const {worksheets:list}=await api('worksheets')
-  workspace('Planning Worksheets','<form id="createSheet">'+input('Goal','goal','','text','required')+
+  workspace(t('plans'),'<form id="createSheet">'+input('Goal','goal','','text','required')+
     '<button class="primary">Create worksheet</button></form>'+list.map(w=>'<button class="sheet">'+esc(w.title)+' · '+esc(w.status)+'</button>').join(''))
   $('createSheet').onsubmit=async e=>{
     e.preventDefault()
@@ -1275,8 +1333,8 @@ function licensePanel(){
     badge.style.color=s.valid?'var(--good)':'var(--bad)'
     panel.querySelector('.details').textContent=[
       s.trial_days_remaining!=null?s.trial_days_remaining+' trial days left':'',
-      s.expires_at?'Expires '+new Date(s.expires_at).toLocaleDateString():'',
-      s.mode==='grace'?'Offline grace until '+new Date(s.grace_until).toLocaleString():''
+      s.expires_at?'Expires '+formatDateTime(s.expires_at):'',
+      s.mode==='grace'?'Offline grace until '+formatDateTime(s.grace_until):''
     ].filter(Boolean).join(' · ')
   }
   const buttons=panel.querySelectorAll('button')
@@ -1313,7 +1371,7 @@ function createInVibe(id,project){
     (project?'<option value="create_task">Task</option><option value="create_artifact">Artifact</option><option value="create_subproject">Subproject</option>':'')+
     '<option value="project">New project</option></select></label>'+
     (project?'<small>Linked to '+esc(project.name)+'</small>':'')+
-    input('Name','name','','text','required')+area('Details','description',$('draft').value),async d=>{
+    input(t('name'),'name','','text','required')+area('Details','description',$('draft').value),async d=>{
       if(d.type==='project')await api('vibe/projects','POST',{name:d.name,description:d.description})
       else{
         await api('vibe/projects/'+encodeURIComponent(project.id)+'/actions','POST',{...d,content:d.description})
@@ -1330,7 +1388,7 @@ async function storage(){
     return Object.fromEntries(sections.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
       [...$(k+'Fields').querySelectorAll('input')].filter(el=>el.value).map(el=>[el.name,el.value]))}]))
   }
-  editor('Setup / Storage','<small>Use binding and environment variable names only. Saving does not migrate data.</small>'+
+  editor(t('storageSetup'),'<small>Use binding and environment variable names only. Saving does not migrate data.</small>'+
     sections.map(k=>'<label>'+(k==='database'?'Database':'Object storage')+'<select id="'+k+'">'+
       Object.keys(schema[k]).map(p=>'<option>'+p+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
     '<button type="button" id="validate">Test configuration</button><small id="checks"></small>',async()=>{
@@ -1364,10 +1422,10 @@ async function walkthrough(update){
   const path='setup/walkthrough'
   const w=await (update?api(path+'/progress','POST',update):api(path))
   state.walkthrough_dismissed=w.dismissed
-  $('walk').textContent='Setup Walkthrough'
+  $('walk').textContent=t('walkthrough')
   const modal=$('modal')
   $('nav').classList.remove('open')
-  modal.innerHTML='<section class="stack"><h2>Setup Walkthrough</h2>'+
+  modal.innerHTML='<section class="stack"><h2>'+t('walkthrough')+'</h2>'+
     '<div class="checklist">'+w.steps.map((step,i)=>'<span>'+ (i+1)+'. '+esc(step.label)+'</span><small class="'+esc(step.status)+'">'+esc(step.status)+'</small>').join('')+'</div>'+
     '<small>Save your email in Security. Configure companion URLs in Worker settings. Pair with the workspace URL and an API key from Security.</small>'+
     '<label><input type="checkbox" id="paired" '+(w.mobile?'checked':'')+'> I connected my mobile app</label>'+
@@ -1395,18 +1453,18 @@ async function settings(){
     '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
     input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
   const s=state.settings
-  editor('Settings','<button type="button" id="openVault">1Password &amp; Core Secrets</button>'+input('Blasto Core URL','core_url',s.core_url,'url',s.url_locked?'disabled':'')+
-    input('Admin token'+(s.has_token?' · saved':'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
-    input('Vibe URL · blank for local projects','vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
-    input('Vibe token environment name'+(s.has_vibe_token?' · configured':''),'vibe_token','','text',s.vibe_token_locked?'disabled':'placeholder="VIBE_API_TOKEN"')+
-    '<button type="button" id="storage">Setup / Storage</button>'+
-    input('Project','core_project',s.core_project)+input('Submit path','core_submit_path',s.core_submit_path)+
-    input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
-    '<label>Default voice model<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
-    (s.core_url?'<a href="'+esc(s.core_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
-    '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
-    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto Core</button>'+
-    '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>'+controls,async d=>{
+  editor(t('settings'),'<button type="button" id="openVault">'+t('vault')+'</button>'+input(t('url'),'core_url',s.core_url,'url',s.url_locked?'disabled':'')+
+    input(t('token')+(s.has_token?t('stored'):'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
+    input(t('vibeUrl'),'vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
+    input(t('vibeToken')+(s.has_vibe_token?t('configuredToken'):''),'vibe_token','','text',s.vibe_token_locked?'disabled':'placeholder="VIBE_API_TOKEN"')+
+    '<button type="button" id="storage">'+t('storageSetup')+'</button>'+
+    input(t('project'),'core_project',s.core_project)+input(t('path'),'core_submit_path',s.core_submit_path)+
+    input(t('hops'),'max_hops',s.max_hops,'number','min="0" required')+input(t('timeout'),'poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
+    '<label>'+t('voiceDefault')+'<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
+    (s.core_url?'<a href="'+esc(s.core_url)+'" target="_blank" rel="noopener noreferrer">'+t('integrations')+'</a>':'')+
+    '<small>'+t('onboarding')+(state.onboarding.complete?t('complete'):t('progress'))+'</small>'+
+    '<button type="button" id="restart">'+t('restart')+'</button><button type="button" id="sync">'+t('sync')+'</button>'+
+    '<button type="button" id="test">'+t('test')+'</button><small id="status">'+t('tests')+'</small>'+controls,async d=>{
       for(const key of [...Object.keys(categories),'code','recipient'])delete d[key]
       if(!d.vibe_token)delete d.vibe_token
       if(!d.core_token)delete d.core_token
@@ -1441,13 +1499,27 @@ async function settings(){
   }
   $('sync').onclick=async()=>{
     await api('onboarding','POST',{action:'sync'})
-    $('status').textContent='Saved configuration synced.'
+    $('status').textContent=t('synced')
   }
   $('test').onclick=async()=>{
     const out=$('status')
-    out.textContent='Testing…'
+    out.textContent=t('testing')
     out.textContent=(await api('core/test')).status
   }
+}
+$('language').onchange=async e=>{
+  const preferred_language=e.target.value
+  e.target.disabled=true
+  try{
+    await api('settings','PUT',{preferred_language})
+    document.cookie='bots_language='+preferred_language+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+    const onSecurity=$('security')?.classList.contains('selected')
+    await load()
+    if(onSecurity)await security()
+  }catch(error){
+    e.target.value=document.documentElement.lang
+    throw error
+  }finally{e.target.disabled=false}
 }
 const {openRemote,openVault}=(()=>{
 ${remoteScript}
@@ -1455,43 +1527,51 @@ return {openRemote,openVault}
 })()
 load()
 </script></html>`
+}
 
-export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en") {
+  const t = translator(lang)
+  return String.raw`<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
 :root{color-scheme:light dark}
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
-button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
+button,input,select{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
 </style>
+${switcher(lang)}
 <h1>Blasto Bots</h1>
-<h2>${setup?'Setup · Create owner':'Sign in'}</h2>
+<h2>${setup?t('createOwner'):t('login')}</h2>
 <form id="login" method="post">
-<label>Username<input name="username" autocomplete="username" required></label>
-${setup?'<label>Recovery email · optional<input type="email" name="email" autocomplete="email"></label>':''}
-<label>Password${setup?' · at least 8 characters':''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
-<button>${setup?'Create owner':'Sign in'}</button>
+<label>${t("username")}<input name="username" autocomplete="username" required></label>
+${setup?'<label>'+t('recovery')+'<input type="email" name="email" autocomplete="email"></label>':''}
+<label>${t("password")}${setup?t('minimum'):''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
+<button>${setup?t('create'):t('login')}</button>
 </form>
-${github?'<a href="/auth/github/login">Sign in with GitHub</a>':''}
+${github?`<a href="/auth/github/login">${t("github")}</a>`:''}
 ${setup?'': `
-<details><summary>Forgot Password</summary>
-<form method="post" data-action="forgot-password"><label>Verified email<input type="email" name="email" required></label><button>Request reset code</button></form></details>
-<details><summary>Reset Password</summary>
-<form method="post" data-action="reset-password"><label>Reset code<input name="token" required></label>
-<label>New password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button>Reset Password</button></form></details>
-<details><summary>Verify Email</summary>
-<form method="post" data-action="verify-email/confirm"><label>Code from signup or Settings<input name="token" required></label><button>Verify Email</button></form></details>`}
+<details><summary>${t("forgot")}</summary>
+<form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label><button>${t("requestCode")}</button></form></details>
+<details><summary>${t("reset")}</summary>
+<form method="post" data-action="reset-password"><label>${t("resetCode")}<input name="token" required></label>
+<label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button>${t("reset")}</button></form></details>
+<details><summary>${t("verifyEmail")}</summary>
+<form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label><button>${t("verifyEmail")}</button></form></details>`}
 <p id="notice" role="alert"></p>
 <script>
+document.getElementById('language').onchange=e=>{
+  document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+  location.reload()
+}
 for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
   e.preventDefault()
   const action=form.dataset.action
   const res=await fetch('/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(Object.fromEntries(new FormData(form)))})
   document.getElementById('notice').textContent=!res.ok?(await res.json()).error:
-    action==='forgot-password'?'If eligible, check your email for a reset code.':
-    action==='reset-password'?'Password changed. Sign in again.':'Email verified.'
+    action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
+    action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))}
   if(res.ok)form.reset()
 }
 document.getElementById('login').onsubmit=async e=>{
@@ -1502,3 +1582,4 @@ document.getElementById('login').onsubmit=async e=>{
   else document.getElementById('notice').textContent=(await res.json()).error
 }
 </script></html>`
+}

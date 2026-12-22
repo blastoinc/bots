@@ -7,7 +7,8 @@ const { autoIcon, bubbleColors, contrast, dominantColor, promptIcon, uploadIcon 
 const { catalog, describe, modelName, voiceCatalog } = await import("../src/models.ts")
 const { payload } = await import("../src/team.ts")
 const { starters } = await import("../src/seed.ts")
-const { html } = await import("../src/ui.ts")
+const { html: renderHtml } = await import("../src/ui.ts")
+const html = renderHtml("en")
 
 const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "secret" }
 const png = "data:image/png;base64," + Buffer.from("\x89PNG\r\n\x1a\nimage", "latin1").toString("base64")

@@ -2,8 +2,10 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
+import { contract, core } from "./health.ts"
 
-export interface Config {
+export interface Config extends StorageEnv {
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
@@ -80,13 +82,124 @@ export class App {
     return msg
   }
 
+  private objects = () => new ObjectStore(this.db, this.env)
+
+  private async hydrate(bot: Bot) {
+    const files = await Promise.all(bot.files.map(async f => f.object
+      ? { ...f, content: new TextDecoder().decode(await this.objects().get(f.object)) }
+      : f))
+    return { ...bot, files }
+  }
+
+  private async storeFile(file: Bot["files"][number]) {
+    const object = await this.objects().put("attachment", new TextEncoder().encode(file.content), "text/plain")
+    return { ...file, content: "", object }
+  }
+
+  private async resilience(req: Request, path: string, team: Team) {
+    const store = this.objects()
+    const client = core(this.settings(team.settings))
+    const ok = (data: object) => json({ ok: true, ...data })
+    const fail = (error: string, status: number) => json({ ok: false, error }, { status })
+    const route = req.method + " " + path
+    type Snapshot = Pointer & { id: string }
+    if (route === "GET /api/capabilities") return ok(contract)
+    if (route === "GET /api/storage/status") return ok({
+      ...contract, storage_backend: store.config().backend,
+      rules: { metadata: "durable_object", fallback: "durable_object", credentials: "environment" },
+    })
+    if (route === "GET /api/health/status") {
+      const fleet = await client.fleet()
+      return ok({ ...contract, ...fleet, fleet, storage_backend: store.config().backend })
+    }
+    if (route === "GET /api/snapshots")
+      return ok({ snapshots: Array.from(this.db.list<Snapshot>({ prefix: "snapshot/" }), entry => entry[1])
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)) })
+    if (route === "POST /api/snapshots") {
+      const messages = Array.from(this.db.list<Message>({ prefix: "msg/" }))
+      const data = JSON.stringify({ version: 1, bots: team.bots, rooms: team.rooms, messages, seq: this.db.get<number>("seq") || 0 })
+      const pointer = await store.put("snapshot", new TextEncoder().encode(data), "application/json")
+      const snapshot = { id: uuid(), ...pointer }
+      this.db.put("snapshot/" + snapshot.id, snapshot)
+      return ok({ snapshot })
+    }
+    const restore = route.match(/^POST \/api\/snapshots\/([\w-]+)\/restore$/)
+    if (restore) {
+      const snapshot = this.db.get<Snapshot>("snapshot/" + restore[1])
+      if (!snapshot) return fail("Snapshot not found", 404)
+      const seq = this.db.get("seq")
+      const data: Pick<Team, "bots" | "rooms"> & { version: number; messages: [string, Message][]; seq: number } =
+        JSON.parse(new TextDecoder().decode(await store.get(snapshot)))
+      check(data.version === 1, "Unsupported snapshot")
+      check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
+      check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
+      for (const [key] of this.db.list({ prefix: "msg/" })) this.db.delete(key)
+      for (const [key, msg] of data.messages) this.db.put(key, msg)
+      this.db.put("seq", data.seq)
+      this.db.put("team", { bots: data.bots, rooms: data.rooms, settings: team.settings })
+      return ok({ restored: snapshot.id })
+    }
+    const download = route.match(/^GET \/api\/storage\/objects\/([\w-]+)$/)
+    if (download) {
+      const object = this.db.get<Pointer>("object/" + download[1])
+      if (!object) return fail("Object not found", 404)
+      return new Response(await store.get(object), { headers: {
+        "Content-Type": object.content_type, "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff",
+      } })
+    }
+    if (req.method !== "PUT" && req.method !== "POST") return fail("Not found", 404)
+    const d = await req.json<Record<string, unknown>>().catch(() => null)
+    check(d && typeof d === "object" && !Array.isArray(d))
+    if (route === "PUT /api/storage/config") {
+      check(typeof d.backend === "string" && Object.keys(d).every(k => k === "backend" || k === "sync_core"), "Expected backend")
+      const config = storageConfig(this.env, d.backend)
+      this.db.put("storage", config)
+      const synced = d.sync_core === true ? (await client.configureStorage(config)).ok : null
+      return ok({ storage_backend: config.backend, core_synced: synced })
+    }
+    if (route === "POST /api/health/recover") {
+      const result = await client.recover(field(d.worker_id, true))
+      return result.ok ? json(result) : fail("Worker recovery unavailable", 503)
+    }
+    if (route === "POST /api/storage/objects") {
+      const kind = d.kind ?? "attachment"
+      check(kind === "icon" || kind === "attachment" || kind === "export", "Invalid object kind")
+      const type = field(d.content_type ?? "application/octet-stream", true)
+      check(/^[\w.+-]+\/[\w.+-]+$/.test(type), "Invalid content type")
+      const body = d.content_base64 !== undefined ? Uint8Array.from(atob(field(d.content_base64)), c => c.charCodeAt(0))
+        : new TextEncoder().encode(field(d.content))
+      const bot = team.bots.find(b => b.id === d.bot_id)
+      if (d.bot_id !== undefined) check(bot && kind === "icon", "Expected bot icon")
+      const object = { id: uuid(), ...await store.put(kind, body, type) }
+      if (bot) {
+        check(this.unchanged(team), "Team changed. Retry upload.")
+        bot.icon = object
+        this.db.put("team", team)
+      }
+      this.db.put("object/" + object.id, object)
+      return ok({ object })
+    }
+    return fail("Not found", 404)
+  }
+
+  private unchanged(team: Team) {
+    const current = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+    return JSON.stringify(team) === JSON.stringify(current)
+  }
+
   async fetch(req: Request) {
+    const path = new URL(req.url).pathname
+    const resilience = /^\/api\/(capabilities|health|storage|snapshots)(\/|$)/.test(path)
     try {
       const method = req.method
-      const match = new URL(req.url).pathname.match(
+      const match = path.match(
         /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
+      if (resilience) {
+        const team = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+        return await this.resilience(req, path, team)
+      }
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
@@ -118,7 +231,7 @@ export class App {
           const { foreman_token, ...summary } = s
           return json({
             onboarding: view(setup()),
-            bots,
+            bots: await Promise.all(bots.map(b => this.hydrate(b))),
             rooms,
             settings: {
               ...summary,
@@ -232,10 +345,12 @@ export class App {
         const next = {
           id: fileId || uuid(),
           name: field(d.name ?? file?.name, true),
-          content: field(d.content ?? file?.content ?? ""),
+          content: field(d.content ?? (file?.object ? new TextDecoder().decode(await this.objects().get(file.object)) : file?.content) ?? ""),
         }
-        if (file) Object.assign(file, next)
-        else bot.files.push(next)
+        const saved = await this.storeFile(next)
+        check(this.unchanged(team), "Team changed. Retry upload.")
+        if (file) Object.assign(file, saved)
+        else bot.files.push(saved)
         return save(next)
       }
       if (sub || (create ? !!id : !id)) return missing()
@@ -268,10 +383,18 @@ export class App {
               content: field(f.content ?? ""),
             }))
           }
+          const response = create ? next : await this.hydrate(next)
+          if (create && next.files.length) {
+            const files = await Promise.all(next.files.map(f => this.storeFile(f)))
+            check(this.unchanged(team), "Team changed. Retry upload.")
+            team.bots = [...bots, { ...next, files }]
+            return save(response)
+          }
+          check(this.unchanged(team), "Team changed. Retry edit.")
           if (bot) Object.assign(bot, next)
           else if (!stored) team.bots = [...starters().bots, next]
           else bots.push(next)
-          return save(next)
+          return save(response)
         }
       } else if (route === "rooms") {
         if (!create && !room) return missing()
@@ -292,7 +415,7 @@ export class App {
       for (const [key] of this.db.list({ prefix: "msg/" + id + "/" })) this.db.delete(key)
       return save({ ok: true })
     } catch (e) {
-      return json({ error: errorText(e) }, { status: 400 })
+      return json({ ...(resilience ? { ok: false } : {}), error: errorText(e) }, { status: 400 })
     }
   }
 
@@ -311,7 +434,7 @@ export class App {
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
-        const body = payload(bot, team.bots, this.messages(thread, 80))
+        const body = payload(await this.hydrate(bot), team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
         check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")

@@ -1,9 +1,12 @@
+import type { Pointer } from "./storage.ts"
+
 export interface Bot {
+  icon?: Pointer & { id: string }
   id: string
   name: string
   role: string
   system_instructions: string
-  files: { id: string; name: string; content: string }[]
+  files: { id: string; name: string; content: string; object?: Pointer }[]
   routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string }
 }
 export interface Room {

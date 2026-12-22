@@ -100,12 +100,13 @@ async function api(path,method='GET',data){
 async function load(id=current?.id){
   state=await api('state')
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
-    '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button data-open="'+x.id+'">'+(x.icon?'<img width="22" height="22" alt="" src="/api/storage/objects/'+esc(x.icon.id)+'"> ':'')+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="health">Health &amp; storage</button><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('settings').onclick=settings
   $('security').onclick=security
+  $('health').onclick=health
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
@@ -118,6 +119,7 @@ function select(id){
   room=current?.members
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
+  $('health').classList.remove('selected')
   $('security').classList.remove('selected')
   $('panel').hidden=true
   $('edit').hidden=$('composer').hidden=!current
@@ -249,6 +251,17 @@ function inspect(bot={}){
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
   if(!bot.id)return
+  $('panel').insertAdjacentHTML('beforeend','<label>Bot icon<input id="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>')
+  $('icon').onchange=async e=>{
+    const file=e.target.files[0]
+    if(!file)return
+    const reader=new FileReader()
+    reader.onload=async()=>{
+      await api('storage/objects','POST',{kind:'icon',bot_id:bot.id,content_type:file.type,content_base64:reader.result.split(',')[1]})
+      await load(bot.id)
+    }
+    reader.readAsDataURL(file)
+  }
   $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
     const button=document.createElement('button')
@@ -277,6 +290,51 @@ function editRoom(x={}){
       const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
+}
+async function health(){
+  select(null)
+  const v=version
+  $('health').classList.add('selected')
+  $('title').textContent='Health & storage'
+  $('log').textContent='Checking fleet…'
+  const [h,{snapshots}]=await Promise.all([api('health/status'),api('snapshots')])
+  if(v!==version)return
+  const badge=status=>'<span class="badge" style="color:var(--'+(status==='healthy'?'good':status==='recovering'?'blue':'bad')+')">'+esc(status)+'</span>'
+  const time=value=>value?esc(new Date(value).toLocaleString()):'Unknown'
+  $('log').innerHTML='<div class="stack" style="max-width:520px"><div class="row"><h2>Fleet '+badge(h.status)+'</h2><button id="refresh">Refresh</button></div>'+
+    '<small>Last context sync · '+time(h.last_context_sync_at)+' · Core storage · '+esc(h.fleet.storage_backend||'Unknown')+'</small>'+
+    h.workers.map(w=>'<div class="row"><div style="flex:1">'+esc(w.id)+' '+badge(w.status)+'<small>'+esc(w.storage_backend||'Unknown')+' · '+time(w.last_context_sync_at)+'</small></div>'+
+      '<button data-recover="'+esc(w.id)+'" '+(w.status==='recovering'?'disabled':'')+'>Recover</button></div>').join('')+
+    '<hr><h2>Bot storage · '+esc(h.storage_backend)+'</h2><label>Backend for new objects<select id="backend">'+
+    h.capabilities.storage_backends.map(b=>'<option '+(b===h.storage_backend?'selected':'')+'>'+esc(b)+'</option>').join('')+
+    '</select></label><small>Configure bindings and secrets on the Worker first. Keep earlier backends available for reads.</small>'+
+    '<button id="apply">Save backend</button><hr><div class="row"><h2>Snapshots</h2><button id="backup">Back up now</button></div>'+
+    snapshots.map(s=>'<div class="row"><div style="flex:1">'+time(s.created_at)+'<small>'+esc(s.storage_backend)+' · '+s.size_bytes+' bytes</small></div>'+
+      '<button data-restore="'+esc(s.id)+'">Restore</button></div>').join('')+'</div>'
+  $('refresh').onclick=health
+  function action(button,run){
+    button.onclick=async()=>{
+      button.disabled=true
+      try{await run()}finally{button.disabled=false}
+    }
+  }
+  action($('apply'),async()=>{
+    await api('storage/config','PUT',{backend:$('backend').value})
+    if(v===version)await health()
+  })
+  action($('backup'),async()=>{
+    await api('snapshots','POST',{})
+    if(v===version)await health()
+  })
+  $('log').querySelectorAll('[data-recover]').forEach(b=>action(b,async()=>{
+    await api('health/recover','POST',{worker_id:b.dataset.recover})
+    b.replaceWith('Recovery requested')
+  }))
+  $('log').querySelectorAll('[data-restore]').forEach(b=>action(b,async()=>{
+    if(!confirm('Replace bots, rooms and messages with this snapshot?'))return
+    await api('snapshots/'+b.dataset.restore+'/restore','POST',{})
+    await load(null)
+  }))
 }
 async function security(){
   select(null)

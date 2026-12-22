@@ -173,7 +173,7 @@ test("alarm polls real job shape, dispatches handoff, rejects self and unknown, 
   assert.equal(messages[4].hop, 1)
   assert.match(messages[5].text, /hop limit/)
 })
-test("Foreman errors become system messages", async (t) => {
+test("Blasto Core errors become system messages", async (t) => {
   const { api, step } = setup(env)
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }))
   const dm = "threads/chief/messages"
@@ -267,7 +267,7 @@ test("login, credential rotation and logout invalidate old cookies", async () =>
   assert.equal(await state(other), 200)
 })
 
-test("API keys are hashed, rotatable, revocable and independent of Agent Foreman", async () => {
+test("API keys are hashed, rotatable, revocable and independent of Blasto Core", async () => {
   const { request, create, db } = auth()
   const headers = await create()
   const use = async key => (await request("/api/state", "GET", undefined, { Authorization: "Bearer " + key })).status
@@ -439,7 +439,7 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   assert.equal(calls.length, 1)
 })
 
-test("Setup maps multiple providers to Foreman options and keeps existing CLI settings", async t => {
+test("Setup maps multiple providers to Blasto Core options and keeps existing CLI settings", async t => {
   const { reply, calls, read } = concierge(t, env)
   for (const value of ["Verify", "Skip", "Skip"]) await reply(value)
   for (const [choice, endpoint] of [
@@ -467,7 +467,7 @@ test("Setup stays at the masked token step on verification failure without echoi
   const before = await api()
   assert.equal(before.onboarding.step, "token")
   await assert.rejects(api("onboarding", "POST", { revision: 0, token }), error => {
-    assert.match(error.message, /Agent Foreman request failed/)
+    assert.match(error.message, /Blasto Core request failed/)
     return !error.message.includes(token)
   })
   assert.deepEqual(await api(), before)
@@ -489,3 +489,5 @@ test("Setup requires a model and successful config sync before team confirmation
   assert.deepEqual(await read(), model)
   assert.deepEqual(db.get("onboarding").providers, {})
 })
+
+import "./vibe_storage.js"

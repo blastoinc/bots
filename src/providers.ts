@@ -20,7 +20,7 @@ export async function githubUser(config: Github, code: string, callback: string,
   const { access_token } = await response.json<{ access_token?: string }>()
   if (!access_token) return false
   const user = await http("https://api.github.com/user", {
-    redirect: "manual", headers: { Authorization: "Bearer " + access_token, "User-Agent": "foreman-team" },
+    redirect: "manual", headers: { Authorization: "Bearer " + access_token, "User-Agent": "blasto-bots" },
   })
   return user.ok && (await user.json<{ login: string }>()).login.toLowerCase() === config.login.toLowerCase()
 }

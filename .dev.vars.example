@@ -28,3 +28,7 @@ FOREMAN_API_TOKEN="replace-with-your-blasto-core-token"
 # GCS_HMAC_ACCESS_KEY=""
 # GCS_HMAC_SECRET=""
 # GCS_SERVICE_ACCOUNT_JSON=""
+
+# Optional push relay, see README.
+# PUSH_WEBHOOK_URL="https://your-push-relay.example.com/send"
+# PUSH_WEBHOOK_TOKEN="replace-with-your-relay-token"

@@ -1,7 +1,14 @@
+import { requestLanguage } from "./i18n/languages.ts"
+import { translator } from "./i18n/messages.ts"
+import { api_version } from "./system-context.ts"
+import { address, send, type EmailConfig } from "./email.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
 
 interface Owner {
+  email?: string
+  verified?: boolean
+  user_id?: string
   username: string
   salt: string
   iterations: number
@@ -57,40 +64,117 @@ async function matches(owner: Owner, password: unknown) {
   return typeof password === "string" && equal(await derive(password, owner), owner.hash)
 }
 
-async function saveOwner(db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
-  if (owner && !await matches(owner, d.current)) return fail("Incorrect current password", 403)
+type Challenge = { hash: string; expires: number }
+type Purpose = "password_reset" | "email_verification"
+
+async function issue(db: SyncKvStorage, env: EmailConfig, owner: Owner, purpose: Purpose) {
+  const token = random()
+  const hash = await digest(token)
+  if (!owner.email || db.get<Owner>("owner")?.signingKey !== owner.signingKey) return
+  db.put(purpose, { hash, expires: Date.now() + 30 * 60_000 })
+  const action = purpose === "password_reset" ? "Reset Password" : "Verify Email"
+  return send(env, owner.email, purpose,
+    "Select " + action + " in Blasto Bots and paste this single-use code within 30 minutes: " + token)
+}
+
+function limited(db: SyncKvStorage, key: string) {
+  const now = Date.now()
+  const recent = (db.get<number[]>(key) ?? []).filter(time => time > now - 15 * 60_000)
+  if (recent.length >= 5) return true
+  db.put(key, [...recent, now])
+  return false
+}
+
+async function confirm(t: ReturnType<typeof translator>, db: SyncKvStorage, env: EmailConfig, purpose: Purpose, d: Record<string, unknown>) {
+  const hash = await digest(text(d.token))
+  const invalid = () => fail(t("invalidCode"))
+  const valid = () => {
+    const challenge = db.get<Challenge>(purpose)
+    return challenge && challenge.expires > Date.now() && equal(challenge.hash, hash)
+  }
+  if (!valid()) return invalid()
+  if (purpose === "email_verification") {
+    const owner = db.get<Owner>("owner")!
+    db.delete(purpose)
+    db.put("owner", { ...owner, verified: true })
+  } else {
+    const password = d.password ?? d.new_password
+    if (typeof password !== "string" || password.length < 8) return fail(t("shortPassword"))
+    const params = { salt: random(16), iterations: 100000 }
+    const next = await derive(password, params)
+    // Recheck after the asynchronous derivation before consuming the code.
+    if (!valid()) return invalid()
+    const owner = db.get<Owner>("owner")!
+    db.delete(purpose)
+    db.put("owner", { ...owner, ...params, hash: next, signingKey: random() })
+    await send(env, owner.email!, "security_alert", "Your password was reset. All local sessions were signed out.")
+  }
+  return ok({ ok: true })
+}
+
+async function saveOwner(t: ReturnType<typeof translator>, env: EmailConfig, db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
+  if (owner && !await matches(owner, d.current)) return fail(t("wrongPassword"), 403)
   const username = text(d.username)
   const password = owner && (d.password === "" || d.password === undefined) ? d.current : d.password
   if (!username || typeof password !== "string" || password.length < 8)
-    return fail("Enter a username and a password of at least 8 characters")
+    return fail(t("credentials"))
   const params = { salt: random(16), iterations: 100000 }
-  const next = { ...params, username, signingKey: random(), hash: await derive(password, params) }
+  const email = d.email === undefined ? owner?.email : address(d.email)
+  if (d.email && !email) return fail(t("invalidEmail"))
+  const verified = !!owner?.verified && email === owner.email
+  const next = { email, verified, ...params, user_id: owner?.user_id ?? owner?.username ?? username, username, signingKey: random(), hash: await derive(password, params) }
   // Another setup or rotation may have completed while deriving the password.
-  if (db.get<Owner>("owner")?.signingKey !== owner?.signingKey) return fail("Owner changed", 409)
+  if (db.get<Owner>("owner")?.signingKey !== owner?.signingKey) return fail(t("ownerChanged"), 409)
   db.put("owner", next)
+  db.delete("password_reset")
+  if (email !== owner?.email) db.delete("email_verification")
+  if (owner?.verified && owner.email)
+    await send(env, owner.email, "security_alert", "Your Blasto Bots owner credentials were updated.")
+  if (email && !owner) await send(env, email, "welcome_signup", "Open Setup Walkthrough to connect your first bot.")
+  if (email && !verified) await issue(db, env, next, "email_verification")
   return ok({}, await session(next))
 }
 
-export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promise<Response | undefined> {
+export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
+  const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
+  const t = translator(lang)
   const method = req.method
+  const denied = (code: "forbidden" | "unauthorized", status: number) =>
+    /^\/api\/(context\/system|worksheets)(\/|$)/.test(path)
+      ? Response.json({ ok: false, api_version, error: { code, message: t(code) } }, { status, headers: noStore })
+      : fail(t(code), status)
   const get = method === "GET"
   const post = method === "POST"
-  if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return fail("Forbidden", 403)
+  if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   const owner = db.get<Owner>("owner")
   const github = db.get<Github>("github")
   const access = db.get<Access>("access")
   const keyHash = db.get<string>("apiKey")
   const body = async () => (await req.json<Record<string, unknown>>().catch(() => null)) ?? {}
+  if (post && path === "/api/auth/forgot-password") {
+    const email = address((await body()).email)
+    const requestReset = async () => {
+      if (!limited(db, "resetRequests") && email && owner?.verified && email === owner.email)
+        await issue(db, env, owner, "password_reset")
+    }
+    if (defer) defer(requestReset())
+    else await requestReset()
+    return ok({ ok: true })
+  }
+  if (post && path === "/api/auth/reset-password")
+    return confirm(t, db, env, "password_reset", await body())
+  if (post && path === "/api/auth/verify-email/confirm")
+    return confirm(t, db, env, "email_verification", await body())
   if (post && path === "/api/setup") {
-    if (owner) return fail("Setup already completed", 409)
-    return saveOwner(db, await body())
+    if (owner) return fail(t("configured"), 409)
+    return saveOwner(t, env, db, await body())
   }
   if (post && path === "/api/login") {
     const d = await body()
     if (!owner || !await matches(owner, d.password) || text(d.username) !== owner.username)
-      return fail("Incorrect credentials", 401)
+      return fail(t("incorrect"), 401)
     return ok({}, await session(owner))
   }
 
@@ -111,7 +195,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
       const state = read(stateName)
       if (!state || state !== searchParams.get("state") || !code ||
           !await githubUser(github, code, callback, http).catch(() => false))
-        return new Response("GitHub sign-in denied", { status: 403, headers })
+        return new Response(t("denied"), { status: 403, headers })
       headers.append("Set-Cookie", await session(owner))
       headers.set("Location", "/")
       return new Response(null, { status: 302, headers })
@@ -124,12 +208,22 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
   const signedIn = owner && await validSession(db, owner, token)
   const authorized = owner && (signedIn || (keyHash && bearer && equal(await digest(bearer), keyHash))
     || (access && jwt && await verifyAccess(access, jwt, http)))
-  if (get && path === "/") return new Response(authorized ? html : loginPage(!owner, !!github), {
-    headers: { ...noStore, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
-  })
-  if (!authorized || !owner) return fail("Unauthorized", 401)
+  if (get && path === "/") {
+    const language = authorized ? lang : requestLanguage(req, db, true)
+    return new Response(authorized ? html(language) : loginPage(!owner, !!github, language), {
+      headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
+    })
+  }
+  if (!authorized || !owner) return denied("unauthorized", 401)
+  if (post && path === "/api/auth/verify-email/request") {
+    if (!owner.email) return fail(t("saveEmail"))
+    if (owner.verified) return ok({ ok: true })
+    if (limited(db, "verifyRequests")) return fail(t("retryLater"), 429)
+    const delivery = await issue(db, env, owner, "email_verification")
+    return delivery === "failed" ? fail(t("deliveryFailed"), 502) : ok({ ok: true, delivery })
+  }
   if (method === "PUT" && path === "/api/security/owner")
-    return saveOwner(db, await body(), owner)
+    return saveOwner(t, env, db, await body(), owner)
   if (post && path === "/api/logout") {
     if (signedIn) {
       const [id, expires] = token.split(".")
@@ -141,7 +235,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
     return ok({}, cookie(sessionName))
   }
   if (get && path === "/api/security") return ok({
-    username: owner.username, github: github && { clientId: github.clientId, login: github.login }, access, apiKey: !!keyHash,
+    email: owner.email, verified: owner.verified, username: owner.username, github: github && { clientId: github.clientId, login: github.login }, access, apiKey: !!keyHash,
   })
   const provider = path.match(/^\/api\/security\/(github|access|apiKey)$/)?.[1]
   if (!provider) return
@@ -154,17 +248,17 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
     db.put(provider, await digest(key))
     return ok({ key })
   }
-  if (method !== "PUT") return fail("Method not allowed", 405)
+  if (method !== "PUT") return fail(t("method"), 405)
   const d = await body()
   if (provider === "github") {
     const clientId = text(d.clientId), login = text(d.login)
     const secret = text(d.secret) || (clientId === github?.clientId && github.secret)
-    if (!clientId || !secret || !login) return fail("Enter GitHub client ID, secret and login")
+    if (!clientId || !secret || !login) return fail(t("githubFields"))
     db.put(provider, { clientId, secret, login })
   } else if (provider === "access") {
     const domain = text(d.domain).toLowerCase(), aud = text(d.aud), email = text(d.email)
-    if (!teamDomain.test(domain) || !aud || !email) return fail("Enter team.cloudflareaccess.com, AUD and email")
+    if (!teamDomain.test(domain) || !aud || !email) return fail(t("accessFields"))
     db.put(provider, { domain, aud, email })
-  } else return fail("Method not allowed", 405)
+  } else return fail(t("method"), 405)
   return ok()
 }

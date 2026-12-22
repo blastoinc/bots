@@ -11,4 +11,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
-      - run: npm test
+      - name: Unit tests including i18n parity and locale-aware dates
+        run: npm test

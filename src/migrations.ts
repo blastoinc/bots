@@ -1,3 +1,6 @@
+import { requestLanguage } from "./i18n/languages.ts"
+import { en, localize } from "./i18n/messages.ts"
+
 export const apiInfo = {
   api_version: "2026-12-22",
   capabilities: ["versioned_migrations", "crash_recovery_rollback"],
@@ -40,7 +43,7 @@ async function digest(data: string) {
 class RecoveryError extends Error {
   constructor(message: string, readonly status = 409) { super(message) }
 }
-const busy = () => new RecoveryError("Recovery lock unavailable. Retry shortly.")
+const busy = () => new RecoveryError(en.recoveryLock)
 
 type Storage = Pick<DurableObjectStorage, "sql" | "kv" | "transactionSync" | "sync">
 type Applied = { version: number, name: string, checksum: string, applied_at: number, status: string }
@@ -128,10 +131,10 @@ export class MigrationEngine {
     const team = this.kv.get<{ bots: unknown[], rooms: unknown[], settings: object }>("team")
     if (team !== undefined && (!Array.isArray(team?.bots) || !Array.isArray(team?.rooms)
       || !team.settings || typeof team.settings !== "object" || Array.isArray(team.settings)))
-      throw new RecoveryError("Team self-check failed")
+      throw new RecoveryError(en.teamCheck)
     const setup = this.kv.get<{ step: string, messages: unknown[] }>("onboarding")
     if (setup !== undefined && (typeof setup?.step !== "string" || !Array.isArray(setup.messages)))
-      throw new RecoveryError("Setup self-check failed")
+      throw new RecoveryError(en.setupCheck)
     this.sql.exec("SELECT id FROM recovery_events LIMIT 1").toArray()
     this.sql.exec("SELECT id, state_json, checksum FROM system_snapshots LIMIT 0").toArray()
   }
@@ -144,12 +147,12 @@ export class MigrationEngine {
   private async validate(history: Applied[]) {
     const plan = await Promise.all(this.steps.map(async ({ version, name, sql }) =>
       ({ version, name, sql, checksum: await digest(JSON.stringify([version, name, sql])) })))
-    if (plan.some((m, i) => m.version !== i + 1)) throw new RecoveryError("Invalid migration order")
+    if (plan.some((m, i) => m.version !== i + 1)) throw new RecoveryError(en.migrationOrder)
     for (const [i, m] of history.entries()) {
       const step = plan[i]
       if (!step || m.version !== step.version || m.name !== step.name ||
         m.checksum !== step.checksum || m.status !== "applied")
-        throw new RecoveryError("Migration checksum or history mismatch")
+        throw new RecoveryError(en.migrationMismatch)
     }
     return plan
   }
@@ -172,19 +175,19 @@ export class MigrationEngine {
   }
 
   private async restore(id = this.good(), kind = "rollback", safe = false) {
-    if (!id) throw new RecoveryError("No known good snapshot", 404)
+    if (!id) throw new RecoveryError(en.noGoodSnapshot, 404)
     const row = this.sql.exec<Snapshot>("SELECT * FROM system_snapshots WHERE id=?", id).toArray()[0]
-    if (!row) throw new RecoveryError("Snapshot not found", 404)
-    if (await digest(row.state_json) !== row.checksum) throw new RecoveryError("Snapshot checksum mismatch")
+    if (!row) throw new RecoveryError(en.snapshotMissing, 404)
+    if (await digest(row.state_json) !== row.checksum) throw new RecoveryError(en.snapshotMismatch)
     const { history, config } = JSON.parse(row.state_json) as { history: Applied[], config: Record<string, unknown> }
-    if ((history.at(-1)?.version ?? 0) !== row.schema_version) throw new RecoveryError("Invalid snapshot version")
+    if ((history.at(-1)?.version ?? 0) !== row.schema_version) throw new RecoveryError(en.snapshotVersion)
     await this.validate(history)
     // A known-good snapshot can predate substantial edits, especially on first install.
     if (!safe || kind === "watchdog_rollback") {
       try {
         this.check()
         await this.validate(this.history())
-        await this.capture("Before rollback", false)
+        await this.capture(en.beforeRollback, false)
       } catch (error) {
         // Invalid live state must not prevent a verified restore.
         if (!(error instanceof RecoveryError)) throw error
@@ -226,7 +229,7 @@ export class MigrationEngine {
       this.check()
       const pending = plan.slice(history.length)
       if (pending.length && !dry) {
-        snapshot = await this.capture("Before migration", true)
+        snapshot = await this.capture(en.beforeMigration, true)
         await this.storage.sync()
       }
       const preview = new Error()
@@ -247,7 +250,7 @@ export class MigrationEngine {
       }
       return { dry_run: dry, versions: pending.map(m => m.version), snapshot_id: snapshot }
     } catch (e) {
-      const error = e instanceof RecoveryError ? e : new RecoveryError("Migration failed")
+      const error = e instanceof RecoveryError ? e : new RecoveryError(en.migrationFailed)
       if (!dry) await this.crash(error.message, true, snapshot)
       if (!boot) throw error
     }
@@ -274,6 +277,7 @@ export class MigrationEngine {
 
   async fetch(req: Request) {
     const path = new URL(req.url).pathname
+    const fail = (error: string, status: number) => reply({ error: localize(error, requestLanguage(req, this.kv)) }, status)
     const reply = (data: object, status = 200) => Response.json({ ...apiInfo, ...data }, { status })
     try {
       if (req.method === "GET") {
@@ -287,24 +291,24 @@ export class MigrationEngine {
           ("dry_run" in body && typeof body.dry_run !== "boolean") ||
           ("snapshot_id" in body && (typeof body.snapshot_id !== "string" || !body.snapshot_id)) ||
           ("label" in body && (typeof body.label !== "string" || body.label.length > 128)))
-          throw new RecoveryError("Invalid request", 400)
+          throw new RecoveryError(en.invalid, 400)
         const result = await this.locked(async () => {
           switch (path) {
             case "/api/migrations/run": return this.migrate(body.dry_run ?? false)
             case "/api/recovery/snapshots":
               await this.validate(this.history())
-              return { snapshot_id: await this.capture(body.label || "Manual snapshot", !this.safeMode) }
+              return { snapshot_id: await this.capture(body.label || en.manualSnapshot, !this.safeMode) }
             case "/api/recovery/rollback": return { snapshot_id: await this.restore(body.snapshot_id) }
             case "/api/recovery/crash-report": return { snapshot_id: await this.crash("Reported boot crash") }
           }
         })
         if (result) return reply({ ...this.status(), ...result })
       }
-      return reply({ error: "Not found" }, 404)
+      return fail(en.missing, 404)
     } catch (e) {
-      if (e instanceof SyntaxError) return reply({ error: "Invalid JSON" }, 400)
-      if (e instanceof RecoveryError) return reply({ error: e.message }, e.status)
-      return reply({ error: "Recovery operation failed" }, 500)
+      if (e instanceof SyntaxError) return fail(en.recoveryJson, 400)
+      if (e instanceof RecoveryError) return fail(e.message, e.status)
+      return fail(en.recoveryFailed, 500)
     }
   }
 }

@@ -4,7 +4,7 @@ import { register, isBuiltin } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { MigrationEngine, migrations } = await import("../src/migrations.ts")
 const { App } = await import("../src/app.ts")
-const { html } = await import("../src/ui.ts")
+const { html: render } = await import("../src/ui.ts")
 const { DatabaseSync } = isBuiltin("node:sqlite") ? await import("node:sqlite") : {}
 const sqlite = DatabaseSync ? test : (title, fn) => test(title, { skip: "Requires Node 22.13+ for node:sqlite" }, fn)
 
@@ -48,7 +48,12 @@ function fixture(t, steps = migrations) {
     const result = await res.json()
     assert.equal(res.status, status, JSON.stringify(result))
     assert.equal(result.api_version, "2026-12-22")
-    assert.deepEqual(result.capabilities, ["versioned_migrations", "crash_recovery_rollback"])
+    if (path === "health") {
+      assert.equal(result.ok, true)
+      assert.equal(result.service, "bots")
+      for (const key of ["worker_telemetry", "versioned_migrations", "crash_recovery_rollback"])
+        assert.equal(result.capabilities[key], true)
+    } else assert.deepEqual(result.capabilities, ["versioned_migrations", "crash_recovery_rollback"])
     return result
   }
   return { db, storage, kv, engine, api, reload, advance(ms) { now += ms } }
@@ -61,6 +66,7 @@ const rollback = "recovery/rollback"
 const crash = "recovery/crash-report"
 
 test("Settings includes working JavaScript and Blasto recovery controls", () => {
+  const html = render()
   new Function(html.split("<script>")[1].split("</script>")[0])
   for (const label of ["Blasto Bots", "Create Snapshot", "Run Migrations", "Rollback"]) assert.ok(html.includes(label))
   assert.doesNotMatch(html, /Agent Foreman|Foreman Team|blasto333/i)
@@ -84,7 +90,8 @@ sqlite("dry run rolls back real DDL, boot snapshots once and repeat runs are ide
   assert.equal(rows.length, 1)
   assert.equal(rows[0].schema_version, 0)
   assert.equal(rows[0].id, health.last_known_good_snapshot)
-  assert.deepEqual(await api("migrations/status"), health)
+  const status = await api("migrations/status")
+  assert.deepEqual(health, { ...status, ok: true, service: "bots", capabilities: health.capabilities })
 })
 
 sqlite("live leases exclude another runner, expired leases can be reclaimed", async t => {

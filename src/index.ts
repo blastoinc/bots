@@ -2,8 +2,9 @@ import { DurableObject } from "cloudflare:workers"
 import { App, type Config } from "./app.ts"
 import { MigrationEngine } from "./migrations.ts"
 import { gate } from "./auth.ts"
+import type { LicenseConfig } from "./licensing.ts"
 
-interface Env extends Config {
+interface Env extends Config, LicenseConfig {
   BOTS: DurableObjectNamespace<BotsDO>
 }
 
@@ -17,7 +18,7 @@ export class BotsDO extends DurableObject<Env> {
   }
 
   async fetch(request: Request) {
-    return await gate(request, this.ctx.storage.kv) ?? this.app.fetch(request)
+    return await gate(request, this.ctx.storage.kv, fetch, this.env, task => this.ctx.waitUntil(task)) ?? this.app.fetch(request)
   }
   alarm() {
     return this.app.alarm()

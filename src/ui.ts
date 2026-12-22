@@ -1,5 +1,21 @@
-export const html = String.raw`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+import { remoteDialogs, remoteScript } from "./remote_ui.ts"
+import { fields } from "./storage_config.ts"
+import { catalogs, translator } from "./i18n/messages.ts"
+import type { Language } from "./i18n/languages.ts"
+import { INTL_LOCALES } from "./i18n/locale-format.ts"
+import { dateTimeOptions } from "./i18n/datetime.ts"
+
+function switcher(lang: Language = "en") {
+  const t = translator(lang)
+  return `<select id="language" aria-label="${t("language")}">
+<option lang="en" value="en" ${lang === "en" ? "selected" : ""}>English</option>
+<option lang="es" value="es" ${lang === "es" ? "selected" : ""}>Español</option></select>`
+}
+
+export function html(lang: Language = "en") {
+  const t = translator(lang)
+  return String.raw`<!doctype html>
+<html lang="${lang}" dir="ltr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blasto Bots</title>
 <style>
 :root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
@@ -22,8 +38,9 @@ button:hover,.selected,a,.thinking{color:var(--accent);border-color:var(--accent
 .primary:hover{color:white;filter:brightness(1.12)}
 :disabled{opacity:.6;cursor:default}
 input:not([type=checkbox]),textarea,select{width:100%}
+#language{width:auto}
 textarea{resize:vertical}
-nav button{width:100%;text-align:left;margin:2px 0}
+nav button{white-space:normal;width:100%;text-align:left;margin:2px 0}
 nav button:not(.selected){border-color:transparent}
 small,label,.note,p{color:var(--muted);font-size:13px}
 label input,label textarea,label select{color:var(--ink);font-size:15px}
@@ -33,44 +50,199 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap}
 .user{margin-left:auto;background:var(--ink);color:var(--card)}
 .badge{display:inline-block;background:var(--bg);padding:2px 9px;border-radius:20px;color:var(--blue)}
+.license{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
+.license .row{flex-wrap:wrap}
+.license .badge{color:var(--accent);font-weight:600}
+.tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);background:var(--tint);border-color:var(--edge)}
+:root.dark .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
+.tint>b{color:var(--name)}
 .handoff{border-left:3px solid var(--blue)}
+.icon{width:26px;height:26px;border-radius:7px;object-fit:cover;vertical-align:middle;flex-shrink:0}
+.icon.big{width:56px;height:56px;border-radius:14px}
+.bubble .icon{margin-right:8px}
+.icons{display:flex;flex-shrink:0}
+.icons .icon+.icon{margin-left:-12px}
+.item{display:flex;align-items:center}
+.item [data-open]{flex:1 1 0;display:flex;align-items:center;gap:9px;white-space:normal}
+nav .item [data-pin]{width:auto;padding:6px;opacity:.45}
+nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
+.bubble small{margin-top:6px}
+.reply{border:0;background:none;padding:4px 0 0;font-size:13px;color:var(--blue)}
+.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:#ac4628;color:white;font-size:11px;font-weight:600;flex-shrink:0}
+.unread:empty{display:none}
+.reply .unread{margin-left:6px}
+.bar{flex-wrap:wrap}
+.bar select{width:auto;max-width:100%}
+.bar button,.bar select{padding:5px 9px;font-size:13px}
+#panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
+dialog.wide{width:min(670px,95vw)}
+.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.wide .row{flex-wrap:wrap}
+.wide .row select,.wide .row input:not([type=checkbox]){flex:1;min-width:120px}
+.wide button{white-space:normal}
+.wide progress{width:100%;accent-color:var(--accent)}
+.wide summary{cursor:pointer;color:var(--blue)}
+.wide legend{font-weight:600}
+dialog section{padding:0}
+#notice:not(:empty){position:sticky;bottom:0;background:var(--card);padding:10px;border:1px solid var(--line);border-radius:8px}
+.checklist{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}
+.checklist small{text-transform:capitalize}
+.checklist .complete{color:var(--good)}
+.checklist .pending{color:var(--accent)}
+#source .row{flex-wrap:wrap}#results{white-space:pre-wrap;max-height:32vh;overflow:auto;font-size:14px}
 dialog::backdrop{background:#14110d88}
 #menu,[hidden]{display:none!important}
 #error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
 #error:empty{display:none}
+#browser{width:min(680px,50%)}
+#browser .row,#browser form{margin-bottom:10px}
+#frame{display:block;width:100%;border:1px solid var(--line);border-radius:10px}
+#frame.human{border-color:var(--accent);cursor:crosshair}
+#snapshot{max-height:160px;overflow:auto;white-space:pre-wrap}
+#snapshot:empty{display:none}
+.wrap{flex-wrap:wrap}
+.card{max-width:640px;margin:14px 0;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.diskBar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
+.diskBar div{height:100%;background:var(--good)}
+.low .diskBar div{background:var(--bad)}
+.badge.warn{color:var(--bad)}
 @media(max-width:760px){
+header{gap:5px;font-size:12px}header strong{display:none}#language,header button{padding:6px}
+#browser{width:96vw}
 #menu{display:block!important}
 nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
+<header><button id="menu" aria-label="${t("menu")}">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
-<div class="row"><h2 id="title"></h2><button id="edit" hidden></button></div>
+<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
+<div class="row" id="vibe" hidden style="flex-wrap:wrap">
+<button id="pick">${t("linkVibe")}</button><button id="createVibe">${t("createVibe")}</button>
+<small id="context"></small></div>
 <div id="log"></div>
-<div id="thinking" class="thinking" hidden>Thinking…</div>
+<div id="thinking" class="thinking" hidden>${t("thinking")}</div>
 <form id="setupChat" hidden>
 <div id="replies" class="row" style="flex-wrap:wrap"></div>
-<div class="row"><input id="reply" required autocomplete="off" aria-label="Setup reply"><button class="primary">Send</button></div>
+<div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
 </form>
-<form id="composer" hidden><div class="row">
-<textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
-</div></form>
+<form id="composer" hidden>
+<div id="voiceBar" class="row bar" hidden><button type="button" id="mic">${t("speak")}</button>
+<select id="voiceModel" aria-label="${t("voiceModel")}"></select><small id="voiceInfo"></small>
+<label id="aloudLabel"><input type="checkbox" id="aloud" checked> ${t("readAloud")}</label></div>
+<div class="row">
+<textarea rows="2" id="draft" required placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
+</div>
+<div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select><small id="modelInfo"></small>
+<button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
+</form>
 </section>
 <aside hidden id="panel"></aside>
+<aside hidden id="browser" aria-label="${t("browser")}">
+<div class="row"><h2>${t("browser")}</h2><button id="closeBrowser" aria-label="Close">×</button></div>
+<div class="row wrap"><span id="controlStatus" class="badge" role="status">Connecting…</span><button id="control" class="primary">Take control</button></div>
+<form id="addressBar"><div class="row">
+<button type="button" data-browser="back" aria-label="Back">←</button><button type="button" data-browser="forward" aria-label="Forward">→</button><button type="button" data-browser="reload" aria-label="Reload">↻</button>
+<input id="address" required autocomplete="off" aria-label="Address"><button class="primary">Go</button>
+</div></form>
+<img id="frame" hidden tabindex="0" draggable="false" alt="Live browser viewport">
+<small id="browserNote"></small>
+<p>QUICK ACTION</p>
+<form id="quickAction"><div class="row">
+<select id="quick" aria-label="Browser action"><option>navigate</option><option>click</option><option>type</option><option>key</option><option>scroll</option><option>screenshot</option><option>dom_snapshot</option></select>
+<input id="quickValue" autocomplete="off" placeholder="URL, x,y, text, key or distance" aria-label="Action value"><button>Run</button>
+</div></form>
+<pre id="snapshot"></pre>
+<p>ACTION LOG</p><div id="actions"></div>
+<hr><button id="endBrowser">End session</button>
+</aside>
 </main>
+${remoteDialogs}
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
+const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
+let strings=catalogs[document.documentElement.lang]
+function t(key,vars={}){
+  return strings[key].replace(/{{(\w+)}}/g,(_,name)=>vars[name])
+}
+const locales=${JSON.stringify(INTL_LOCALES)}
+let clock
+function formatDateTime(value){
+  const date=new Date(value)
+  return Number.isFinite(date.getTime())?clock.format(date):''
+}
+function applyLanguage(lang){
+  document.documentElement.lang=lang
+  document.documentElement.dir='ltr'
+  strings=catalogs[lang]
+  clock=new Intl.DateTimeFormat(locales[lang],${JSON.stringify(dateTimeOptions)})
+  $('language').value=lang
+  $('liveBrowser').textContent=$('browser').ariaLabel=$('browser').querySelector('h2').textContent=t('browser')
+  $('pick').textContent=t('linkVibe')
+  $('createVibe').textContent=t('createVibe')
+  $('voice').textContent=t('voiceMode')
+  $('model').ariaLabel=t('modelLabel')
+  $('voiceModel').ariaLabel=t('voiceModel')
+  $('aloudLabel').lastChild.textContent=' '+t('readAloud')
+  $('mic').textContent=!Recognition?t('speechUnavailable'):listening?t('stop'):t('speak')
+  $('language').ariaLabel=t('language')
+  $('menu').ariaLabel=t('menu')
+  $('reply').ariaLabel=t('reply')
+  $('thinking').textContent=t('thinking')
+  $('draft').placeholder=t('message')
+  $('send').textContent=$('setupChat').querySelector('button.primary').textContent=t('send')
+  theme(document.documentElement.classList.contains('dark'))
+}
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-let state,current,room,timer,version=0,last='',errorTimer
+let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
+let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,listening
+const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
+const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(iconSrc(bot.icon))+'">':''
+const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
+const info=m=>m.model+' · '+m.family+' · '+m.speed
+const options=(models,value)=>models.map(m=>'<option value="'+esc(m.model)+'" '+(m.model===value?'selected':'')+'>'+
+  esc(m.model==='auto'?'auto':info(m))+'</option>').join('')
+const unreadText=id=>{
+  const n=state.unread.threads[id]||state.unread.replies[id]
+  return n>99?'99+':n||''
+}
+const pill=id=>'<span class="unread" title="'+t('unread')+'" data-unread="'+id+'">'+unreadText(id)+'</span>'
+async function appBadge(n){
+  try{
+    if(n)await navigator.setAppBadge?.(n)
+    else await navigator.clearAppBadge?.()
+  }catch{}
+}
+function badges(unread){
+  state.unread=unread
+  document.querySelectorAll('[data-unread]').forEach(el=>el.textContent=unreadText(el.dataset.unread))
+  document.title=(unread.total?'('+unread.total+') ':'')+'Blasto Bots'
+  appBadge(unread.total)
+}
+// Mark the open conversation or reply thread as read, unless the tab is in the background.
+async function viewed(unread,parent){
+  const count=parent?unread.replies[parent]:unread.threads[current.id]
+  if(count&&!document.hidden)
+    unread=(await api('threads/'+current.id+'/read','POST',parent?{parent_id:parent}:{})).unread
+  badges(unread)
+}
+// Views without a conversation still keep badges current.
+async function watch(v){
+  try{
+    const unread=await api('state/unread')
+    if(v===version)badges(unread)
+  }finally{
+    if(v===version)timer=setTimeout(()=>watch(v),6000)
+  }
+}
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
-  $('theme').textContent=dark?'Light mode':'Dark mode'
+  $('theme').textContent=dark?t('light'):t('dark')
 }
 theme(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))
 $('theme').onclick=()=>{
@@ -80,7 +252,7 @@ $('theme').onclick=()=>{
 }
 $('menu').onclick=()=>$('nav').classList.toggle('open')
 window.onunhandledrejection=e=>{
-  const out=$('modal').open?$('notice'):$('error')
+  const out=$('remote').open?$('remoteError'):$('vault').open?$('vaultError'):$('modal').open?$('notice'):$('error')
   out.textContent=e.reason.message
   clearTimeout(errorTimer)
   errorTimer=setTimeout(()=>out.textContent='',5000)
@@ -90,76 +262,221 @@ $('logout').onclick=async()=>{
   location.replace('/')
 }
 async function api(path,method='GET',data){
-  const headers={'Content-Type':'application/json'}
+  const headers={'Content-Type':'application/json','Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
   if(res.status===401)location.replace('/')
   const result=await res.json()
-  if(!res.ok)throw Error(result.error||res.status)
+  if(!res.ok)throw Object.assign(Error(result.error?.message||result.error||res.status),{status:res.status})
   return result
+}
+function displayRole(bot){
+  if(bot.id==='chief'&&bot.role===catalogs.en.chiefRole)return t('chiefRole')
+  if(bot.id==='engineer'&&bot.role===catalogs.en.engineerRole)return t('engineerRole')
+  return bot.role
+}
+function switcher(shared){
+  return '<select id="workspace" aria-label="Workspace"><option>Personal Workspace</option><option '+(shared?'selected':'')+'>Shared Spaces</option></select>'
+}
+function bindSwitcher(){
+  $('workspace').onchange=e=>e.target.selectedIndex?spaces():load(null)
+  $('vibeActivity').onclick=vibe
+}
+function badge(bot){
+  return '<small class="badge">'+(bot.visibility_scope==='system_wide'?'System-Wide':'Workspace')+'</small>'
+}
+function botQuery(id=$('viewAs')?.value){
+  return id?'?bot_id='+encodeURIComponent(id):''
+}
+async function spaces(id,botId=$('viewAs')?.value){
+  clearTimeout(timer)
+  const v=++version
+  const {spaces:items}=await api('spaces'+botQuery(botId))
+  if(version!==v)return
+  current=items.find(x=>x.id===id)||items[0]
+  room=null
+  last=newest=''
+  hush()
+  closeBrowser()
+  $('avatar').textContent=''
+  $('liveBrowser').hidden=$('vibe').hidden=$('modelBar').hidden=$('voiceBar').hidden=true
+  $('nav').classList.remove('open')
+  $('nav').innerHTML=switcher(true)+'<label>View as<select id="viewAs"><option value="">Human · '+esc(state.user_id)+'</option>'+
+    state.bots.map(b=>'<option value="'+b.id+'" '+(botId===b.id?'selected':'')+'>Bot · '+esc(b.name)+'</option>').join('')+
+    '</select></label><p>SHARED SPACES</p>'+items.map(x=>
+    '<button data-space="'+x.id+'" class="'+(x===current?'selected':'')+'">'+esc(x.name)+'<small>'+esc(x.scope.replace('_',' '))+'</small></button>'
+  ).join('')+'<button id="createSpace">+ New space</button><hr><button id="vibeActivity">Blasto Vibe</button>'
+  bindSwitcher()
+  $('viewAs').onchange=()=>spaces()
+  $('createSpace').hidden=!!botId
+  $('nav').querySelectorAll('[data-space]').forEach(b=>b.onclick=()=>spaces(b.dataset.space))
+  $('createSpace').onclick=()=>editor('New space',input(t('name'),'name','','text','required')+
+    area(t('description'),'description','',2)+'<label>Visibility<select name="scope"><option value="shared">Shared</option><option value="workspace">Workspace</option><option value="system_wide">System-Wide</option></select></label>'+
+    input('Linked project ID (optional)','project_id'),async d=>{
+      const {space}=await api('spaces','POST',d)
+      await spaces(space.id)
+    })
+  $('setupChat').hidden=$('thinking').hidden=$('panel').hidden=true
+  $('title').textContent=current?.name||'Shared Spaces'
+  $('edit').hidden=$('composer').hidden=!current
+  $('draft').value=''
+  $('log').textContent=current?.description||''
+  if(!current){
+    if(botId){$('log').textContent='No spaces visible to this bot.';return}
+    $('log').innerHTML='<p>Create a space to chat with people and bots.</p><button id="firstSpace">New space</button>'
+    $('firstSpace').onclick=$('createSpace').onclick
+    return
+  }
+  $('edit').textContent='Participants ('+current.participants.length+')'
+  $('edit').onclick=()=>participants(current)
+  $('composer').hidden=!current.can_post
+  $('draft').placeholder='Message '+current.name
+  $('send').disabled=true
+  poll(v)
+}
+function participants(space){
+  const path='spaces/'+space.id+'/participants'
+  const admin=!botQuery()&&space.participants.some(p=>p.kind==='human'&&p.id===state.user_id&&p.role==='admin')
+  const eligible=state.bots.filter(b=>space.owner_user_id===state.user_id&&space.workspace_id===state.workspace_id&&
+    !space.participants.some(p=>p.bot_id===b.id)&&(space.scope!=='system_wide'||b.visibility_scope==='system_wide'))
+  const choices=eligible.map(b=>'<option value="'+b.id+'">Bot · '+esc(b.name)+'</option>').join('')
+  const list=space.participants.map(p=>'<div class="row"><span class="badge">'+(p.kind==='bot'?'Bot':'Human')+
+    '</span><div style="flex:1">'+esc(p.display_name)+'<small>'+esc(p.role)+'</small></div>'+
+    (admin&&p.id!==space.owner_user_id?'<button type="button" data-remove="'+esc(p.id)+'">Remove</button>':'')+'</div>').join('')
+  editor('Participants',list+(admin?'<hr><label>Add participant<select name="bot_id"><option value="">Human</option>'+choices+'</select></label>'+
+    input('User ID','user_id')+'<label>'+t('role')+'<select name="role"><option>collaborator</option><option>viewer</option><option>editor</option><option>admin</option></select></label>':''),async d=>{
+    if(!admin)return
+    await api(path,'POST',d.bot_id?{kind:'bot',bot_id:d.bot_id,role:d.role}:{kind:'human',user_id:d.user_id,role:d.role})
+    await spaces(space.id)
+  })
+  $('modal').querySelector('.primary').textContent=admin?'Add participant':'Done'
+  $('modal').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{
+    await api(path+'/'+b.dataset.remove,'DELETE')
+    $('modal').close()
+    await spaces(space.id)
+  })
+}
+async function vibe(){
+  const {entries}=await api('vibe/activity')
+  editor('Blasto Vibe',input('Project ID','project',state.settings.core_project,'text','required pattern="[A-Za-z0-9_\-]+"')+
+    '<label>Post as<select name="bot_id" required>'+state.bots.map(b=>'<option value="'+b.id+'" '+(current?.id===b.id?'selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select></label>'+
+    area('Activity','message','',3)+input('Item reference','target_ref')+
+    '<label><input type="checkbox" name="marked"> Mark item</label>'+input('Mark label','mark_label')+
+    input('Blasto Vibe server (optional)','vibe_url','','url')+
+    '<p>RECENT ACTIVITY</p>'+entries.slice(0,5).map(x=>'<div><small>'+esc(x.project_id)+' · '+esc(x.author.name)+'</small>'+
+      (x.marked?'<span class="badge">'+esc(x.mark_label||'Marked')+'</span> ':'')+esc(x.message)+'</div>').join(''),async d=>{
+      const {project,marked,vibe_url,...data}=d
+      const result=await api('vibe/projects/'+project+'/activity','POST',{...data,marked:!!marked,vibe_url:vibe_url||undefined})
+      $('error').textContent=result.forwarded?'Posted to Blasto Vibe':'Saved locally · Not forwarded'
+      setTimeout(()=>$('error').textContent='',4500)
+    })
+  $('modal').querySelector('.primary').textContent='Post activity'
 }
 async function load(id=current?.id){
   try { state=await api('state') }
   catch(error){
-    $('nav').innerHTML='<button id="recover">System Health &amp; Recovery</button><div id="health" class="stack"></div>'
-    $('recover').onclick=()=>health($('health'))
-    await health($('health'))
+    applyLanguage(document.documentElement.lang)
+    $('nav').innerHTML='<button id="recover">'+t('systemRecovery')+'</button><div id="recoveryPanel" class="stack"></div>'
+    $('recover').onclick=()=>recoveryPanel($('recoveryPanel'))
+    await recoveryPanel($('recoveryPanel'))
     throw error
   }
-  $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
-    '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+  applyLanguage(state.settings.locale)
+  sidebar()
+  badges(state.unread)
+  $('model').innerHTML=options(state.models,$('model').value||'auto')
+  $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
+  select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
+}
+function sidebar(){
+  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
+    '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
+  const all=[...state.bots,...state.rooms]
+  const pinned=all.filter(x=>x.pinned)
+  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
+    ['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
+    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
+  bindSwitcher()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
+  $('openRemote').onclick=()=>openRemote()
+  $('workers').onclick=workers
+  $('vcs').onclick=sourceControl
+  $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
+  $('systemContext').onclick=()=>contextPanel()
+  $('plans').onclick=worksheets
   $('settings').onclick=settings
   $('security').onclick=security
-  $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
-  select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
+  $('health').onclick=health
+  $('nav').querySelectorAll('[data-open]').forEach(b=>{
+    b.classList.toggle('selected',b.dataset.open===current?.id)
+    b.onclick=()=>select(b.dataset.open)
+  })
+  $('nav').querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{
+    const x=all.find(x=>x.id===b.dataset.pin)
+    await api((x.members?'rooms/':'bots/')+x.id,'PUT',{pinned:!x.pinned})
+    await load()
+  })
 }
 function select(id){
   clearTimeout(timer)
   version++
-  last=''
+  last=newest=''
   const changed=current?.id!==id
-  current=[{id:"setup",name:"Setup"},...state.bots,...state.rooms].find(x=>x.id===id)
+  current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
+  $('health').classList.remove('selected')
   $('security').classList.remove('selected')
+  $('workers').classList.remove('selected')
   $('panel').hidden=true
+  closeBrowser()
   $('edit').hidden=$('composer').hidden=!current
-  if(changed)$('draft').value=''
+  $('liveBrowser').hidden=!current||!!room||id==='setup'
+  if(changed){
+    hush()
+    $('draft').value=''
+    $('model').value='auto'
+  }
+  $('modelBar').hidden=false
+  $('voiceBar').hidden=!voice
+  $('avatar').innerHTML=icons(current)
   $('log').textContent=''
   $('thinking').hidden=true
-  $('title').textContent=current?.name||'Build your team'
+  $('title').textContent=current?.name||t('build')
+  $('vibe').hidden=true
   $('setupChat').hidden=true
   $('reply').value=''
   if(id==='setup'){
     $('edit').hidden=$('composer').hidden=true
+    watch(version)
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>Connect Blasto in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('log').innerHTML='<p>'+t('intro')+'</p><button id="start" class="primary">'+t('open')+'</button>'
     $('start').onclick=settings
+    watch(version)
     return
   }
   $('send').disabled=true
-  $('edit').textContent=room?'Edit room':'Bot inspector'
+  modelStatus()
+  $('edit').textContent=room?t('editRoom'):t('inspect')
   $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
-  $('draft').placeholder=room?'Mention @'+(state.bots.find(b=>room.includes(b.id))?.name||'bot')+' or message everyone':'Message '+current.name
+  $('draft').placeholder=room?t('mention',{name:state.bots.find(b=>room.includes(b.id))?.name||'bot'}):t('direct',{name:current.name})
   poll(++version)
 }
 function setupChat(){
-  const {step,messages,replies,revision,complete}=state.onboarding
+  const {step,messages,replies,replyLabels,revision,complete}=state.onboarding
   const form=$('setupChat'),input=$('reply'),log=$('log')
-  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender)+'</b><div>'+esc(m.text)+'</div></div>').join('')
+  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b><div>'+esc(m.text)+'</div></div>').join('')
   form.hidden=complete
   input.type=step==='token'?'password':'text'
-  input.placeholder=step==='token'?'Admin token':'Reply to Setup'
+  input.placeholder=step==='token'?t('token'):t('respond')
   $('replies').replaceChildren()
-  for(const reply of replies){
+  for(const [i,reply] of replies.entries()){
     const button=document.createElement('button')
     button.type='button'
-    button.textContent=reply
+    button.textContent=replyLabels[i]
     button.onclick=()=>{input.value=reply;form.requestSubmit()}
     $('replies').append(button)
   }
@@ -179,22 +496,176 @@ function setupChat(){
     }
   }
 }
-function thread(){return 'threads/'+current.id+'/messages'}
+function thread(){
+  return current.kind==='shared_space'?'spaces/'+current.id+'/messages'+botQuery():'threads/'+current.id+'/messages'
+}
+function modelStatus(){
+  const model=$('model').value,spoken=$('voiceModel').value
+  const active=model==='auto'?(room?state.models[0]:current.active_model):state.models.find(m=>m.model===model)
+  $('modelInfo').textContent=(model==='auto'?t('autoRouted'):t('active'))+info(active)
+  $('voiceInfo').textContent=t('voice')+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
+}
+$('model').onchange=$('voiceModel').onchange=modelStatus
+const turn=()=>({model:$('model').value,...(voice&&{mode:'voice',voice_model:$('voiceModel').value})})
+const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
+if(!Recognition){
+  $('mic').disabled=true
+}
+$('aloudLabel').hidden=!window.speechSynthesis
+function hush(){
+  if(listening){
+    listening.onend=listening.onerror=null
+    listening.abort()
+    listening=null
+    $('mic').textContent='🎤 Speak'
+  }
+  window.speechSynthesis?.cancel()
+}
+$('voice').onclick=()=>{
+  voice=!voice
+  hush()
+  $('voiceBar').hidden=!voice
+  $('voice').setAttribute('aria-pressed',voice)
+  $('voice').classList.toggle('selected',voice)
+}
+$('mic').onclick=()=>{
+  if(listening)return listening.stop()
+  hush()
+  let heard=false
+  listening=new Recognition()
+  listening.lang=locales[document.documentElement.lang]
+  listening.interimResults=true
+  listening.onresult=e=>{
+    heard=true
+    $('draft').value=[...e.results].map(r=>r[0].transcript).join(' ')
+  }
+  listening.onerror=e=>{
+    heard=false
+    if(e.error!=='no-speech')Promise.reject(Error(t('speechInput')+e.error))
+  }
+  listening.onend=()=>{
+    listening=null
+    $('mic').textContent='🎤 Speak'
+    if(heard&&!$('send').disabled)$('composer').requestSubmit()
+  }
+  $('mic').textContent=t('stop')
+  listening.start()
+}
+function speak(messages){
+  if(!voice||!$('aloud').checked||!window.speechSynthesis)return
+  for(const m of messages)if(m.sender_type==='bot'&&!m.to){
+    const utterance=new SpeechSynthesisUtterance(m.text)
+    utterance.lang=locales[document.documentElement.lang]
+    speechSynthesis.speak(utterance)
+  }
+}
+function bubble(m,replies=true){
+  const stamp=m.created_at?'<small>'+esc(formatDateTime(m.created_at))+'</small>':''
+  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+stamp+'</div>'
+  if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+stamp+'</div>'
+  const bot=m.sender_type==='bot'&&state.bots.find(b=>m.bot_id?b.id===m.bot_id:b.name===m.sender)
+  const c=bot&&bot.icon.bubble
+  const colors=c?' style="'+['light','dark'].map(k=>'--'+k+':'+c[k].background+';--'+k+'-edge:'+c[k].border+';--'+k+'-name:'+c[k].accent).join(';')+'"':''
+  const label=m.sender_type==='user'?t('you'):m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
+  const details=[m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
+  const n=m.reply_count
+  return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
+    stamp+(details?'<small>'+esc(details)+'</small>':'')+
+    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
+}
+$('log').onclick=e=>{
+  const button=e.target.closest('[data-reply]')
+  if(button)openThread(button.dataset.reply)
+}
+function openThread(id){
+  closeBrowser()
+  const panel=$('panel'),path=thread()
+  panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button aria-label="Close">×</button></div><div></div>'+
+    '<div class="thinking" hidden>'+t('thinking')+'</div><form><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
+    '<button class="primary">'+t('respondThread')+'</button></form></div>'
+  panel.hidden=false
+  const root=panel.firstChild
+  const [,log,busy,form]=root.children
+  const [text,send]=form.children
+  const open=()=>panel.firstChild===root&&!panel.hidden
+  let wait,seen
+  root.querySelector('button').onclick=()=>panel.hidden=true
+  async function refresh(){
+    if(!open())return
+    try{
+      const [{parent,messages,thinking},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
+      if(!open())return
+      viewed(unread,id)
+      busy.hidden=!thinking
+      send.disabled=thinking
+      const key=messages.at(-1)?.id||'empty'
+      if(key===seen)return
+      seen=key
+      log.innerHTML=[parent,...messages].map(m=>bubble(m,false)).join('')
+      questionForms(log,messages,async answer=>{
+        if(send.disabled)return
+        await api(path,'POST',{answer,parent_id:id,...turn()})
+        await refresh()
+      },1)
+      form.scrollIntoView({block:'nearest'})
+    }finally{
+      clearTimeout(wait)
+      if(open())wait=setTimeout(refresh,busy.hidden?6000:1500)
+    }
+  }
+  text.onkeydown=e=>{
+    if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+      e.preventDefault()
+      if(!send.disabled)form.requestSubmit()
+    }
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const value=text.value.trim()
+    if(!value||send.disabled)return
+    send.disabled=true
+    try{
+      await api(path,'POST',{text:value,parent_id:id,...turn()})
+      text.value=''
+    }finally{
+      send.disabled=false
+      refresh()
+    }
+  }
+  refresh()
+}
 async function poll(v){
   try{
-    const {messages,thinking}=await api(thread())
+    const [{messages,thinking,vibe},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
+    if(current.kind==='shared_space'){
+      badges(unread)
+    }else{
+      viewed(unread)
+      $('vibe').hidden=false
+      $('pick').textContent=vibe?'Vibe · '+vibe.project.name:'Link Vibe project'
+      $('pick').disabled=$('createVibe').disabled=thinking
+      $('context').textContent=vibe?vibe.subprojects.length+' subprojects · '+vibe.entries.length+' recent events':''
+      $('pick').onclick=()=>pickProject(current.id,vibe?.project.id)
+      $('createVibe').onclick=()=>createInVibe(current.id,vibe?.project)
+    }
     $('thinking').hidden=!thinking
-    $('send').disabled=thinking
-    const key=messages.at(-1)?.id||'empty'
+    $('send').disabled=current.kind==='shared_space'?!current.can_post:thinking
+    const tail=messages.at(-1)?.id||'empty'
+    const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
     if(last===key)return
+    if(last)speak(messages.slice(messages.findIndex(m=>m.id===newest)+1))
     last=key
-    $('log').innerHTML=messages.map(m=>{
-      if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
-      const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
-      return '<div class="bubble '+(m.to?'handoff':m.sender_type)+'"><b>'+label+'</b><div>'+esc(m.text)+'</div></div>'
-    }).join('')||'<p>'+(room?'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
-    $('log').scrollTop=$('log').scrollHeight
+    $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
+      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+t('members')+' · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||displayRole(current)||''))+'</p>'
+    questionForms($('log'),messages,async answer=>{
+      if($('send').disabled)return
+      await api(thread(),'POST',{answer,...turn()})
+      if(v===version){clearTimeout(timer);poll(v)}
+    })
+    // A new reply count alone should not move the reader.
+    if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
+    newest=tail
   }finally{
     if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
   }
@@ -213,7 +684,7 @@ $('composer').onsubmit=async e=>{
   clearTimeout(timer)
   $('send').disabled=true
   try{
-    await api(thread(),'POST',{text})
+    await api(thread(),'POST',current.kind==='shared_space'?{content:text}:{text,...turn()})
     if(v===version)$('draft').value=''
   }finally{if(v===version)poll(v)}
 }
@@ -226,13 +697,13 @@ function area(label,key,value,rows=5){
 function editor(title,fields,submit,remove,panel=false){
   $('nav').classList.remove('open')
   const el=$(panel?'panel':'modal')
-  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="Close">×</button></div>'+fields+
-    '<div class="row"><button class="primary">Save</button>'+(remove?'<button type="button">Delete</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
+  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="'+t('close')+'">×</button></div>'+fields+
+    '<div class="row"><button class="primary">'+t('save')+'</button>'+(remove?'<button type="button">'+t('delete')+'</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
   const close=()=>panel?el.hidden=true:el.close()
   const form=el.firstChild
   form.querySelector('button').onclick=close
   if(remove)form.querySelector('button.primary').nextSibling.onclick=async()=>{
-    if(confirm('Delete this item?')){await remove();close()}
+    if(confirm(t('confirmDelete'))){await remove();close()}
   }
   form.onsubmit=async e=>{
     e.preventDefault()
@@ -240,25 +711,256 @@ function editor(title,fields,submit,remove,panel=false){
     await submit(Object.fromEntries(data),data)
     close()
   }
-  if(panel)el.hidden=false
+  if(panel){closeBrowser();el.hidden=false}
   else el.showModal()
+}
+function closeBrowser(){
+  browserVersion++
+  clearTimeout(browserTimer)
+  clearTimeout(typeTimer)
+  clearTimeout(wheelTimer)
+  browserId=wheel=null
+  typed=''
+  human=false
+  $('browser').hidden=true
+}
+$('closeBrowser').onclick=closeBrowser
+$('liveBrowser').onclick=async()=>{
+  if(!$('browser').hidden)return closeBrowser()
+  const v=++browserVersion
+  const path='bots/'+current.id+'/browser/sessions'
+  $('panel').hidden=true
+  $('frame').hidden=true
+  $('controlStatus').textContent='Connecting…'
+  $('browserNote').textContent=$('actions').textContent=$('snapshot').textContent=$('address').value=''
+  $('browser').hidden=false
+  try{
+    const {sessions}=await api(path)
+    if(v!==browserVersion)return
+    const session=sessions.find(s=>s.status!=='closed')||(await api(path,'POST',{})).session
+    if(v!==browserVersion)return
+    browserId=session.id
+  }catch(e){
+    if(v===browserVersion)closeBrowser()
+    throw e
+  }
+  watchBrowser(v)
+}
+async function watchBrowser(v){
+  clearTimeout(browserTimer)
+  try{
+    const s=await api('browser/sessions/'+browserId+'/stream')
+    if(v===browserVersion)drawBrowser(s)
+  }catch(e){
+    if(v===browserVersion&&e.status===404)closeBrowser()
+    throw e
+  }finally{
+    if(v===browserVersion)browserTimer=setTimeout(()=>watchBrowser(v),1500)
+  }
+}
+function drawBrowser(s){
+  human=s.controller==='human'
+  viewport=s.viewport
+  $('controlStatus').textContent=human?'You have control — AI paused':'AI controlling'
+  $('control').textContent=human?'Hand back to AI':'Take control'
+  if(document.activeElement!==$('address'))$('address').value=s.url
+  $('frame').hidden=!s.frame
+  if(s.frame&&$('frame').src!==s.frame)$('frame').src=s.frame
+  $('frame').classList.toggle('human',human)
+  $('browserNote').textContent=(s.title?s.title+' · ':'')+(s.backend==='local'?'Simulated session, no live browser connected':human?'Click, type or scroll in the viewport':'Take control to use the viewport')
+  $('actions').innerHTML=s.actions.slice(-20).reverse().map(a=>'<small><span class="badge">'+(a.actor==='human'?'You':'AI')+'</span> '+esc(a.action)+' '+esc(a.detail)+'</small>').join('')||'<small>No actions yet</small>'
+}
+// Requests run in order so typing, clicks and handback cannot overtake each other.
+function send(sub,data){
+  const id=browserId
+  const run=queue.then(async()=>{
+    if(!id)return
+    const result=await api('browser/sessions/'+id+'/'+sub,'POST',data)
+    if(id===browserId)watchBrowser(++browserVersion)
+    return result
+  })
+  queue=run.catch(()=>{})
+  return run.then(x=>x)
+}
+const act=data=>send('action',{actor:'human',...data})
+function flushTyped(){
+  clearTimeout(typeTimer)
+  if(typed)act({action:'type',text:typed})
+  typed=''
+}
+$('control').onclick=()=>{
+  flushTyped()
+  send('control',{controller:human?'ai':'human'})
+}
+$('browser').querySelectorAll('[data-browser]').forEach(b=>b.onclick=()=>act({action:b.dataset.browser}))
+$('addressBar').onsubmit=e=>{
+  e.preventDefault()
+  act({action:'navigate',url:$('address').value})
+  $('address').blur()
+}
+$('quickAction').onsubmit=async e=>{
+  e.preventDefault()
+  const id=browserId,value=$('quickValue').value
+  const [x,y]=value.split(',').map(n=>n.trim()?Number(n):NaN)
+  // The server reads only the fields its action needs.
+  const done=await act({action:$('quick').value,url:value,text:value,key:value,x,y,dy:Number(value)||400})
+  if(id===browserId)$('snapshot').textContent=done?.result?.dom||''
+}
+$('endBrowser').onclick=async()=>{
+  const id=browserId
+  if(!id)return
+  await api('browser/sessions/'+id,'DELETE')
+  if(id===browserId)closeBrowser()
+}
+$('frame').onclick=e=>{
+  if(!human)return
+  const box=$('frame').getBoundingClientRect()
+  flushTyped()
+  act({action:'click',x:Math.round(e.offsetX/box.width*viewport.width),y:Math.round(e.offsetY/box.height*viewport.height)})
+}
+$('frame').onwheel=e=>{
+  if(!human)return
+  e.preventDefault()
+  wheel={dx:(wheel?.dx||0)+e.deltaX,dy:(wheel?.dy||0)+e.deltaY}
+  clearTimeout(wheelTimer)
+  wheelTimer=setTimeout(()=>{act({action:'scroll',...wheel});wheel=null},150)
+}
+$('frame').onkeydown=e=>{
+  // Tab keeps moving focus so keyboard users can leave the viewport.
+  if(!human||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return
+  if(e.key.length===1){
+    typed+=e.key
+    clearTimeout(typeTimer)
+    typeTimer=setTimeout(flushTyped,250)
+  }else if(/^(Enter|Backspace|Delete|Escape|Home|End|Page(Up|Down)|Arrow(Up|Down|Left|Right))$/.test(e.key)){
+    flushTyped()
+    act({action:'key',key:e.key})
+  }else return
+  e.preventDefault()
+}
+async function workers(){
+  select(null)
+  const v=version
+  $('title').textContent=t('workers')
+  $('workers').classList.add('selected')
+  $('log').innerHTML='<p>Loading…</p>'
+  const {workers,summary,message}=await api('workers').catch(e=>{
+    if(v===version)$('log').innerHTML='<p>Could not load workers.</p>'
+    throw e
+  })
+  if(v!==version)return
+  const badge=(text,warn)=>'<span class="badge'+(warn?' warn':'')+'">'+esc(text)+'</span>'
+  const gb=(free,total)=>(free??'?')+' GB free of '+(total??'?')+' GB'
+  const uptime=s=>s===null?'unknown':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
+  $('log').innerHTML='<div id="fleet" class="row wrap">'+badge(summary.total_workers+' workers')+badge(summary.online+' online')+
+    badge(summary.browser_capable+' browser-capable')+badge(summary.low_disk_warnings+' low disk',summary.low_disk_warnings)+'</div>'+
+    (workers.map(w=>'<div class="card'+(w.low_disk?' low':'')+'"><div class="row wrap"><h2>'+esc(w.name)+'</h2>'+badge(w.status,w.status==='offline')+(w.low_disk?badge('Low disk',true):'')+'</div>'+
+      '<small>Disk · '+gb(w.disk_free_gb,w.disk_total_gb)+(w.disk_free_pct===null?'':' ('+w.disk_free_pct+'% free)')+'</small>'+
+      (w.disk_free_pct===null?'':'<div class="diskBar"><div style="width:'+Math.min(100,Math.max(0,100-w.disk_free_pct))+'%"></div></div>')+
+      '<small>RAM · '+gb(w.ram_free_gb,w.ram_total_gb)+'</small>'+
+      '<small>CPU · '+(w.cpu_count??'?')+' cores · load '+(w.load_avg.join(' ')||'unknown')+' · up '+uptime(w.uptime_s)+'</small>'+
+      '<small>'+esc([w.os,w.arch].filter(Boolean).join(' / ')||'Unknown OS')+' · '+w.active_workspaces+' workspaces · '+w.active_browser_sessions+' browser sessions</small>'+
+      '<div class="row wrap">'+[...w.toolchains,...w.capabilities].map(x=>badge(x)).join('')+'</div></div>').join('')||'<p>'+esc(message)+'</p>')
+}
+async function readIcon(file){
+  if(file.size>262144)throw Error('Choose an image up to 256 KB')
+  const src=await new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve(reader.result)
+    reader.onerror=()=>reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+  // The server reads colors from SVG source.
+  if(file.type==='image/svg+xml')return {src}
+  const img=new Image()
+  img.src=src
+  await img.decode()
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=32
+  const context=canvas.getContext('2d')
+  context.drawImage(img,0,0,32,32)
+  const data=context.getImageData(0,0,32,32).data,buckets={}
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]<128)continue
+    const rgb=[data[i],data[i+1],data[i+2]]
+    // Favor vivid pixels over white, black and gray backgrounds.
+    const weight=1+(Math.max(...rgb)-Math.min(...rgb))/16
+    const bucket=buckets[rgb.map(c=>c>>5)]??=[0,0,0,0]
+    bucket[0]+=weight
+    rgb.forEach((c,j)=>bucket[j+1]+=c*weight)
+  }
+  const best=Object.values(buckets).sort((a,b)=>b[0]-a[0])[0]
+  return {src,color:best&&'#'+best.slice(1).map(c=>Math.round(c/best[0]).toString(16).padStart(2,'0')).join('')}
 }
 function inspect(bot={}){
   const r=bot.routing||{}
   const path='bots/'+bot.id
-  editor(bot.id?'Bot inspector':'New bot',input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
-    area('System instructions · Markdown','system_instructions',bot.system_instructions)+
-    '<label>Difficulty<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option '+(x===r.difficulty?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'+
-    input('Provider','provider',r.provider)+input('Model hint','model',r.model),async d=>{
+  let newIcon
+  editor(bot.id?t('inspect'):t('newBot'),'<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
+    '<label>Upload icon · up to 256 KB<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>'+
+    '<div class="row"><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
+    (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
+    area(t('instructions'),'system_instructions',bot.system_instructions)+
+    '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
+    input(t('provider'),'provider',r.provider)+input(t('model'),'model',r.model),async d=>{
       const {name,role,system_instructions,...routing}=d
-      const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing})
+      const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
+  async function setIcon(data){
+    let icon
+    if(bot.id){
+      const saved=await api(path+'/icon','POST',data)
+      icon=saved.icon
+      Object.assign(state.bots.find(b=>b.id===bot.id),{icon})
+      sidebar()
+      $('avatar').innerHTML=icons(current)
+      last=''
+    }else{
+      icon=await api('icons/generate','POST',data)
+      newIcon=data
+    }
+    $('iconView').src=icon.src
+    $('iconView').hidden=false
+  }
+  $('iconFile').onchange=async e=>{
+    const file=e.target.files[0]
+    if(file)await setIcon(await readIcon(file))
+  }
+  $('iconMake').onclick=async()=>{
+    const prompt=$('iconPrompt').value.trim()
+    if(!prompt)return $('iconPrompt').focus()
+    await setIcon({prompt})
+  }
+  $('iconPrompt').onkeydown=e=>{
+    if(e.key==='Enter'){
+      e.preventDefault()
+      $('iconMake').click()
+    }
+  }
+  if(bot.id)$('iconAuto').onclick=()=>setIcon({})
   if(!bot.id)return
-  $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
+  const system=bot.visibility_scope==='system_wide'
+  $('panel').insertAdjacentHTML('afterbegin','<div class="row">'+badge(bot)+'<button id="scope">'+(system?'Limit to workspace':'Make system-wide')+'</button></div>')
+  $('scope').onclick=async()=>{
+    await api(path+'/scope','PATCH',{visibility_scope:system?'workspace':'system_wide'})
+    await load(bot.id)
+  }
+  $('panel').insertAdjacentHTML('beforeend','<label>Upload icon to object storage<input id="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>')
+  $('icon').onchange=async e=>{
+    const file=e.target.files[0]
+    if(!file)return
+    const reader=new FileReader()
+    reader.onload=async()=>{
+      await api('storage/objects','POST',{kind:'icon',bot_id:bot.id,content_type:file.type,content_base64:reader.result.split(',')[1]})
+      await load(bot.id)
+    }
+    reader.readAsDataURL(file)
+  }
+  $('panel').insertAdjacentHTML('beforeend','<p>'+t('files')+'</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
     const button=document.createElement('button')
-    button.textContent=f.name||'+ Add file'
+    button.textContent=f.name||t('addFile')
     $('files').append(button)
     button.onclick=()=>{
       const url=path+'/files'+(f.id?'/'+f.id:'')
@@ -269,7 +971,7 @@ function inspect(bot={}){
         inspect(current)
         $('panel').firstChild.replaceWith(form)
       }
-      editor('Bot file',input('Filename','name',f.name,'text','required')+area('Content','content',f.content,12),
+      editor(t('botFile'),input(t('filename'),'name',f.name,'text','required')+area(t('content'),'content',f.content,12),
         async d=>{await api(url,f.id?'PUT':'POST',d);await refresh()},
         f.id?async()=>{await api(url,'DELETE');await refresh()}:null)
     }
@@ -277,32 +979,167 @@ function inspect(bot={}){
 }
 function editRoom(x={}){
   const path='rooms/'+x.id
-  editor(x.id?'Edit room':'New room',input('Name','name',x.name,'text','required')+'<small>Members</small>'+
-    state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+esc(b.name)+'</label>').join('')+
-    (!state.bots.length?'<small>Save first, then edit to add starter bots.</small>':''),async(d,data)=>{
-      const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,members:data.getAll('members')})
+  editor(x.id?t('editRoom'):t('newRoom'),input(t('name'),'name',x.name,'text','required')+input(t('description'),'description',x.description)+'<small>'+t('groupBots')+'</small>'+
+    state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+icon(b)+' '+esc(b.name)+'</label>').join('')+
+    (!state.bots.length?'<small>'+t('first')+'</small>':''),async(d,data)=>{
+      const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,description:d.description,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
+}
+async function health(){
+  select(null)
+  const v=version
+  $('health').classList.add('selected')
+  $('title').textContent='Health & storage'
+  $('log').textContent='Checking fleet…'
+  const [h,{snapshots}]=await Promise.all([api('health/status'),api('snapshots')])
+  if(v!==version)return
+  const badge=status=>'<span class="badge" style="color:var(--'+(status==='healthy'?'good':status==='recovering'?'blue':'bad')+')">'+esc(status)+'</span>'
+  const time=value=>value?esc(formatDateTime(value)):'Unknown'
+  $('log').innerHTML='<div class="stack" style="max-width:520px"><div class="row"><h2>Fleet '+badge(h.status)+'</h2><button id="refresh">Refresh</button></div>'+
+    '<small>Last context sync · '+time(h.last_context_sync_at)+' · Core storage · '+esc(h.fleet.storage_backend||'Unknown')+'</small>'+
+    h.workers.map(w=>'<div class="row"><div style="flex:1">'+esc(w.id)+' '+badge(w.status)+'<small>'+esc(w.storage_backend||'Unknown')+' · '+time(w.last_context_sync_at)+'</small></div>'+
+      '<button data-recover="'+esc(w.id)+'" '+(w.status==='recovering'?'disabled':'')+'>Recover</button></div>').join('')+
+    '<hr><h2>Bot storage · '+esc(h.storage_backend)+'</h2><label>Backend for new objects<select id="backend">'+
+    h.capabilities.storage_backends.runtime.map(b=>'<option '+(b===h.storage_backend?'selected':'')+'>'+esc(b)+'</option>').join('')+
+    '</select></label><small>Configure bindings and secrets on the Worker first. Keep earlier backends available for reads.</small>'+
+    '<button id="apply">Save backend</button><hr><div class="row"><h2>Snapshots</h2><button id="backup">Back up now</button></div>'+
+    snapshots.map(s=>'<div class="row"><div style="flex:1">'+time(s.created_at)+'<small>'+esc(s.storage_backend)+' · '+s.size_bytes+' bytes</small></div>'+
+      '<button data-restore="'+esc(s.id)+'">Restore</button></div>').join('')+'</div>'
+  $('refresh').onclick=health
+  function action(button,run){
+    button.onclick=async()=>{
+      button.disabled=true
+      try{await run()}finally{button.disabled=false}
+    }
+  }
+  action($('apply'),async()=>{
+    await api('storage/config','PUT',{backend:$('backend').value})
+    if(v===version)await health()
+  })
+  action($('backup'),async()=>{
+    await api('snapshots','POST',{})
+    if(v===version)await health()
+  })
+  $('log').querySelectorAll('[data-recover]').forEach(b=>action(b,async()=>{
+    await api('health/recover','POST',{worker_id:b.dataset.recover})
+    b.replaceWith('Recovery requested')
+  }))
+  $('log').querySelectorAll('[data-restore]').forEach(b=>action(b,async()=>{
+    if(!confirm('Replace bots, groups and messages with this snapshot?'))return
+    await api('snapshots/'+b.dataset.restore+'/restore','POST',{})
+    await load(null)
+  }))
+}
+async function sourceControl(){
+  $('nav').classList.remove('open')
+  const modal=$('modal')
+  let bindings=await api('vcs/bindings')
+  const options=state.capabilities.vcs_providers.map(p=>
+    '<option value="'+esc(p)+'">'+esc(({github:'GitHub',bitbucket:'Bitbucket',origin:'Origin (Cursor/Grok)'})[p]||p)+'</option>').join('')
+  modal.innerHTML='<form id="source"><div class="row"><h2>'+t('source')+'</h2><button type="button" id="dismiss">Close</button></div>'+
+    '<div class="row"><label>Product<select name="product"><option>bots</option><option>core</option><option>vibe</option><option>blasto</option></select></label>'+
+    '<label>Provider<select name="provider"><option value="">Auto from URL</option>'+options+'</select></label></div>'+
+    input('Repository URL or owner/repo','repo')+
+    '<button hidden disabled></button><div class="row"><button value="save">Save binding</button><button value="clear">Clear binding</button></div>'+
+    '<div class="row"><button value="prs">Pull requests</button><button value="actions">Actions / pipelines</button></div>'+
+    '<details><summary>New pull request</summary>'+input('Title','title')+input('Head branch','head')+input('Base branch','base','main')+
+    area(t('description'),'description','',2)+'<button value="create">Create PR</button></details>'+
+    '<details><summary>Inspect, review or merge</summary>'+input('PR number','number')+
+    '<div class="row"><button value="view">View</button><button value="reviews">Reviews</button><button value="comments">Comments</button></div>'+
+    area('Comment','body','',2)+'<div class="row"><button value="comment">Comment</button><button value="approve">Approve</button></div>'+
+    '<button value="request_changes">Request changes</button>'+
+    '<label>Merge strategy<select name="strategy"><option>merge</option><option>squash</option><option>rebase</option></select></label>'+
+    '<div class="row"><button value="merge-status">Check mergeability</button><button value="merge">Merge…</button></div></details>'+
+    '<details><summary>Manage runs</summary>'+input('Workflow or custom pipeline (optional for Bitbucket)','workflow')+
+    input('Branch or ref','ref','main')+'<button value="trigger">Trigger run</button>'+input('Run ID or pipeline UUID','run')+
+    '<button value="cancel">Cancel run…</button></details><small id="notice"></small><div id="results" aria-live="polite"></div></form>'
+  $('dismiss').onclick=()=>modal.close()
+  const form=$('source'), fields=form.elements, out=$('results')
+  function restore(){
+    const product=fields.product.value, saved=bindings[product]
+    fields.provider.value=saved?.provider||''
+    fields.repo.value=saved?.repo||'blastoinc/'+product
+    fields.number.value=fields.run.value=out.textContent=''
+  }
+  fields.product.onchange=restore
+  restore()
+  const buttons=form.querySelectorAll('button[value]')
+  const notice=form.querySelector('#notice')
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const action=e.submitter?.value
+    if(!action||buttons[0].disabled)return
+    const {product,provider,repo,number,title,head,base,description,body,strategy,workflow,ref,run}=Object.fromEntries(new FormData(form))
+    const target={provider,repo}
+    const get=path=>api('vcs/'+path+'?'+new URLSearchParams(target))
+    const post=(path,data)=>api('vcs/'+path,'POST',{...target,...data})
+    const label=(provider||'auto')+' · '+repo
+    async function submit(){
+      if(action==='save'||action==='clear'){
+        bindings=action==='save'?await post('bindings',{product}):await api('vcs/bindings?product='+product,'DELETE')
+        restore()
+        return action==='save'?'Binding saved':'Binding cleared'
+      }
+      if(action==='prs'||action==='actions')return get(action)
+      if(action==='create')return post('prs',{title,head,base,body:description})
+      if(action==='trigger')return post('actions/trigger',{workflow,ref})
+      if(action==='cancel'){
+        if(!run)throw Error('Enter a run ID')
+        if(confirm('Cancel run '+run+' on '+label+'?'))return post('actions/'+encodeURIComponent(run)+'/cancel')
+        return
+      }
+      if(!/^[1-9]\d*$/.test(number))throw Error('Enter a PR number')
+      const pr='prs/'+number
+      if(action==='view')return get(pr)
+      if(action==='comment')return post(pr+'/comments',{body})
+      if(action==='approve'||action==='request_changes')return post(pr+'/reviews',{event:action})
+      if(action==='merge'){
+        if(confirm('Merge PR #'+number+' on '+label+' using '+strategy+'? Origin may also merge parent PRs.'))return post(pr+'/merge',{method:strategy})
+        return
+      }
+      return get(pr+'/'+action)
+    }
+    buttons.forEach(b=>b.disabled=true)
+    notice.textContent='Working…'
+    out.textContent=''
+    try{
+      const result=await submit()
+      if(result===undefined)return
+      if(action==='merge-status'){
+        out.textContent=(result.mergeable===null?'Unknown':result.mergeable?'Mergeable':'Blocked')+'\n'+JSON.stringify(result.details,null,2)
+        return
+      }
+      out.textContent=Array.isArray(result)?result.map(x=>x.title?'#'+(x.number??x.id)+' · '+x.title:
+        x.uuid||x.status?[x.uuid??x.id,x.name??x.target?.ref_name,x.conclusion??x.status??x.state?.name].join(' · '):
+        x.content?.raw||x.body||JSON.stringify(x)).join('\n')||'No results':
+        typeof result==='string'?result:JSON.stringify(result,null,2)
+    }finally{
+      buttons.forEach(b=>b.disabled=false)
+      notice.textContent=''
+    }
+  }
+  modal.showModal()
 }
 async function security(){
   select(null)
   const v=version
   const s=await api('security')
   if(v!==version)return
-  $('title').textContent='Security'
+  $('title').textContent=t('security')
   $('security').classList.add('selected')
   $('log').innerHTML='<div class="stack" style="max-width:480px"></div>'
   const root=$('log').firstChild
   function section(name,title,fields,enabled){
     const form=document.createElement('form')
-    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">Save</button>'+
-      (enabled?'<button type="button">Disable</button>':'')+'<small></small></div><hr>'
+    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">'+t('save')+'</button>'+
+      (enabled?'<button type="button">'+t('disable')+'</button>':'')+'<small></small></div><hr>'
     const path='security/'+name
     form.onsubmit=async e=>{
       e.preventDefault()
       await api(path,'PUT',Object.fromEntries(new FormData(form)))
       await security()
-      if($('saved'+name))$('saved'+name).textContent='Saved'
+      if($('saved'+name))$('saved'+name).textContent=t('saved')
     }
     form.querySelector('.row small').id='saved'+name
     if(enabled)form.querySelector('button[type=button]').onclick=async()=>{
@@ -311,78 +1148,390 @@ async function security(){
     }
     root.append(form)
   }
-  section('owner','Owner',input('Username','username',s.username,'text','required')+
-    input('Current password','current','','password','autocomplete="current-password" required')+
-    input('New password · leave blank to keep','password','','password','autocomplete="new-password" minlength="8"'))
-  section('github','GitHub'+(s.github?' · enabled':''),
-    '<small>Callback URL<br>'+esc(location.origin)+'/auth/github/callback</small>'+
-    input('Client ID','clientId',s.github?.clientId)+
-    input('Client secret'+(s.github?' · saved':''),'secret','','password','autocomplete="off"')+
-    input('Allowed GitHub username','login',s.github?.login),s.github)
-  section('access','Cloudflare Access'+(s.access?' · enabled':''),
-    input('Team domain','domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
-    input('Application AUD','aud',s.access?.aud)+input('Allowed email','email',s.access?.email,'email'),s.access)
-  root.insertAdjacentHTML('beforeend','<h2>API key</h2><div class="row"><button id="generate">'+
-    (s.apiKey?'Rotate':'Generate')+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>Revoke</button></div><div id="once"></div>')
+  section('owner',t('owner'),input(t('username'),'username',s.username,'text','required')+
+    input(t('recovery'),'email',s.email,'email')+
+    input(t('current'),'current','','password','autocomplete="current-password" required')+
+    input(t('newPassword'),'password','','password','autocomplete="new-password" minlength="8"'))
+  section('github','GitHub'+(s.github?t('enabled'):''),
+    '<small>'+t('callback')+'<br>'+esc(location.origin)+'/auth/github/callback</small>'+
+    input(t('client'),'clientId',s.github?.clientId)+
+    input(t('secret')+(s.github?t('stored'):''),'secret','','password','autocomplete="off"')+
+    input(t('allowed'),'login',s.github?.login),s.github)
+  section('access','Cloudflare Access'+(s.access?t('enabled'):''),
+    input(t('domain'),'domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
+    input(t('aud'),'aud',s.access?.aud)+input(t('email'),'email',s.access?.email,'email'),s.access)
+  root.insertAdjacentHTML('beforeend','<h2>'+t('apiKey')+'</h2><div class="row"><button id="generate">'+
+    (s.apiKey?t('rotate'):t('generate'))+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>'+t('revoke')+'</button></div><div id="once"></div>')
   $('generate').onclick=async e=>{
-    if(!$('revoke').hidden&&!confirm('Replace the existing API key?'))return
+    if(!$('revoke').hidden&&!confirm(t('replace')))return
     e.target.disabled=true
     try{
       const {key}=await api('security/apiKey','POST')
-      root.querySelector('#once').innerHTML=input('Copy now · shown only once','key',key,'text','readonly')
+      root.querySelector('#once').innerHTML=input(t('copy'),'key',key,'text','readonly')
       root.querySelector('#revoke').hidden=false
-      e.target.textContent='Rotate'
+      e.target.textContent=t('rotate')
     }finally{e.target.disabled=false}
   }
   $('revoke').onclick=async()=>{
-    if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
+    if(confirm(t('confirmRevoke'))){await api('security/apiKey','DELETE');await security()}
   }
 }
-async function health(root,notice=''){
+function workspace(title,body){
+  $('nav').classList.remove('open')
+  const modal=$('modal')
+  modal.classList.add('wide')
+  modal.onclose=()=>modal.classList.remove('wide')
+  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" aria-label="Close">×</button></div><small role="alert" id="notice"></small>'+body+'</div>'
+  $('dismiss').onclick=()=>modal.close()
+  if(!modal.open)modal.showModal()
+}
+const contextCategories=['background','interest','preference','convention','project_learning','goal']
+function categorySelect(value,all=false){
+  return '<select name="category" aria-label="Category">'+(all?'<option value="">All categories</option>':'')+
+    contextCategories.map(c=>'<option value="'+c+'" '+(value===c?'selected':'')+'>'+c.replace('_',' ')+'</option>').join('')+'</select>'
+}
+async function contextPanel(q='',category='',notice=''){
+  const path='context/system'
+  const data=await api(path+'?'+new URLSearchParams({q,category}))
+  const entry=e=>'<form class="entry"><div class="row">'+categorySelect(e.category||'preference')+
+    '<label><input name="pinned" type="checkbox" '+(e.pinned?'checked':'')+'> Pin</label></div>'+
+    '<textarea name="content" aria-label="Context" required placeholder="What should Blasto Bots remember?">'+esc(e.content)+'</textarea>'+
+    '<div class="row"><button class="primary">'+(e.id?'Save':'Add entry')+'</button>'+
+    (e.id?'<button type="button">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
+  workspace(t('context'),'<details><summary>Learning and peer settings</summary><form id="peers">'+
+    '<label><input type="checkbox" name="auto_learn" '+(data.auto_learn?'checked':'')+'> Automatically learn from chat and worksheets</label>'+
+    input(t('url'),'core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
+    input('Blasto Bots URL','bots_url',data.peers.bots_url,'url')+
+    '<small>Sync shares all entries, including forgotten records, with the configured Blasto Core and Blasto Vibe servers.</small>'+
+    '<div class="row"><button>Save settings</button><button value="sync">Save and sync</button></div></form></details>'+
+    entry({})+'<form id="filters"><div class="row"><input name="q" placeholder="Search" value="'+esc(q)+'">'+categorySelect(category,true)+
+    '<button>Filter</button></div></form>'+data.entries.map(entry).join('')+(data.entries.length?'':'<small>No matching entries</small>'))
+  $('notice').textContent=notice
+  $('filters').onsubmit=e=>{
+    e.preventDefault()
+    const f=new FormData(e.target)
+    return contextPanel(f.get('q'),f.get('category'))
+  }
+  $('peers').onsubmit=async e=>{
+    e.preventDefault()
+    const f=new FormData(e.target)
+    await api(path+'/settings','PUT',{...Object.fromEntries(f),auto_learn:f.has('auto_learn')})
+    let message='Settings saved'
+    if(e.submitter?.value==='sync'){
+      const result=await api(path+'/sync','POST',{})
+      message='Merged '+result.merged_count+' entries'+(result.failed_peers.length?' · Failed to reach '+result.failed_peers.join(', '):'')
+    }
+    await contextPanel(q,category,message)
+  }
+  document.querySelectorAll('#modal .entry').forEach((form,i)=>{
+    const item=data.entries[i-1],url=item?path+'/'+encodeURIComponent(item.id):path+'/learn'
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      const f=new FormData(form)
+      const entry={...Object.fromEntries(f),pinned:f.has('pinned')}
+      await api(url,item?'PATCH':'POST',item?entry:{entry,explicit:true})
+      await contextPanel(q,category)
+    }
+    if(item)form.querySelector('button[type=button]').onclick=async()=>{
+      if(confirm('Forget this entry across synced services?')){
+        await api(url,'DELETE')
+        await contextPanel(q,category)
+      }
+    }
+  })
+}
+
+function questionForms(log,messages,submit,offset=0){
+  for(let i=messages.findLastIndex(m=>m.sender_type==='user')+1;i<messages.length;i++){
+    const q=messages[i].human_question
+    if(!q)continue
+    const form=document.createElement('form')
+    form.innerHTML=choices(q)+'<button class="primary">'+t('respondThread')+'</button>'
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      await submit(readChoice(form,q))
+    }
+    log.children[i+offset].append(form)
+  }
+}
+function choices(q,a={}){
+  const value=a.value??q.default_value
+  const options=q.options||[]
+  const selected=v=>value===undefined?options.some(o=>o.value===v&&o.recommended):[].concat(value).includes(v)
+  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' — '+esc(o.description):'')
+  let body=input('Answer','value',value)
+  if(q.input_type==='select')body='<select name="value" aria-label="Answer"><option value="">Choose…</option>'+
+    options.map(o=>'<option value="'+esc(o.value)+'" '+(selected(o.value)?'selected':'')+'>'+label(o)+'</option>').join('')+'</select>'
+  if(q.input_type==='multiselect')body=options.map(o=>'<label><input type="checkbox" name="value" value="'+esc(o.value)+'" '+
+    (selected(o.value)?'checked':'')+'> '+label(o)+'</label>').join('')
+  return body+(q.allow_custom?input('Custom answer','custom',a.custom):'')+input('Note (optional)','note',a.note)
+}
+function readChoice(el,q){
+  const values=Array.from(el.querySelectorAll('[name=value]')).filter(x=>x.type!=='checkbox'||x.checked).map(x=>x.value)
+  return {selected:q.input_type==='multiselect'?values:values[0],custom:el.querySelector('[name=custom]')?.value,note:el.querySelector('[name=note]').value}
+}
+async function worksheets(){
+  const {worksheets:list}=await api('worksheets')
+  workspace(t('plans'),'<form id="createSheet">'+input('Goal','goal','','text','required')+
+    '<button class="primary">Create worksheet</button></form>'+list.map(w=>'<button class="sheet">'+esc(w.title)+' · '+esc(w.status)+'</button>').join(''))
+  $('createSheet').onsubmit=async e=>{
+    e.preventDefault()
+    showSheet((await api('worksheets','POST',{goal:new FormData(e.target).get('goal')})).worksheet)
+  }
+  document.querySelectorAll('.sheet').forEach((b,i)=>b.onclick=async()=>showSheet((await api('worksheets/'+list[i].id)).worksheet))
+}
+function showSheet(w){
+  const path='worksheets/'+w.id
+  const questions=w.sections.flatMap(s=>s.questions)
+  workspace(w.title,'<small>'+esc(w.summary)+' · '+esc(w.status)+'</small><div class="row jumps"><button id="back">All worksheets</button>'+
+    w.sections.map(s=>'<button class="jump">'+esc(s.title)+'</button>').join('')+'</div>'+
+    '<label id="count" for="progress"></label><progress id="progress" max="'+questions.length+'"></progress><form id="decisions">'+
+    w.sections.map(s=>'<h3>'+esc(s.title)+'</h3>'+esc(s.summary)+s.questions.map(q=>
+      '<fieldset class="stack"><legend>'+esc(q.prompt)+'</legend>'+esc(q.note)+choices(q,w.answers[q.id])+'</fieldset>').join('')).join('')+
+    '<div class="row jumps"><button value="save">Save draft</button><button value="export">Export Markdown</button>'+
+    '<button class="primary" value="submit">Submit &amp; Apply Decisions</button></div></form>')
+  $('back').onclick=worksheets
+  const form=$('decisions')
+  document.querySelectorAll('.jump').forEach((b,i)=>b.onclick=()=>form.querySelectorAll('h3')[i].scrollIntoView())
+  const answers=()=>Object.fromEntries(Array.from(form.querySelectorAll('fieldset'),(el,i)=>[questions[i].id,readChoice(el,questions[i])]))
+  form.oninput=()=>{
+    const n=Object.values(answers()).filter(a=>a.selected?.length||a.custom?.trim()).length
+    $('count').textContent=n+' of '+questions.length+' answered'
+    $('progress').value=n
+  }
+  form.oninput()
+  let initial=JSON.stringify(answers())
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const action=e.submitter?.value,data={answers:answers()}
+    if(action==='export'){
+      if(initial!==JSON.stringify(data.answers)){
+        await api(path,'PATCH',data)
+        initial=JSON.stringify(data.answers)
+      }
+      const {markdown}=await api(path+'?format=markdown')
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(new Blob([markdown],{type:'text/markdown'}))
+      link.download='blasto-plan.md'
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+      return
+    }
+    const apply=action==='submit'
+    showSheet((await api(path+(apply?'/submit':''),apply?'POST':'PATCH',data)).worksheet)
+    $('modal').scrollTop=0
+    $('notice').textContent=apply?'Decisions submitted':'Draft saved'
+  }
+}
+function licensePanel(){
+  const panel=document.createElement('div')
+  panel.className='license stack'
+  panel.innerHTML='<div class="row"><strong>License &amp; Trial</strong><small class="badge" role="status">Checking…</small></div>'+
+    '<small class="details"></small>'+
+    '<form><label>License key<input name="license_key" type="password" autocomplete="off" placeholder="BLASTO-…" required></label>'+
+    '<button>Activate License Key</button></form>'+
+    '<form><label>Email address<input name="email" type="email" autocomplete="email" required></label>'+
+    '<label>Invitation code<input name="code" autocomplete="off" required></label><button>Redeem Code</button></form>'+
+    '<small role="alert"></small>'
+  $('modal').append(panel)
+  const badge=panel.querySelector('.badge'),notice=panel.querySelector('[role=alert]')
+  function show(s){
+    badge.textContent=s.mode==='self_hosted'?'Self-hosted':[(s.plan||'').replaceAll('_',' '),s.status].filter(Boolean).join(' · ')
+    badge.style.color=s.valid?'var(--good)':'var(--bad)'
+    panel.querySelector('.details').textContent=[
+      s.trial_days_remaining!=null?s.trial_days_remaining+' trial days left':'',
+      s.expires_at?'Expires '+formatDateTime(s.expires_at):'',
+      s.mode==='grace'?'Offline grace until '+formatDateTime(s.grace_until):''
+    ].filter(Boolean).join(' · ')
+  }
+  const buttons=panel.querySelectorAll('button')
+  async function run(action,form){
+    buttons.forEach(b=>b.disabled=true)
+    notice.textContent=''
+    try{
+      show(await api('license/'+action,form?'POST':'GET',form?Object.fromEntries(new FormData(form)):undefined))
+      if(form){form.reset();notice.textContent='License activated.'}
+    }catch(e){
+      if(!form)badge.textContent='Unavailable'
+      notice.textContent=e.message
+    }finally{buttons.forEach(b=>b.disabled=false)}
+  }
+  panel.querySelectorAll('form').forEach((form,i)=>form.onsubmit=e=>{
+    e.preventDefault()
+    run(i?'redeem':'activate',form)
+  })
+  run('status')
+}
+async function pickProject(id,linked){
+  const {projects}=await api('vibe/projects')
+  if(current?.id!==id)return
+  editor('Vibe project','<label>Share future messages and bot replies with<select name="project_id"><option value="">No project</option>'+
+    projects.map(p=>'<option value="'+esc(p.id)+'" '+(linked===p.id?'selected':'')+'>'+
+      esc((p.parent_id?(projects.find(x=>x.id===p.parent_id)?.name||'Subproject')+' / ':'')+p.name)+'</option>').join('')+
+    '</select></label><small>Save to refresh project context.</small>',async d=>{
+      await api('threads/'+id+'/link-vibe','POST',{project_id:d.project_id||null})
+      if(current?.id===id)select(id)
+    })
+}
+function createInVibe(id,project){
+  editor('Create in Vibe','<label>Type<select name="type">'+
+    (project?'<option value="create_task">Task</option><option value="create_artifact">Artifact</option><option value="create_subproject">Subproject</option>':'')+
+    '<option value="project">New project</option></select></label>'+
+    (project?'<small>Linked to '+esc(project.name)+'</small>':'')+
+    input(t('name'),'name','','text','required')+area('Details','description',$('draft').value),async d=>{
+      if(d.type==='project')await api('vibe/projects','POST',{name:d.name,description:d.description})
+      else{
+        await api('vibe/projects/'+encodeURIComponent(project.id)+'/actions','POST',{...d,content:d.description})
+        await api('vibe/context/sync','POST',{thread_id:id,project_id:project.id})
+      }
+      if(current?.id===id)select(id)
+    })
+}
+async function storage(){
+  const {config}=await api('storage/config')
+  const schema=${JSON.stringify(fields)}
+  const sections=Object.keys(schema)
+  function read(){
+    return Object.fromEntries(sections.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
+      [...$(k+'Fields').querySelectorAll('input')].filter(el=>el.value).map(el=>[el.name,el.value]))}]))
+  }
+  editor(t('storageSetup'),'<small>Use binding and environment variable names only. Saving does not migrate data.</small>'+
+    sections.map(k=>'<label>'+(k==='database'?'Database':'Object storage')+'<select id="'+k+'">'+
+      Object.keys(schema[k]).map(p=>'<option>'+p+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
+    '<button type="button" id="validate">Test configuration</button><small id="checks"></small>',async()=>{
+      await api('storage/config','PUT',read())
+    })
+  for(const k of sections){
+    $(k).value=config[k].provider
+    $(k).onchange=()=>{
+      $('checks').textContent=''
+      $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k][name])).join('')
+    }
+    $(k).onchange()
+  }
+  $('validate').onclick=async()=>{
+    const {ok,checks}=await api('storage/test','POST',read())
+    $('checks').textContent=ok?'Valid configuration. No network calls made.':checks.filter(c=>!c.ok).map(c=>c.field+' · '+c.message).join(' · ')
+  }
+}
+function delivery(result){
+  return {sent:'Accepted by Cloudflare',outbox:'Saved to dev outbox only',failed:'Delivery failed'}[result.delivery]
+}
+function emailTest(refresh){
+  $('mailTest').onclick=async()=>{
+    const result=await api('email/test','POST',{})
+    await refresh(result)
+    $('notice').textContent=delivery(result)
+  }
+}
+const testButton='<button type="button" id="mailTest">Send test email</button>'
+async function walkthrough(update){
+  const path='setup/walkthrough'
+  const w=await (update?api(path+'/progress','POST',update):api(path))
+  state.walkthrough_dismissed=w.dismissed
+  $('walk').textContent=t('walkthrough')
+  const modal=$('modal')
+  $('nav').classList.remove('open')
+  modal.innerHTML='<section class="stack"><h2>'+t('walkthrough')+'</h2>'+
+    '<div class="checklist">'+w.steps.map((step,i)=>'<span>'+ (i+1)+'. '+esc(step.label)+'</span><small class="'+esc(step.status)+'">'+esc(step.status)+'</small>').join('')+'</div>'+
+    '<small>Save your email in Security. Configure companion URLs in Worker settings. Pair with the workspace URL and an API key from Security.</small>'+
+    '<label><input type="checkbox" id="paired" '+(w.mobile?'checked':'')+'> I connected my mobile app</label>'+
+    testButton+'<small id="notice" role="status"></small><button id="refresh">Refresh checks</button><button id="dismiss">Dismiss</button></section>'
+  if(!modal.open)modal.showModal()
+  $('paired').onchange=e=>walkthrough({mobile:e.target.checked})
+  $('refresh').onclick=()=>walkthrough()
+  $('dismiss').onclick=async()=>{
+    await api(path+'/progress','POST',{dismissed:true})
+    modal.close()
+    state.walkthrough_dismissed=true
+    $('walk').textContent='Reopen Setup Walkthrough'
+  }
+  emailTest(()=>walkthrough())
+}
+const categories={human_needed:'Human input and Planning Worksheets',bot_activity:'Bot milestones',worker_health:'Worker health and rollout alerts'}
+async function recoveryPanel(root,notice=''){
   try{
     const [h,{snapshots}]=await Promise.all([api('migrations/status'),api('recovery/snapshots')])
     const w=h.watchdog
-    root.innerHTML='<strong>System Health &amp; Recovery</strong>'+
-      '<div>Schema v'+h.schema_version+' · Migrations '+esc(h.migration_status)+'</div>'+
-      '<small>Safe mode '+(h.safe_mode?'on · writes paused. Run migrations to retry.':'off')+
-      ' · Watchdog '+w.crashes+'/'+w.threshold+' crashes in '+w.window_ms/60000+' min</small>'+
-      '<label>Snapshots ('+snapshots.length+')<select aria-label="Snapshot">'+
+    const status={current:t('migrationCurrent'),pending:t('migrationPending'),blocked:t('migrationBlocked')}
+    const labels={'Before migration':t('beforeMigration'),'Before rollback':t('beforeRollback'),'Manual snapshot':t('manualSnapshot')}
+    root.innerHTML='<strong>'+t('systemRecovery')+'</strong>'+
+      '<div>'+t('schemaStatus',{version:h.schema_version,status:status[h.migration_status]})+'</div>'+
+      '<small>'+(h.safe_mode?t('safeOn'):t('safeOff'))+' · '+
+      t('watchdog',{count:w.crashes,limit:w.threshold,minutes:w.window_ms/60000})+'</small>'+
+      '<label>'+t('snapshotCount',{count:snapshots.length})+'<select>'+
       snapshots.map(x=>'<option value="'+esc(x.id)+'" '+(x.is_last_known_good?'selected':'')+'>'+
-        (x.is_last_known_good?'Last good · ':'')+esc(x.label)+' · v'+x.schema_version+' · '+
-        esc(new Date(x.created_at).toLocaleString())+'</option>').join('')+'</select></label>'+
-      '<div class="row" style="flex-wrap:wrap"><button type="button" data-action="recovery/snapshots">Create Snapshot</button>'+
-      '<button type="button" data-action="migrations/run">Run Migrations</button>'+
-      '<button type="button" data-action="recovery/rollback" '+(snapshots.length?'':'disabled')+'>Rollback</button></div>'+
+        (x.is_last_known_good?t('lastGood')+' · ':'')+esc(Object.hasOwn(labels,x.label)?labels[x.label]:x.label)+' · v'+x.schema_version+' · '+
+        esc(formatDateTime(x.created_at))+'</option>').join('')+'</select></label>'+
+      '<div class="row" style="flex-wrap:wrap"><button type="button" data-action="recovery/snapshots">'+t('createSnapshot')+'</button>'+
+      '<button type="button" data-action="migrations/run">'+t('runMigrations')+'</button>'+
+      '<button type="button" data-action="recovery/rollback" '+(snapshots.length?'':'disabled')+'>'+t('rollback')+'</button></div>'+
       '<small role="status">'+esc(notice)+'</small>'
     root.querySelectorAll('button').forEach(button=>button.onclick=async()=>{
       const path=button.dataset.action
       const rollback=path==='recovery/rollback'
-      if(rollback&&!confirm('Replace bots, rooms, settings and setup with this snapshot? Chat history stays unchanged.'))return
+      if(rollback&&!confirm(t('confirmRollback')))return
       root.querySelectorAll('button').forEach(b=>b.disabled=true)
       try{
         await api(path,'POST',rollback?{snapshot_id:root.querySelector('select').value}:{})
         if(rollback||h.safe_mode&&path==='migrations/run')return location.reload()
-        await health(root,path==='migrations/run'?'Migrations complete.':'Snapshot created.')
-      }catch(error){await health(root,error.message)}
+        await recoveryPanel(root,path==='migrations/run'?t('migrationsDone'):t('snapshotCreated'))
+      }catch(error){await recoveryPanel(root,error.message)}
     })
   }catch(error){root.textContent=error.message}
 }
-function settings(){
+async function settings(){
+  const [mail,prefs]=await Promise.all([api('email/status'),api('notifications/email/preferences')])
+  const controls='<hr><h3>Cloudflare Email Sending</h3><small id="mailState">'+
+    (mail.configured?(mail.tested?'Test accepted':'Configured · test pending'):'Dev outbox only')+' · '+esc(mail.from.email)+'</small>'+
+    testButton+'<small>'+esc(mail.email||'Add your email in Security')+(mail.verified?' · verified':'')+'</small>'+
+    (mail.email&&!mail.verified?'<button type="button" id="resend">Request verification code</button>'+input('Verification code','code')+'<button type="button" id="verify">Verify Email</button>':'')+
+    '<h3>Email Notification Preferences</h3><small>Verify your address to receive notifications. Security and recovery emails are always enabled.</small>'+
+    Object.entries(categories).map(([key,label])=>'<label><input type="checkbox" name="'+key+'" '+(prefs[key]?'checked':'')+'> '+label+'</label>').join('')+
+    '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
+    input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
   const s=state.settings
-  editor('Settings','<div id="health" class="stack" style="border:1px solid var(--line);border-radius:10px;padding:12px">Checking system…</div>'+
-    input('Blasto URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
-    input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
-    input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
-    input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
-    (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
-    '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
-    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto</button>'+
-    '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
-      if(!d.foreman_token)delete d.foreman_token
+  editor(t('settings'),'<div id="recoveryPanel" class="stack">'+t('checkingSystem')+'</div>'+
+    '<button type="button" id="openVault">'+t('vault')+'</button>'+input(t('url'),'core_url',s.core_url,'url',s.url_locked?'disabled':'')+
+    input(t('token')+(s.has_token?t('stored'):'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
+    input(t('vibeUrl'),'vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
+    input(t('vibeToken')+(s.has_vibe_token?t('configuredToken'):''),'vibe_token','','text',s.vibe_token_locked?'disabled':'placeholder="VIBE_API_TOKEN"')+
+    '<button type="button" id="storage">'+t('storageSetup')+'</button>'+
+    input(t('project'),'core_project',s.core_project)+input(t('path'),'core_submit_path',s.core_submit_path)+
+    input(t('hops'),'max_hops',s.max_hops,'number','min="0" required')+input(t('timeout'),'poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
+    '<label>'+t('voiceDefault')+'<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
+    (s.core_url?'<a href="'+esc(s.core_url)+'" target="_blank" rel="noopener noreferrer">'+t('integrations')+'</a>':'')+
+    '<small>'+t('onboarding')+(state.onboarding.complete?t('complete'):t('progress'))+'</small>'+
+    '<button type="button" id="restart">'+t('restart')+'</button><button type="button" id="sync">'+t('sync')+'</button>'+
+    '<button type="button" id="test">'+t('test')+'</button><small id="status">'+t('tests')+'</small>'+controls,async d=>{
+      for(const key of [...Object.keys(categories),'code','recipient'])delete d[key]
+      if(!d.vibe_token)delete d.vibe_token
+      if(!d.core_token)delete d.core_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
-  health($('health'))
+  $('openVault').onclick=openVault
+  $('savePrefs').onclick=async()=>{
+    const updates={}
+    for(const key of Object.keys(categories))updates[key]=$('modal').querySelector('[name="'+key+'"]').checked
+    await api('notifications/email/preferences','PUT',updates)
+    $('prefStatus').textContent='Email preferences saved.'
+  }
+  emailTest(result=>{$('mailState').textContent=delivery(result)})
+  $('invite').onclick=async()=>{
+    $('notice').textContent=delivery(await api('invites','POST',{email:$('modal').querySelector('[name=recipient]').value}))
+  }
+  if($('resend')){
+    $('resend').onclick=async()=>{$('notice').textContent=delivery(await api('auth/verify-email/request','POST',{}))}
+    $('verify').onclick=async()=>{
+      await api('auth/verify-email/confirm','POST',{token:$('modal').querySelector('[name=code]').value})
+      $('notice').textContent='Email verified.'
+      $('verify').disabled=$('resend').disabled=true
+    }
+  }
+  recoveryPanel($('recoveryPanel'))
+  licensePanel()
+  $('storage').onclick=storage
   $('restart').onclick=async()=>{
     await api('onboarding','POST',{action:'restart'})
     $('modal').close()
@@ -390,36 +1539,81 @@ function settings(){
   }
   $('sync').onclick=async()=>{
     await api('onboarding','POST',{action:'sync'})
-    $('status').textContent='Saved configuration synced.'
+    $('status').textContent=t('synced')
   }
   $('test').onclick=async()=>{
     const out=$('status')
-    out.textContent='Testing…'
-    out.textContent=(await api('foreman/test')).status
+    out.textContent=t('testing')
+    out.textContent=(await api('core/test')).status
   }
 }
+$('language').onchange=async e=>{
+  const preferred_language=e.target.value
+  e.target.disabled=true
+  try{
+    await api('settings','PUT',{preferred_language})
+    document.cookie='bots_language='+preferred_language+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+    const onSecurity=$('security')?.classList.contains('selected')
+    await load()
+    if(onSecurity)await security()
+  }catch(error){
+    e.target.value=document.documentElement.lang
+    throw error
+  }finally{e.target.disabled=false}
+}
+const {openRemote,openVault}=(()=>{
+${remoteScript}
+return {openRemote,openVault}
+})()
 load()
 </script></html>`
+}
 
-export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en") {
+  const t = translator(lang)
+  return String.raw`<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
 :root{color-scheme:light dark}
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
-button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
+button,input,select{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
 </style>
+${switcher(lang)}
 <h1>Blasto Bots</h1>
-<h2>${setup?'Setup · Create owner':'Sign in'}</h2>
+<h2>${setup?t('createOwner'):t('login')}</h2>
 <form id="login" method="post">
-<label>Username<input name="username" autocomplete="username" required></label>
-<label>Password${setup?' · at least 8 characters':''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
-<button>${setup?'Create owner':'Sign in'}</button>
+<label>${t("username")}<input name="username" autocomplete="username" required></label>
+${setup?'<label>'+t('recovery')+'<input type="email" name="email" autocomplete="email"></label>':''}
+<label>${t("password")}${setup?t('minimum'):''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
+<button>${setup?t('create'):t('login')}</button>
 </form>
-${github?'<a href="/auth/github/login">Sign in with GitHub</a>':''}
+${github?`<a href="/auth/github/login">${t("github")}</a>`:''}
+${setup?'': `
+<details><summary>${t("forgot")}</summary>
+<form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label><button>${t("requestCode")}</button></form></details>
+<details><summary>${t("reset")}</summary>
+<form method="post" data-action="reset-password"><label>${t("resetCode")}<input name="token" required></label>
+<label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button>${t("reset")}</button></form></details>
+<details><summary>${t("verifyEmail")}</summary>
+<form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label><button>${t("verifyEmail")}</button></form></details>`}
 <p id="notice" role="alert"></p>
 <script>
+document.getElementById('language').onchange=e=>{
+  document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+  location.reload()
+}
+for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
+  e.preventDefault()
+  const action=form.dataset.action
+  const res=await fetch('/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(Object.fromEntries(new FormData(form)))})
+  document.getElementById('notice').textContent=!res.ok?(await res.json()).error:
+    action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
+    action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))}
+  if(res.ok)form.reset()
+}
 document.getElementById('login').onsubmit=async e=>{
   e.preventDefault()
   const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -428,3 +1622,4 @@ document.getElementById('login').onsubmit=async e=>{
   else document.getElementById('notice').textContent=(await res.json()).error
 }
 </script></html>`
+}

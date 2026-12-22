@@ -1,7 +1,9 @@
+import type { Language } from "./i18n/languages.ts"
+import { en, localize, translator } from "./i18n/messages.ts"
 import { foreman, type Settings } from "./foreman.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
-// Blasto name, type, suggested model, credential variable and optional base URL.
+// Blasto Core name, type, suggested model, credential variable and optional base URL.
 const providers = {
   "Workers AI": ["workers_ai", "openai_compatible", llama, "CLOUDFLARE_API_TOKEN"],
   OpenAI: ["openai", "openai_compatible", "gpt-4o-mini", "OPENAI_API_KEY", "https://api.openai.com/v1"],
@@ -17,7 +19,7 @@ type Step = "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endp
 export interface Setup {
   step: Step
   revision: number
-  messages: { sender: string; text: string }[]
+  messages: { sender: string; text: string; instruction?: string }[]
   repo?: string
   policy?: string
   choice?: Choice
@@ -28,19 +30,18 @@ export interface Setup {
 function prompt(x: Setup): [string, string[]] {
   const [, , model, key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
-    case "url": return ["Welcome! What’s your Blasto Control Plane URL?", []]
-    case "token": return ["Enter the Blasto admin token. It stays out of chat history.", []]
-    case "verify": return ["Let’s check your saved Blasto connection.", ["Verify"]]
-    case "repo": return ["Connected. Which primary repository should this project use? Enter owner/repo or keep the current default.", ["Skip"]]
-    case "routing": return ["How should Blasto route work across providers?", ["round_robin", "least_busy", "weighted", "Skip"]]
-    case "provider": return ["Choose an AI provider. Select Grok for xAI or Custom for an OpenAI-compatible endpoint. Never paste provider keys here.", Object.keys(providers)]
+    case "url": return [en.welcome, []]
+    case "token": return [en.askToken, []]
+    case "verify": return [en.verifyConnection, ["Verify"]]
+    case "repo": return [en.askRepo, ["Skip"]]
+    case "routing": return [en.askRouting, ["round_robin", "least_busy", "weighted", "Skip"]]
+    case "provider": return [en.askProvider, Object.keys(providers)]
     case "endpoint": return x.choice === "Workers AI"
-      ? ["Enter your 32-character Cloudflare account ID. Keep your API token on Blasto.", []]
-      : ["Enter the provider base URL as seen from Blasto, without credentials.", base ? [base] : []]
-    case "model": return [(key ? "Set " + key + " on the Blasto machine before running tasks. Keep the key out of chat. " : "") +
-      "Which model should I sync?", model ? [model] : []]
-    case "team": return ["Provider synced. Keep your current team? New teams start with Chief of Staff, Engineer and #general. You can add bots in the sidebar.", ["Finish", "Add provider"]]
-    case "done": return ["Setup complete. Open a bot or #general to start chatting.", []]
+      ? [en.askAccount, []]
+      : [en.askBase, base ? [base] : []]
+    case "model": return [key ? translator("en")("modelKey", { key }) : en.askModel, model ? [model] : []]
+    case "team": return [en.askTeam, ["Finish", "Add provider"]]
+    case "done": return [en.done, []]
   }
 }
 
@@ -57,11 +58,33 @@ export function initial(s: Settings, saved?: Setup): Setup {
   return x
 }
 
-export function view(x: Setup) {
-  return { step: x.step, revision: x.revision, messages: x.messages, replies: prompt(x)[1], complete: x.step === "done" }
+function replyLabel(value: string, lang: Language) {
+  const t = translator(lang)
+  switch (value) {
+    case "round_robin": return t("roundRobin")
+    case "least_busy": return t("leastBusy")
+    case "weighted": return t("weighted")
+    default: return localize(value, lang)
+  }
 }
 
-function requireValue(ok: unknown, message = "Choose one of the suggested replies."): asserts ok {
+export function view(x: Setup, lang: Language = "en") {
+  const [question, replies] = prompt(x)
+  const replyLabels = replies.map(r => replyLabel(r, lang))
+  const messages = x.messages.map(({ sender, text, instruction }) => ({
+    sender,
+    text: sender === "You" ? replyLabel(text, lang) : localize(lang === "es" ? instruction ?? text : text, lang),
+  }))
+  return {
+    step: x.step, revision: x.revision, messages, replies,
+    question: localize(question, lang), input_type: replies.length ? "select" : "text",
+    options: replies.map((value, i) => ({ value, label: replyLabels[i] })),
+    allow_custom: ["repo", "endpoint", "model"].includes(x.step),
+    replyLabels, complete: x.step === "done",
+  }
+}
+
+function requireValue(ok: unknown, message = en.choose): asserts ok {
   if (!ok) throw Error(message)
 }
 
@@ -69,14 +92,14 @@ async function remote<T>(s: Settings, path: string, body?: unknown) {
   try {
     return await foreman<T>(s, path, body, 15000, body ? "PUT" : "GET")
   } catch {
-    throw Error("Blasto request failed. Check Settings, credentials and project, then retry.")
+    throw Error(en.remote)
   }
 }
 
 async function sync(x: Setup, s: Settings) {
-  requireValue(Object.keys(x.providers).length, "Configure a provider first.")
+  requireValue(Object.keys(x.providers).length, en.configure)
   const { config } = await remote<{ config: { providers: Record<string, Provider> } }>(s, "/api/config")
-  requireValue(config?.providers, "Missing Blasto configuration.")
+  requireValue(config?.providers, en.missingConfig)
   for (const [name, p] of Object.entries(x.providers)) {
     const old = config.providers[name]
     config.providers[name] = { ...old, ...p, options: { ...(old && (old.type ?? name) === p.type ? old.options : {}), ...p.options } }
@@ -85,7 +108,7 @@ async function sync(x: Setup, s: Settings) {
   if (x.repo) {
     const data = await remote<{ active_project: string; projects: { id: string; repos: string[] }[] }>(s, "/api/projects")
     const project = data.projects.find(p => p.id === (s.foreman_project || data.active_project))
-    requireValue(project, "Project not found.")
+    requireValue(project, en.noProject)
     await remote(s, "/api/projects/" + encodeURIComponent(project.id), {
       primary_repo: x.repo, repos: [...new Set([...project.repos, x.repo])],
     })
@@ -107,24 +130,26 @@ async function phrase(ai: Ai | undefined, instruction: string) {
   return instruction
 }
 
-export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai) {
+export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en") {
   if (d.action === "sync") return sync(x, s)
   if (d.action === "restart") return initial(s, x)
-  requireValue(d.revision === x.revision, "Setup changed. Reload to resume.")
+  requireValue(d.revision === x.revision, en.changed)
   const value = typeof d.text === "string" ? d.text.trim() : ""
-  const reply = prompt(x)[1].find(r => r.toLowerCase() === value.toLowerCase())
+  const reply = prompt(x)[1].find(r =>
+    r.toLowerCase() === value.toLowerCase() || replyLabel(r, lang).toLowerCase() === value.toLowerCase(),
+  )
   let label = reply
   switch (x.step) {
     case "url":
-      requireValue(validUrl(value), "Enter a valid URL.")
+      requireValue(validUrl(value), en.enterUrl)
       s.foreman_url = value
       x.step = "token"
-      label = "URL saved"
+      label = en.urlSaved
       break
     case "token":
-      requireValue(typeof d.token === "string" && d.token.trim(), "Enter a token.")
+      requireValue(typeof d.token === "string" && d.token.trim(), en.enterToken)
       s.foreman_token = d.token.trim()
-      label = "Token supplied"
+      label = en.supplied
       await remote(s, "/api/state")
       x.step = "repo"
       break
@@ -135,9 +160,9 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
       break
     case "repo":
       if (!reply) {
-        requireValue(/^[\w.-]+\/[\w.-]+$/.test(value) && !value.includes("..") && !value.split("/").includes("."), "Enter owner/repo or Skip.")
+        requireValue(/^[\w.-]+\/[\w.-]+$/.test(value) && !value.includes("..") && !value.split("/").includes("."), en.enterRepo)
         x.repo = value
-        label = "Repository selected"
+        label = en.selectedRepo
       }
       x.step = "routing"
       break
@@ -154,19 +179,19 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
       break
     case "endpoint":
       if (x.choice === "Workers AI") {
-        requireValue(/^[a-f0-9]{32}$/i.test(value), "Enter a Cloudflare account ID.")
+        requireValue(/^[a-f0-9]{32}$/i.test(value), en.enterAccount)
         x.endpoint = "https://api.cloudflare.com/client/v4/accounts/" + value + "/ai/v1"
       } else {
-        requireValue(validUrl(value), "Enter an HTTP(S) base URL without credentials, query or fragment.")
+        requireValue(validUrl(value), en.enterBase)
         x.endpoint = value
       }
-      label = "Endpoint selected"
+      label = en.selectedEndpoint
       x.step = "model"
       break
     case "model": {
       requireValue(
         x.choice && !/^(skip$|finish$|sk-|xai-|ghp_)/i.test(value) && /^[\w@][\w@.:/-]{0,199}$/.test(value),
-        "Enter a model name.",
+        en.enterModel,
       )
       const [name, type, , key] = providers[x.choice]
       const options: Provider["options"] = {}
@@ -174,7 +199,7 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
       if (key && x.endpoint) options.api_key_env = key
       x.providers[name] = { type, model: value, options }
       await sync(x, s)
-      label = "Model selected"
+      label = en.selectedModel
       x.step = "team"
       break
     }
@@ -182,11 +207,14 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
       requireValue(reply && Object.keys(x.providers).length)
       x.step = reply === "Finish" ? "done" : "provider"
       break
-    case "done": throw Error("Setup already complete.")
+    case "done": throw Error(en.already)
   }
   requireValue(label)
   x.revision++
-  x.messages.push({ sender: "You", text: label }, { sender: "Setup", text: await phrase(ai, prompt(x)[0]) })
+  const instruction = prompt(x)[0]
+  const text = await phrase(ai, instruction)
+  // Keep the deterministic instruction for translation when AI adds an English greeting.
+  x.messages.push({ sender: "You", text: label }, { sender: "Setup", text, ...(text !== instruction && { instruction }) })
   return x
 }
 

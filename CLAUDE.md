@@ -1,0 +1,13 @@
+# Blasto Bots
+
+@AGENTS.md
+
+Read [`spec/service.json`](spec/service.json) before making any change; it is the service and cross-repo contract.
+
+Collaboration rules (details in `AGENTS.md`): users are tenant-isolated by default, `system_wide` bot scope is opt-in only, shared spaces label humans and bots with scoped permissions, bot activity and marks in Blasto Vibe are attributed, setup includes an architecture walkthrough, and email uses Cloudflare Email Sending with user preferences.
+
+## Internationalization
+
+- Follow `spec/i18n.json` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
+- Use the shared locale and date/time helpers in `src/i18n` for English and Spanish. Never display raw ISO dates, hardcoded English dates or fixed US clocks.
+- Preserve language negotiation and additive API compatibility. Run `npm test` and require the i18n parity and date/time checks to pass.

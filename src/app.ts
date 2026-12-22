@@ -1,3 +1,5 @@
+import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
+import { en, localize, translator } from "./i18n/messages.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
@@ -27,18 +29,18 @@ interface Work {
 
 const json = Response.json.bind(Response)
 const uuid = () => crypto.randomUUID()
-function check(ok: unknown, message = "Invalid request"): asserts ok {
+function check(ok: unknown, message = en.invalid): asserts ok {
   if (!ok) throw Error(message)
 }
 function field(value: unknown, required = false) {
-  check(typeof value === "string" && (!required || value.trim()), "Missing or invalid text")
+  check(typeof value === "string" && (!required || value.trim()), en.invalidText)
   return required ? value.trim() : value
 }
 function redact(text: string, token = "") {
   return token.length >= 8 ? text.replaceAll(token, "[redacted]") : text
 }
 function errorText(e: unknown, token = "") {
-  return redact(e instanceof Error ? e.message : "Request failed", token)
+  return redact(e instanceof Error ? e.message : en.failed, token)
 }
 
 export class App {
@@ -81,12 +83,14 @@ export class App {
   }
 
   async fetch(req: Request) {
+    const lang = requestLanguage(req, this.db)
+    const t = translator(lang)
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
         /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
-      const missing = () => json({ error: "Not found" }, { status: 404 })
+      const missing = () => json({ error: t("missing") }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
@@ -117,11 +121,13 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, ...summary } = s
           return json({
-            onboarding: view(setup()),
+            onboarding: view(setup(), lang),
             bots,
             rooms,
             settings: {
               ...summary,
+              preferred_language: this.db.get("preferred_language") ?? null,
+              locale: lang,
               has_token: !!foreman_token,
               url_locked: !!this.env.FOREMAN_URL,
               token_locked: !!this.env.FOREMAN_API_TOKEN,
@@ -131,29 +137,32 @@ export class App {
         if (route === "foreman" && id === "test" && !sub) {
           try {
             await foreman(s, "/api/state")
-            return json({ ok: true, status: "Connected" })
+            return json({ ok: true, status: t("connected") })
           } catch (e) {
-            return json({ ok: false, status: errorText(e, s.foreman_token) })
+            return json({ ok: false, status: localize(errorText(e, s.foreman_token), lang) })
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room))
-          return json({ messages: this.messages(id), thinking: !!busy })
+          return json({
+            messages: this.messages(id).map(m => m.sender_type === "system" ? { ...m, text: localize(m.text, lang) } : m),
+            thinking: !!busy,
+          })
         return missing()
       }
 
       if (route === "onboarding" && !id && method === "POST") {
-        check(!this.settingUp, "Setup is busy. Please retry.")
+        check(!this.settingUp, en.busy)
         const x = setup()
         check(!d.action || d.action === "sync" || d.action === "restart")
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
-          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
-          check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, "Wait for active turns")
+          check(!this.env.FOREMAN_API_TOKEN, en.env)
+          check(!Array.from(this.db.list({ prefix: "work/", limit: 1 })).length, en.wait)
         }
         this.settingUp = true
         try {
-          const next = await advance(x, s, d, this.env.AI)
+          const next = await advance(x, s, d, this.env.AI, lang)
           if (next) {
             // Other team edits may have landed during a network call.
             const latest = this.db.get<Team>("team")
@@ -174,42 +183,52 @@ export class App {
       }
 
       if (route === "settings" && !id && method === "PUT") {
-        check(!this.settingUp, "Setup is busy. Please retry.")
+        const language = normalizeLanguage(d.preferred_language ?? d.locale)
+        if ("preferred_language" in d || "locale" in d) {
+          check(language, en.invalidLanguage)
+          // Language changes are independent of jobs and setup in progress.
+          if (Object.keys(d).every(key => key === "preferred_language" || key === "locale")) {
+            this.db.put("preferred_language", language)
+            return json({ ok: true })
+          }
+        }
+        check(!this.settingUp, en.busy)
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
           if (key in d) settings[key] = d[key]
           check(
             Number.isSafeInteger(settings[key]) && settings[key] >= (key === "max_hops" ? 0 : 1),
-            "Invalid limit",
+            en.limit,
           )
         }
-        check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
-        check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
+        check(!settings.foreman_url || validUrl(settings.foreman_url), en.invalidUrl)
+        check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), en.invalidPath)
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
-          check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
+          check(!this.env.FOREMAN_API_TOKEN, en.env)
           if (!d.foreman_token) settings.foreman_token = ""
         }
         check(
           !Array.from(this.db.list({ prefix: "work/", limit: 1 })).length,
-          "Wait for active turns before changing settings",
+          en.waitSettings,
         )
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
           this.db.put("onboarding", initial(updated, x))
+        if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
       }
 
       if (route === "threads" && method === "POST" && sub === "messages" && !fileId && (room || bot)) {
-        check(!busy, "This thread is still thinking")
+        check(!busy, en.threadBusy)
         const text = field(d.text, true)
         const targets = bot ? [bot] : recipients(bots, room!, text)
-        check(targets.length, "Add members to this room first")
+        check(targets.length, en.addMembers)
         const msg = this.add(id, text, "user", "You")
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, en.offline)
         else {
           this.db.put("work/" + id, work)
           const response = save(msg)
@@ -248,10 +267,10 @@ export class App {
           const name = field(d.name ?? bot?.name, true)
           check(
             !/[:@\r\n]/.test(name) && !bots.some((b) => b !== bot && b.name.toLowerCase() === name.toLowerCase()),
-            "Invalid or duplicate bot name",
+            en.duplicate,
           )
           const r = { difficulty: "auto", ...bot?.routing, ...d.routing }
-          check(["auto", "low", "medium", "high"].includes(r.difficulty), "Invalid difficulty")
+          check(["auto", "low", "medium", "high"].includes(r.difficulty), en.invalidDifficulty)
           const next: Bot = {
             id: id || uuid(),
             name,
@@ -261,7 +280,7 @@ export class App {
             routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? "") },
           }
           if (create && d.files !== undefined) {
-            check(Array.isArray(d.files), "Invalid files")
+            check(Array.isArray(d.files), en.invalidFiles)
             next.files = d.files.map((f: Bot["files"][number]) => ({
               id: uuid(),
               name: field(f.name, true),
@@ -280,7 +299,7 @@ export class App {
           const members = d.members ?? room?.members ?? []
           check(
             Array.isArray(members) && members.every((m) => bots.some((b) => b.id === m)),
-            "Invalid room members",
+            en.invalidMembers,
           )
           const next = { id: id || uuid(), name: field(d.name ?? room?.name, true), members }
           if (room) Object.assign(room, next)
@@ -288,11 +307,11 @@ export class App {
           return save(next)
         }
       } else return missing()
-      check(!busy, "Wait for the thread to finish")
+      check(!busy, en.waitThread)
       for (const [key] of this.db.list({ prefix: "msg/" + id + "/" })) this.db.delete(key)
       return save({ ok: true })
     } catch (e) {
-      return json({ error: errorText(e) }, { status: 400 })
+      return json({ error: localize(errorText(e), lang) }, { status: 400 })
     }
   }
 
@@ -309,17 +328,17 @@ export class App {
     const s = this.settings(team.settings)
     const bot = team.bots.find((b) => b.id === turn.bot)
     try {
-      check(bot, "Bot was removed.")
+      check(bot, en.removed)
       if (!turn.job) {
         const body = payload(bot, team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), en.noTask)
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, en.timedOut)
         const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
         if (report !== null) {
           turns.shift()

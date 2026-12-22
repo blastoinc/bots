@@ -467,7 +467,7 @@ test("Setup stays at the masked token step on verification failure without echoi
   const before = await api()
   assert.equal(before.onboarding.step, "token")
   await assert.rejects(api("onboarding", "POST", { revision: 0, token }), error => {
-    assert.match(error.message, /Agent Foreman request failed/)
+    assert.match(error.message, /Blasto request failed/)
     return !error.message.includes(token)
   })
   assert.deepEqual(await api(), before)

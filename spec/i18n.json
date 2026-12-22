@@ -1,0 +1,13 @@
+{
+  "version": 5,
+  "supported_languages": ["en", "es"],
+  "default_language": "en",
+  "intl_locales": { "en": "en-US", "es": "es-ES" },
+  "invariants": [
+    "Localize all user-facing copy. No hardcoded UI copy.",
+    "Maintain 100% key and placeholder parity in both catalogs with no empty translations.",
+    "Use shared Intl.DateTimeFormat helpers for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO timestamps in the UI.",
+    "Resolve explicit preference before Accept-Language or device locale negotiation, falling back to en.",
+    "Keep APIs backward-compatible with additive fields only. Accept preferred_language or locale on settings updates and retain existing wire timestamps."
+  ]
+}

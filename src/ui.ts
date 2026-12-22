@@ -1,6 +1,20 @@
-export const html = String.raw`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Foreman Team</title>
+import { catalogs, translator } from "./i18n/messages.ts"
+import type { Language } from "./i18n/languages.ts"
+import { INTL_LOCALES } from "./i18n/locale-format.ts"
+import { dateTimeOptions } from "./i18n/datetime.ts"
+
+function switcher(lang: Language) {
+  const t = translator(lang)
+  return `<select id="language" aria-label="${t("language")}">
+<option lang="en" value="en" ${lang === "en" ? "selected" : ""}>English</option>
+<option lang="es" value="es" ${lang === "es" ? "selected" : ""}>Español</option></select>`
+}
+
+export function html(lang: Language) {
+  const t = translator(lang)
+  return String.raw`<!doctype html>
+<html lang="${lang}" dir="ltr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blasto Bots</title>
 <style>
 :root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
 :root.dark{color-scheme:dark;--bg:#1f1e1d;--card:#282725;--ink:#eeeae3;--muted:#b2aba1;--line:#45413d;--accent:#f29a75;--blue:#a0cafa;--good:#70dbab;--bad:#ff9393}
@@ -22,6 +36,7 @@ button:hover,.selected,a,.thinking{color:var(--accent);border-color:var(--accent
 .primary:hover{color:white;filter:brightness(1.12)}
 :disabled{opacity:.6;cursor:default}
 input:not([type=checkbox]),textarea,select{width:100%}
+#language{width:auto}
 textarea{resize:vertical}
 nav button{width:100%;text-align:left;margin:2px 0}
 nav button:not(.selected){border-color:transparent}
@@ -41,36 +56,62 @@ dialog::backdrop{background:#14110d88}
 #error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
 #error:empty{display:none}
 @media(max-width:760px){
+header{gap:5px;font-size:12px}header strong{display:none}#language,header button{padding:6px}
 #menu{display:block!important}
 nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
+<header><button id="menu" aria-label="${t("menu")}">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
 <div class="row"><h2 id="title"></h2><button id="edit" hidden></button></div>
 <div id="log"></div>
-<div id="thinking" class="thinking" hidden>Thinking…</div>
+<div id="thinking" class="thinking" hidden>${t("thinking")}</div>
 <form id="setupChat" hidden>
 <div id="replies" class="row" style="flex-wrap:wrap"></div>
-<div class="row"><input id="reply" required autocomplete="off" aria-label="Setup reply"><button class="primary">Send</button></div>
+<div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
 </form>
 <form id="composer" hidden><div class="row">
-<textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
+<textarea rows="2" id="draft" required placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
 </div></form>
 </section>
 <aside hidden id="panel"></aside>
 </main>
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
+const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
+let strings=catalogs[document.documentElement.lang]
+function t(key,vars={}){
+  return strings[key].replace(/{{(\w+)}}/g,(_,name)=>vars[name])
+}
+const locales=${JSON.stringify(INTL_LOCALES)}
+let clock
+function formatDateTime(value){
+  const date=new Date(value)
+  return Number.isFinite(date.getTime())?clock.format(date):''
+}
+function applyLanguage(lang){
+  document.documentElement.lang=lang
+  document.documentElement.dir='ltr'
+  strings=catalogs[lang]
+  clock=new Intl.DateTimeFormat(locales[lang],${JSON.stringify(dateTimeOptions)})
+  $('language').value=lang
+  $('language').ariaLabel=t('language')
+  $('menu').ariaLabel=t('menu')
+  $('reply').ariaLabel=t('reply')
+  $('thinking').textContent=t('thinking')
+  $('draft').placeholder=t('message')
+  $('send').textContent=$('setupChat').querySelector('button.primary').textContent=t('send')
+  theme(document.documentElement.classList.contains('dark'))
+}
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let state,current,room,timer,version=0,last='',errorTimer
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
-  $('theme').textContent=dark?'Light mode':'Dark mode'
+  $('theme').textContent=dark?t('light'):t('dark')
 }
 theme(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))
 $('theme').onclick=()=>{
@@ -90,18 +131,24 @@ $('logout').onclick=async()=>{
   location.replace('/')
 }
 async function api(path,method='GET',data){
-  const headers={'Content-Type':'application/json'}
+  const headers={'Content-Type':'application/json','Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
   if(res.status===401)location.replace('/')
   const result=await res.json()
   if(!res.ok)throw Error(result.error||res.status)
   return result
 }
+function displayRole(bot){
+  if(bot.id==='chief'&&bot.role===catalogs.en.chiefRole)return t('chiefRole')
+  if(bot.id==='engineer'&&bot.role===catalogs.en.engineerRole)return t('engineerRole')
+  return bot.role
+}
 async function load(id=current?.id){
   state=await api('state')
-  $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
-    '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+  applyLanguage(state.settings.locale)
+  $('nav').innerHTML='<button data-open="setup">#'+t('setup')+'</button>'+['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].map(x=>
+    '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(displayRole(x))+'</small></button>').join('')+
+    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('settings').onclick=settings
@@ -114,7 +161,7 @@ function select(id){
   version++
   last=''
   const changed=current?.id!==id
-  current=[{id:"setup",name:"Setup"},...state.bots,...state.rooms].find(x=>x.id===id)
+  current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
@@ -124,7 +171,7 @@ function select(id){
   if(changed)$('draft').value=''
   $('log').textContent=''
   $('thinking').hidden=true
-  $('title').textContent=current?.name||'Build your team'
+  $('title').textContent=current?.name||t('build')
   $('setupChat').hidden=true
   $('reply').value=''
   if(id==='setup'){
@@ -132,28 +179,28 @@ function select(id){
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
+    $('log').innerHTML='<p>'+t('intro')+'</p><button id="start" class="primary">'+t('open')+'</button>'
     $('start').onclick=settings
     return
   }
   $('send').disabled=true
-  $('edit').textContent=room?'Edit room':'Bot inspector'
+  $('edit').textContent=room?t('editRoom'):t('inspect')
   $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
-  $('draft').placeholder=room?'Mention @'+(state.bots.find(b=>room.includes(b.id))?.name||'bot')+' or message everyone':'Message '+current.name
+  $('draft').placeholder=room?t('mention',{name:state.bots.find(b=>room.includes(b.id))?.name||'bot'}):t('direct',{name:current.name})
   poll(++version)
 }
 function setupChat(){
-  const {step,messages,replies,revision,complete}=state.onboarding
+  const {step,messages,replies,replyLabels,revision,complete}=state.onboarding
   const form=$('setupChat'),input=$('reply'),log=$('log')
-  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender)+'</b><div>'+esc(m.text)+'</div></div>').join('')
+  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b><div>'+esc(m.text)+'</div></div>').join('')
   form.hidden=complete
   input.type=step==='token'?'password':'text'
-  input.placeholder=step==='token'?'Admin token':'Reply to Setup'
+  input.placeholder=step==='token'?t('token'):t('respond')
   $('replies').replaceChildren()
-  for(const reply of replies){
+  for(const [i,reply] of replies.entries()){
     const button=document.createElement('button')
     button.type='button'
-    button.textContent=reply
+    button.textContent=replyLabels[i]
     button.onclick=()=>{input.value=reply;form.requestSubmit()}
     $('replies').append(button)
   }
@@ -184,10 +231,11 @@ async function poll(v){
     if(last===key)return
     last=key
     $('log').innerHTML=messages.map(m=>{
-      if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
-      const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
-      return '<div class="bubble '+(m.to?'handoff':m.sender_type)+'"><b>'+label+'</b><div>'+esc(m.text)+'</div></div>'
-    }).join('')||'<p>'+(room?'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
+      const stamp='<small>'+esc(formatDateTime(m.created_at))+'</small>'
+      if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+stamp+'</div>'
+      const label=m.sender_type==='user'?t('you'):m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
+      return '<div class="bubble '+(m.to?'handoff':m.sender_type)+'"><b>'+label+'</b><div>'+esc(m.text)+'</div>'+stamp+'</div>'
+    }).join('')||'<p>'+(room?t('members')+' · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(displayRole(current)))+'</p>'
     $('log').scrollTop=$('log').scrollHeight
   }finally{
     if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
@@ -220,13 +268,13 @@ function area(label,key,value,rows=5){
 function editor(title,fields,submit,remove,panel=false){
   $('nav').classList.remove('open')
   const el=$(panel?'panel':'modal')
-  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="Close">×</button></div>'+fields+
-    '<div class="row"><button class="primary">Save</button>'+(remove?'<button type="button">Delete</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
+  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="'+t('close')+'">×</button></div>'+fields+
+    '<div class="row"><button class="primary">'+t('save')+'</button>'+(remove?'<button type="button">'+t('delete')+'</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
   const close=()=>panel?el.hidden=true:el.close()
   const form=el.firstChild
   form.querySelector('button').onclick=close
   if(remove)form.querySelector('button.primary').nextSibling.onclick=async()=>{
-    if(confirm('Delete this item?')){await remove();close()}
+    if(confirm(t('confirmDelete'))){await remove();close()}
   }
   form.onsubmit=async e=>{
     e.preventDefault()
@@ -240,19 +288,19 @@ function editor(title,fields,submit,remove,panel=false){
 function inspect(bot={}){
   const r=bot.routing||{}
   const path='bots/'+bot.id
-  editor(bot.id?'Bot inspector':'New bot',input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
-    area('System instructions · Markdown','system_instructions',bot.system_instructions)+
-    '<label>Difficulty<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option '+(x===r.difficulty?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'+
-    input('Provider','provider',r.provider)+input('Model hint','model',r.model),async d=>{
+  editor(bot.id?t('inspect'):t('newBot'),input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
+    area(t('instructions'),'system_instructions',bot.system_instructions)+
+    '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
+    input(t('provider'),'provider',r.provider)+input(t('model'),'model',r.model),async d=>{
       const {name,role,system_instructions,...routing}=d
       const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing})
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
   if(!bot.id)return
-  $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
+  $('panel').insertAdjacentHTML('beforeend','<p>'+t('files')+'</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
     const button=document.createElement('button')
-    button.textContent=f.name||'+ Add file'
+    button.textContent=f.name||t('addFile')
     $('files').append(button)
     button.onclick=()=>{
       const url=path+'/files'+(f.id?'/'+f.id:'')
@@ -263,7 +311,7 @@ function inspect(bot={}){
         inspect(current)
         $('panel').firstChild.replaceWith(form)
       }
-      editor('Bot file',input('Filename','name',f.name,'text','required')+area('Content','content',f.content,12),
+      editor(t('botFile'),input(t('filename'),'name',f.name,'text','required')+area(t('content'),'content',f.content,12),
         async d=>{await api(url,f.id?'PUT':'POST',d);await refresh()},
         f.id?async()=>{await api(url,'DELETE');await refresh()}:null)
     }
@@ -271,9 +319,9 @@ function inspect(bot={}){
 }
 function editRoom(x={}){
   const path='rooms/'+x.id
-  editor(x.id?'Edit room':'New room',input('Name','name',x.name,'text','required')+'<small>Members</small>'+
+  editor(x.id?t('editRoom'):t('newRoom'),input(t('name'),'name',x.name,'text','required')+'<small>'+t('members')+'</small>'+
     state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+esc(b.name)+'</label>').join('')+
-    (!state.bots.length?'<small>Save first, then edit to add starter bots.</small>':''),async(d,data)=>{
+    (!state.bots.length?'<small>'+t('first')+'</small>':''),async(d,data)=>{
       const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
@@ -283,20 +331,20 @@ async function security(){
   const v=version
   const s=await api('security')
   if(v!==version)return
-  $('title').textContent='Security'
+  $('title').textContent=t('security')
   $('security').classList.add('selected')
   $('log').innerHTML='<div class="stack" style="max-width:480px"></div>'
   const root=$('log').firstChild
   function section(name,title,fields,enabled){
     const form=document.createElement('form')
-    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">Save</button>'+
-      (enabled?'<button type="button">Disable</button>':'')+'<small></small></div><hr>'
+    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">'+t('save')+'</button>'+
+      (enabled?'<button type="button">'+t('disable')+'</button>':'')+'<small></small></div><hr>'
     const path='security/'+name
     form.onsubmit=async e=>{
       e.preventDefault()
       await api(path,'PUT',Object.fromEntries(new FormData(form)))
       await security()
-      if($('saved'+name))$('saved'+name).textContent='Saved'
+      if($('saved'+name))$('saved'+name).textContent=t('saved')
     }
     form.querySelector('.row small').id='saved'+name
     if(enabled)form.querySelector('button[type=button]').onclick=async()=>{
@@ -305,43 +353,43 @@ async function security(){
     }
     root.append(form)
   }
-  section('owner','Owner',input('Username','username',s.username,'text','required')+
-    input('Current password','current','','password','autocomplete="current-password" required')+
-    input('New password · leave blank to keep','password','','password','autocomplete="new-password" minlength="8"'))
-  section('github','GitHub'+(s.github?' · enabled':''),
-    '<small>Callback URL<br>'+esc(location.origin)+'/auth/github/callback</small>'+
-    input('Client ID','clientId',s.github?.clientId)+
-    input('Client secret'+(s.github?' · saved':''),'secret','','password','autocomplete="off"')+
-    input('Allowed GitHub username','login',s.github?.login),s.github)
-  section('access','Cloudflare Access'+(s.access?' · enabled':''),
-    input('Team domain','domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
-    input('Application AUD','aud',s.access?.aud)+input('Allowed email','email',s.access?.email,'email'),s.access)
-  root.insertAdjacentHTML('beforeend','<h2>API key</h2><div class="row"><button id="generate">'+
-    (s.apiKey?'Rotate':'Generate')+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>Revoke</button></div><div id="once"></div>')
+  section('owner',t('owner'),input(t('username'),'username',s.username,'text','required')+
+    input(t('current'),'current','','password','autocomplete="current-password" required')+
+    input(t('newPassword'),'password','','password','autocomplete="new-password" minlength="8"'))
+  section('github','GitHub'+(s.github?t('enabled'):''),
+    '<small>'+t('callback')+'<br>'+esc(location.origin)+'/auth/github/callback</small>'+
+    input(t('client'),'clientId',s.github?.clientId)+
+    input(t('secret')+(s.github?t('stored'):''),'secret','','password','autocomplete="off"')+
+    input(t('allowed'),'login',s.github?.login),s.github)
+  section('access','Cloudflare Access'+(s.access?t('enabled'):''),
+    input(t('domain'),'domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
+    input(t('aud'),'aud',s.access?.aud)+input(t('email'),'email',s.access?.email,'email'),s.access)
+  root.insertAdjacentHTML('beforeend','<h2>'+t('apiKey')+'</h2><div class="row"><button id="generate">'+
+    (s.apiKey?t('rotate'):t('generate'))+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>'+t('revoke')+'</button></div><div id="once"></div>')
   $('generate').onclick=async e=>{
-    if(!$('revoke').hidden&&!confirm('Replace the existing API key?'))return
+    if(!$('revoke').hidden&&!confirm(t('replace')))return
     e.target.disabled=true
     try{
       const {key}=await api('security/apiKey','POST')
-      root.querySelector('#once').innerHTML=input('Copy now · shown only once','key',key,'text','readonly')
+      root.querySelector('#once').innerHTML=input(t('copy'),'key',key,'text','readonly')
       root.querySelector('#revoke').hidden=false
-      e.target.textContent='Rotate'
+      e.target.textContent=t('rotate')
     }finally{e.target.disabled=false}
   }
   $('revoke').onclick=async()=>{
-    if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
+    if(confirm(t('confirmRevoke'))){await api('security/apiKey','DELETE');await security()}
   }
 }
 function settings(){
   const s=state.settings
-  editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
-    input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
-    input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
-    input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
-    (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
-    '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
-    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Agent Foreman</button>'+
-    '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
+  editor(t('settings'),input(t('url'),'foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
+    input(t('token')+(s.has_token?t('stored'):'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
+    input(t('project'),'foreman_project',s.foreman_project)+input(t('path'),'foreman_submit_path',s.foreman_submit_path)+
+    input(t('hops'),'max_hops',s.max_hops,'number','min="0" required')+input(t('timeout'),'poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
+    (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">'+t('integrations')+'</a>':'')+
+    '<small>'+t('onboarding')+(state.onboarding.complete?t('complete'):t('progress'))+'</small>'+
+    '<button type="button" id="restart">'+t('restart')+'</button><button type="button" id="sync">'+t('sync')+'</button>'+
+    '<button type="button" id="test">'+t('test')+'</button><small id="status">'+t('tests')+'</small>',async d=>{
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
@@ -353,36 +401,58 @@ function settings(){
   }
   $('sync').onclick=async()=>{
     await api('onboarding','POST',{action:'sync'})
-    $('status').textContent='Saved configuration synced.'
+    $('status').textContent=t('synced')
   }
   $('test').onclick=async()=>{
     const out=$('status')
-    out.textContent='Testing…'
+    out.textContent=t('testing')
     out.textContent=(await api('foreman/test')).status
   }
 }
+$('language').onchange=async e=>{
+  const preferred_language=e.target.value
+  e.target.disabled=true
+  try{
+    await api('settings','PUT',{preferred_language})
+    document.cookie='bots_language='+preferred_language+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+    const onSecurity=$('security')?.classList.contains('selected')
+    await load()
+    if(onSecurity)await security()
+  }catch(error){
+    e.target.value=document.documentElement.lang
+    throw error
+  }finally{e.target.disabled=false}
+}
 load()
 </script></html>`
+}
 
-export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Foreman Team</title>
+export function loginPage(setup: boolean, github: boolean, lang: Language) {
+  const t = translator(lang)
+  return String.raw`<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
 :root{color-scheme:light dark}
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
-button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
+button,input,select{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
 </style>
-<h1>Foreman Team</h1>
-<h2>${setup?'Setup · Create owner':'Sign in'}</h2>
+${switcher(lang)}
+<h1>Blasto Bots</h1>
+<h2>${setup?t('createOwner'):t('login')}</h2>
 <form id="login" method="post">
-<label>Username<input name="username" autocomplete="username" required></label>
-<label>Password${setup?' · at least 8 characters':''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
-<button>${setup?'Create owner':'Sign in'}</button>
+<label>${t("username")}<input name="username" autocomplete="username" required></label>
+<label>${t("password")}${setup?t('minimum'):''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
+<button>${setup?t('create'):t('login')}</button>
 </form>
-${github?'<a href="/auth/github/login">Sign in with GitHub</a>':''}
+${github?`<a href="/auth/github/login">${t("github")}</a>`:''}
 <p id="notice" role="alert"></p>
 <script>
+document.getElementById('language').onchange=e=>{
+  document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+  location.reload()
+}
 document.getElementById('login').onsubmit=async e=>{
   e.preventDefault()
   const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -391,3 +461,4 @@ document.getElementById('login').onsubmit=async e=>{
   else document.getElementById('notice').textContent=(await res.json()).error
 }
 </script></html>`
+}

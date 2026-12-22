@@ -1,3 +1,5 @@
+import { requestLanguage } from "./i18n/languages.ts"
+import { translator } from "./i18n/messages.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
 
@@ -57,26 +59,28 @@ async function matches(owner: Owner, password: unknown) {
   return typeof password === "string" && equal(await derive(password, owner), owner.hash)
 }
 
-async function saveOwner(db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
-  if (owner && !await matches(owner, d.current)) return fail("Incorrect current password", 403)
+async function saveOwner(t: ReturnType<typeof translator>, db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
+  if (owner && !await matches(owner, d.current)) return fail(t("wrongPassword"), 403)
   const username = text(d.username)
   const password = owner && (d.password === "" || d.password === undefined) ? d.current : d.password
   if (!username || typeof password !== "string" || password.length < 8)
-    return fail("Enter a username and a password of at least 8 characters")
+    return fail(t("credentials"))
   const params = { salt: random(16), iterations: 100000 }
   const next = { ...params, username, signingKey: random(), hash: await derive(password, params) }
   // Another setup or rotation may have completed while deriving the password.
-  if (db.get<Owner>("owner")?.signingKey !== owner?.signingKey) return fail("Owner changed", 409)
+  if (db.get<Owner>("owner")?.signingKey !== owner?.signingKey) return fail(t("ownerChanged"), 409)
   db.put("owner", next)
   return ok({}, await session(next))
 }
 
 export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promise<Response | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
+  const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
+  const t = translator(lang)
   const method = req.method
   const get = method === "GET"
   const post = method === "POST"
-  if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return fail("Forbidden", 403)
+  if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return fail(t("forbidden"), 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   const owner = db.get<Owner>("owner")
   const github = db.get<Github>("github")
@@ -84,13 +88,13 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
   const keyHash = db.get<string>("apiKey")
   const body = async () => (await req.json<Record<string, unknown>>().catch(() => null)) ?? {}
   if (post && path === "/api/setup") {
-    if (owner) return fail("Setup already completed", 409)
-    return saveOwner(db, await body())
+    if (owner) return fail(t("configured"), 409)
+    return saveOwner(t, db, await body())
   }
   if (post && path === "/api/login") {
     const d = await body()
     if (!owner || !await matches(owner, d.password) || text(d.username) !== owner.username)
-      return fail("Incorrect credentials", 401)
+      return fail(t("incorrect"), 401)
     return ok({}, await session(owner))
   }
 
@@ -111,7 +115,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
       const state = read(stateName)
       if (!state || state !== searchParams.get("state") || !code ||
           !await githubUser(github, code, callback, http).catch(() => false))
-        return new Response("GitHub sign-in denied", { status: 403, headers })
+        return new Response(t("denied"), { status: 403, headers })
       headers.append("Set-Cookie", await session(owner))
       headers.set("Location", "/")
       return new Response(null, { status: 302, headers })
@@ -124,12 +128,15 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
   const signedIn = owner && await validSession(db, owner, token)
   const authorized = owner && (signedIn || (keyHash && bearer && equal(await digest(bearer), keyHash))
     || (access && jwt && await verifyAccess(access, jwt, http)))
-  if (get && path === "/") return new Response(authorized ? html : loginPage(!owner, !!github), {
-    headers: { ...noStore, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
-  })
-  if (!authorized || !owner) return fail("Unauthorized", 401)
+  if (get && path === "/") {
+    const language = authorized ? lang : requestLanguage(req, db, true)
+    return new Response(authorized ? html(language) : loginPage(!owner, !!github, language), {
+      headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
+    })
+  }
+  if (!authorized || !owner) return fail(t("unauthorized"), 401)
   if (method === "PUT" && path === "/api/security/owner")
-    return saveOwner(db, await body(), owner)
+    return saveOwner(t, db, await body(), owner)
   if (post && path === "/api/logout") {
     if (signedIn) {
       const [id, expires] = token.split(".")
@@ -154,17 +161,17 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch): Promi
     db.put(provider, await digest(key))
     return ok({ key })
   }
-  if (method !== "PUT") return fail("Method not allowed", 405)
+  if (method !== "PUT") return fail(t("method"), 405)
   const d = await body()
   if (provider === "github") {
     const clientId = text(d.clientId), login = text(d.login)
     const secret = text(d.secret) || (clientId === github?.clientId && github.secret)
-    if (!clientId || !secret || !login) return fail("Enter GitHub client ID, secret and login")
+    if (!clientId || !secret || !login) return fail(t("githubFields"))
     db.put(provider, { clientId, secret, login })
   } else if (provider === "access") {
     const domain = text(d.domain).toLowerCase(), aud = text(d.aud), email = text(d.email)
-    if (!teamDomain.test(domain) || !aud || !email) return fail("Enter team.cloudflareaccess.com, AUD and email")
+    if (!teamDomain.test(domain) || !aud || !email) return fail(t("accessFields"))
     db.put(provider, { domain, aud, email })
-  } else return fail("Method not allowed", 405)
+  } else return fail(t("method"), 405)
   return ok()
 }

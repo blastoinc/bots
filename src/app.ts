@@ -209,7 +209,7 @@ export class App {
         const msg = this.add(id, text, "user", "You")
         const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
+          this.add(id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.")
         else {
           this.db.put("work/" + id, work)
           const response = save(msg)
@@ -314,12 +314,12 @@ export class App {
         const body = payload(bot, team.bots, this.messages(thread, 80))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
+        check(remaining > 0, "Blasto Core timed out.")
         const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
         if (report !== null) {
           turns.shift()

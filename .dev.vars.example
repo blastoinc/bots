@@ -1,2 +1,2 @@
-FOREMAN_URL="https://your-agent-foreman.example.com"
+FOREMAN_URL="https://your-blasto-core.example.com"
 FOREMAN_API_TOKEN="replace-with-your-agent-foreman-token"

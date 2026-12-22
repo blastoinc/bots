@@ -24,6 +24,7 @@ export interface Room {
   pinned?: boolean
 }
 export interface Message {
+  human_question?: import("./worksheets.ts").HumanQuestion
   id: string
   thread: string
   sender_type: "user" | "bot" | "system"
@@ -89,7 +90,7 @@ export function handoff(bots: Bot[], from: Bot, to: string, hop: number, limit: 
   return target
 }
 
-export function payload(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context) {
+export function payload(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context, context = "") {
   const { difficulty } = bot.routing
   const override = options.model && options.model !== "auto" ? options.model : undefined
   const model = override ?? bot.routing.model
@@ -97,6 +98,7 @@ export function payload(bot: Bot, bots: Bot[], history: Message[], options: Turn
   const prompt = [
     "You are " + bot.name + ". Role: " + bot.role,
     bot.system_instructions,
+    ...(context ? [context] : []),
     "Routing hints: difficulty=" + difficulty + (model ? ", model=" + model : ""),
     "Attached files:",
     ...bot.files.map((f) => "## " + f.name + "\n" + f.content),
@@ -111,7 +113,7 @@ export function payload(bot: Bot, bots: Bot[], history: Message[], options: Turn
     ...(options.parent ? ["Reply thread: the first message below is the one under discussion."] : []),
     "Conversation (oldest first):",
     ...(options.parent ? [options.parent, ...history] : history).map((m) =>
-      JSON.stringify({ type: m.sender_type, from: m.sender, to: m.to, text: m.text }),
+      JSON.stringify({ type: m.sender_type, from: m.sender, to: m.to, text: m.text, human_question: m.human_question }),
     ),
   ].join("\n")
   return {

@@ -1,3 +1,4 @@
+import { api_version } from "./system-context.ts"
 import { address, send, type EmailConfig } from "./email.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
@@ -135,9 +136,13 @@ async function saveOwner(env: EmailConfig, db: SyncKvStorage, d: Record<string, 
 export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const method = req.method
+  const denied = (message: string, status: number) =>
+    /^\/api\/(context\/system|worksheets)(\/|$)/.test(path)
+      ? Response.json({ ok: false, api_version, error: { code: message.toLowerCase(), message } }, { status, headers: noStore })
+      : fail(message, status)
   const get = method === "GET"
   const post = method === "POST"
-  if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return fail("Forbidden", 403)
+  if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("Forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   const owner = db.get<Owner>("owner")
   const github = db.get<Github>("github")
@@ -202,7 +207,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   if (get && path === "/") return new Response(authorized ? html : loginPage(!owner, !!github), {
     headers: { ...noStore, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
   })
-  if (!authorized || !owner) return fail("Unauthorized", 401)
+  if (!authorized || !owner) return denied("Unauthorized", 401)
   if (post && path === "/api/auth/verify-email/request") {
     if (!owner.email) return fail("Save an email in Security first")
     if (owner.verified) return ok({ ok: true })

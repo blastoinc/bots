@@ -20,6 +20,7 @@
       "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/foreman/test, /api/setup, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
+      "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
       "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
     ]
   },
@@ -706,7 +707,9 @@
         "structured_clarifying_prompts",
         "planning_worksheets",
         "worksheet_jump_nav",
-        "worksheet_one_click_apply"
+        "worksheet_one_click_apply",
+        "worksheets",
+        "structured_questions"
       ],
       "envelope": {
         "success_fields": [
@@ -767,9 +770,12 @@
             },
             "data": {
               "type": "object"
+            },
+            "worksheets": {
+              "type": "array"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6."
+          "notes": "Lists workspace worksheets in the flat worksheets field."
         },
         {
           "method": "POST",
@@ -778,7 +784,7 @@
           "request_fields": {
             "title": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "sections": {
               "type": "array",
@@ -786,6 +792,18 @@
             },
             "conversationId": {
               "type": "string",
+              "required": false
+            },
+            "goal": {
+              "type": "string",
+              "required": false
+            },
+            "summary": {
+              "type": "string",
+              "required": false
+            },
+            "answers": {
+              "type": "object",
               "required": false
             }
           },
@@ -798,9 +816,12 @@
             },
             "data": {
               "type": "object"
+            },
+            "worksheet": {
+              "type": "object"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. Worksheets are multi-section decision documents."
+          "notes": "Creates a draft with defaults. A goal or custom sections can supply the starting point without a title."
         },
         {
           "method": "GET",
@@ -815,9 +836,15 @@
             },
             "data": {
               "type": "object"
+            },
+            "worksheet": {
+              "type": "object"
+            },
+            "markdown": {
+              "type": "string"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. data includes sections with jump-nav anchors, defaults, dropdown and checkbox choices, notes and progress."
+          "notes": "Returns sections, choices, defaults and answers. Use format=markdown for an additional export."
         },
         {
           "method": "PATCH",
@@ -831,6 +858,18 @@
             "sections": {
               "type": "array",
               "required": false
+            },
+            "answers": {
+              "type": "object",
+              "required": false
+            },
+            "status": {
+              "type": "string",
+              "required": false
+            },
+            "learn": {
+              "type": "boolean",
+              "required": false
             }
           },
           "response_fields": {
@@ -842,9 +881,12 @@
             },
             "data": {
               "type": "object"
+            },
+            "worksheet": {
+              "type": "object"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. Omitted fields are unchanged."
+          "notes": "Updates answers and progress. Omitted answers remain unchanged. Editing title and sections is planned."
         },
         {
           "method": "POST",
@@ -862,6 +904,33 @@
             }
           },
           "notes": "Planned: not implemented as of commit b59a6f6. One-click apply of the chosen values and defaults."
+        },
+        {
+          "method": "POST",
+          "path": "/api/worksheets/{id}/submit",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "worksheet": {
+              "type": "object"
+            }
+          },
+          "request_fields": {
+            "answers": {
+              "type": "object",
+              "required": false
+            },
+            "learn": {
+              "type": "boolean",
+              "required": false
+            }
+          },
+          "notes": "Submits decisions and learns them when enabled unless learn is false."
         }
       ]
     },
@@ -873,7 +942,8 @@
         "system_learned_context",
         "bidirectional_sync",
         "context_pin",
-        "context_forget"
+        "context_forget",
+        "system_context"
       ],
       "envelope": {
         "success_fields": [
@@ -907,9 +977,27 @@
             },
             "data": {
               "type": "object"
+            },
+            "entries": {
+              "type": "array"
+            },
+            "revision": {
+              "type": "number"
+            },
+            "auto_learn": {
+              "type": "boolean"
+            },
+            "peers": {
+              "type": "object"
+            },
+            "service": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6."
+          "notes": "Search by q or category. Forgotten entries are hidden by default."
         },
         {
           "method": "PUT",
@@ -946,6 +1034,18 @@
             "cursor": {
               "type": "string",
               "required": false
+            },
+            "entries": {
+              "type": "array",
+              "required": false
+            },
+            "revision": {
+              "type": "number",
+              "required": false
+            },
+            "source_service": {
+              "type": "string",
+              "required": false
             }
           },
           "response_fields": {
@@ -957,9 +1057,27 @@
             },
             "data": {
               "type": "object"
+            },
+            "entries": {
+              "type": "array"
+            },
+            "revision": {
+              "type": "number"
+            },
+            "service": {
+              "type": "string"
+            },
+            "delta": {
+              "type": "array"
+            },
+            "merged_count": {
+              "type": "number"
+            },
+            "failed_peers": {
+              "type": "array"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. Syncs with core.context.v1, which holds the canonical copy."
+          "notes": "An empty object initiates peer sync with configured services including Blasto Core, the canonical source. Supply entries or revision for local merge and changes including forgotten records. The items and cursor fields are planned."
         },
         {
           "method": "POST",
@@ -998,9 +1116,133 @@
             },
             "data": {
               "type": "object"
+            },
+            "entry": {
+              "type": "object"
+            },
+            "revision": {
+              "type": "number"
+            },
+            "forgotten": {
+              "type": "boolean"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. Forget; a later sync must not restore the item."
+          "notes": "Forget an entry and retain its inactive record so later sync cannot restore it."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/learn",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "entries": {
+              "type": "array"
+            },
+            "revision": {
+              "type": "number"
+            },
+            "learned": {
+              "type": "array"
+            },
+            "skipped": {
+              "type": "boolean"
+            }
+          },
+          "request_fields": {
+            "entry": {
+              "type": "object",
+              "required": false
+            },
+            "entries": {
+              "type": "array",
+              "required": false
+            },
+            "explicit": {
+              "type": "boolean",
+              "required": false
+            }
+          },
+          "notes": "Save entries. Explicit saves work when automatic learning is disabled."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/context/system/settings",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "auto_learn": {
+              "type": "boolean"
+            },
+            "peers": {
+              "type": "object"
+            },
+            "revision": {
+              "type": "number"
+            }
+          },
+          "request_fields": {
+            "auto_learn": {
+              "type": "boolean",
+              "required": false
+            },
+            "peers": {
+              "type": "object",
+              "required": false
+            }
+          },
+          "notes": "Updates learning and trusted peer URLs. Automatic learning defaults to enabled."
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/context/system/{id}",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "entry": {
+              "type": "object"
+            },
+            "revision": {
+              "type": "number"
+            }
+          },
+          "request_fields": {
+            "content": {
+              "type": "string",
+              "required": false
+            },
+            "category": {
+              "type": "string",
+              "required": false
+            },
+            "pinned": {
+              "type": "boolean",
+              "required": false
+            },
+            "active": {
+              "type": "boolean",
+              "required": false
+            },
+            "confidence": {
+              "type": "number",
+              "required": false
+            }
+          },
+          "notes": "Edit or pin an entry. Omitted fields remain unchanged."
         }
       ]
     },

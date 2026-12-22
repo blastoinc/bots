@@ -6,6 +6,16 @@ A small shared bot workspace with DMs, rooms, editable Markdown instructions, te
 
 **Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
 
+## System Context and Planning Worksheets
+
+Open **System Context** in the sidebar to search, edit, pin or forget shared entries. Automatic learning starts enabled. Turn it off under **Learning and peer settings** to stop saving new chat preferences and worksheet decisions. Manual additions still work. Forgetting hides an entry from future context blocks and keeps an inactive record for sync. Existing chat transcripts remain unchanged.
+
+Configure trusted Blasto Core and Blasto Vibe URLs and choose **Save and sync** to exchange all entries, including forgotten records. Blasto Bots sends no browser cookies or admin token to these URLs. Peers that require credentials can initiate sync using a Blasto Bots API key. Send an empty JSON object to `POST /api/context/system/sync` to initiate outbound sync. Supplying entries, a revision or a source service performs a local merge and returns the full snapshot plus changes since the supplied local revision.
+
+Open **Planning Worksheets** to start from a goal, review recommended choices, add notes and save a draft. **Submit & Apply Decisions** saves the worksheet and adds answered decisions to System Context when learning is enabled. API clients can pass `learn: false` on submission. **Export Markdown** saves pending edits and downloads the summary.
+
+When a bot asks a question, use its reply controls or send a normal chat message. A structured reply starts a new turn with the question in the conversation history.
+
 ## Deploy to Cloudflare
 
 Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run:

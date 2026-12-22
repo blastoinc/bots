@@ -58,7 +58,10 @@ export function initial(s: Settings, saved?: Setup): Setup {
 }
 
 export function view(x: Setup) {
-  return { step: x.step, revision: x.revision, messages: x.messages, replies: prompt(x)[1], complete: x.step === "done" }
+  const [question, replies] = prompt(x)
+  return { step: x.step, revision: x.revision, messages: x.messages, replies, complete: x.step === "done",
+    question, input_type: replies.length ? "select" : "text", options: replies.map(value => ({ value, label: value })),
+    allow_custom: ["repo", "endpoint", "model"].includes(x.step) }
 }
 
 function requireValue(ok: unknown, message = "Choose one of the suggested replies."): asserts ok {

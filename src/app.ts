@@ -7,6 +7,8 @@ import {
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
+import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
@@ -23,6 +25,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 export { API_VERSION }
 const capabilities = {
   ...contract.capabilities,
+  ...Object.fromEntries(planningCapabilities.map(key => [key, true])),
   ...collaborationCapabilities,
   ...coreCapabilities,
   ...vcsMetadata.capabilities,
@@ -278,6 +281,27 @@ class Workspace {
       this.db.put("unread", { ...counts, [key]: (counts[key] ?? 0) + 1 })
     }
     return msg
+  }
+
+  private async planning(req: Request, url: URL) {
+    const error = (code: string, message: string, status: number) =>
+      json({ ok: false, api_version, error: { code, message } }, { status })
+    try {
+      const [, , route, ...parts] = url.pathname.split("/")
+      if (route === "context") parts.shift()
+      const [id = "", action] = parts
+      const d = req.body ? await req.json() : {}
+      check(object(d))
+      const result = parts.length <= 1 && route === "context"
+        ? await contextRoute(this.db, req.method, decodeURIComponent(id), url.searchParams, d)
+        : route === "worksheets" && (parts.length <= 1 || (parts.length === 2 && id && action === "submit"))
+          ? worksheetRoute(this.db, req.method, id, !!action, url.searchParams, d)
+          : undefined
+      if (!result) return error("not_found", "Not found", 404)
+      return json({ ok: true, api_version, data: result, ...result })
+    } catch (e) {
+      return error("invalid_request", e instanceof SyntaxError ? "Invalid JSON" : errorText(e), 400)
+    }
   }
 
   private async setupAndEmail(req: Request, path: string) {
@@ -537,7 +561,9 @@ class Workspace {
   }
 
   async fetch(req: Request) {
-    const { pathname, searchParams } = new URL(req.url)
+    const url = new URL(req.url)
+    if (/^\/api\/(context\/system|worksheets)(\/|$)/.test(url.pathname)) return this.planning(req, url)
+    const { pathname, searchParams } = url
     const versioned = pathname.match(
       /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
     )
@@ -723,6 +749,11 @@ class Workspace {
         }
         this.setups.add(this.context.prefix)
         try {
+          if (d.answer !== undefined) {
+            const value = decision(parseAnswer(d.answer))
+            if (step === "token") d.token = value
+            else d.text = value
+          }
           const next = await advance(x, s, d, this.env.AI)
           if (next) {
             // Other team edits may have landed during a network call.
@@ -820,7 +851,8 @@ class Workspace {
         check(!parentId || parent, "Message not found")
         check(!busy, "This thread is still thinking")
         check(d.mode === undefined || d.mode === "chat" || d.mode === "voice", "Invalid mode")
-        const text = field(d.text, true)
+        const reply = d.answer === undefined ? d.text : d.answer
+        const text = field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, "Add members to this room first")
         const model = modelName(d.model ?? d.model_override)
@@ -831,6 +863,14 @@ class Workspace {
           meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
           voice: voice ? describe(voice) : undefined,
         })
+        const items = extractAutoLearnedEntries(text, msg.id)
+        if (items.length) {
+          try {
+            learn(this.db, items)
+          } catch {
+            // A storage limit must not prevent the chat turn from running.
+          }
+        }
         const work: Work = {
           context: this.context,
           thread: id,
@@ -988,7 +1028,9 @@ class Workspace {
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
-        const body = payload(await this.hydrate(bot), team.bots, this.messages(thread, parent ? 79 : 80, parent?.id), work, vibe.linked(thread))
+        const history = this.messages(thread, parent ? 79 : 80, parent?.id)
+        const prompt = formatSystemContextPrompt(context(this.db).entries, history.at(-1)?.text)
+        const body = payload(await this.hydrate(bot), team.bots, history, work, vibe.linked(thread), prompt)
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
         check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
@@ -999,12 +1041,13 @@ class Workspace {
         check(remaining > 0, "Blasto Core timed out.")
         const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
-        const report = answer(result)
-        if (report !== null) {
-          notice = result.status === "review" || /planning worksheet.*awaiting input/i.test(report) ? "human_needed" : "bot_activity"
+        const question = result.status === "needs_human" ? result.human_question : undefined
+        const report = question ? null : answer(result)
+        if (question || report !== null) {
+          notice = question || result.status === "review" || /planning worksheet.*awaiting input/i.test(report ?? "") ? "human_needed" : "bot_activity"
           turns.shift()
           const { visible, sends } = parseDirectives(
-            redact(report, s.foreman_token),
+            redact(report ?? "", s.foreman_token),
           )
           // Prefer the model Blasto Core reports over the requested one.
           const used = typeof result.model === "string" && result.model ? result.model : work.model
@@ -1019,6 +1062,13 @@ class Workspace {
             posted.push(message)
             const warning = await vibe.record(message)
             if (warning) this.add(thread, warning, "system", "System", 0, undefined, scope)
+          }
+          if (question) {
+            const raw = typeof question === "string" ? { question } : question
+            const clean: HumanQuestion = JSON.parse(JSON.stringify(raw, (_, v) =>
+              typeof v === "string" ? redact(v, s.foreman_token) : v))
+            extra.human_question = { input_type: "text", ...clean }
+            await reply(clean.question, turn.hop)
           }
           if (visible) await reply(visible, turn.hop)
           for (const send of sends) {

@@ -18,7 +18,7 @@ interface Result {
   task_ids?: string[]
   status?: string
   report?: string
-  human_question?: { question: string }
+  human_question?: string | import("./worksheets.ts").HumanQuestion
   error?: string
 }
 
@@ -61,7 +61,7 @@ export function answer(job: Result) {
     throw Error("Blasto Core returned no report.")
   }
   throw Error(
-    ["Blasto Core", job.status || "invalid job", job.human_question?.question || job.error]
+    ["Blasto Core", job.status || "invalid job", (typeof job.human_question === "string" ? job.human_question : job.human_question?.question) || job.error]
       .filter(Boolean)
       .join(" "),
   )

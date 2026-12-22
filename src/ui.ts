@@ -62,6 +62,14 @@ nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
 #panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
+dialog.wide{width:min(670px,95vw)}
+.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.wide .row{flex-wrap:wrap}
+.wide .row select,.wide .row input:not([type=checkbox]){flex:1;min-width:120px}
+.wide button{white-space:normal}
+.wide progress{width:100%;accent-color:var(--accent)}
+.wide summary{cursor:pointer;color:var(--blue)}
+.wide legend{font-weight:600}
 dialog section{padding:0}
 #notice:not(:empty){position:sticky;bottom:0;background:var(--card);padding:10px;border:1px solid var(--line);border-radius:8px}
 .checklist{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}
@@ -323,13 +331,15 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML=switcher(false)+'<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="vibeActivity">Blasto Vibe</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="walk">'+(state.walkthrough_dismissed?'Reopen ':'')+'Setup Walkthrough</button><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="systemContext">System Context</button><button id="plans">Planning Worksheets</button><button id="vibeActivity">Blasto Vibe</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="walk">'+(state.walkthrough_dismissed?'Reopen ':'')+'Setup Walkthrough</button><button id="settings">Settings</button><button id="security">Security</button>'
   bindSwitcher()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('workers').onclick=workers
   $('vcs').onclick=sourceControl
   $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
+  $('systemContext').onclick=()=>contextPanel()
+  $('plans').onclick=worksheets
   $('settings').onclick=settings
   $('security').onclick=security
   $('health').onclick=health
@@ -524,6 +534,11 @@ function openThread(id){
       if(key===seen)return
       seen=key
       log.innerHTML=[parent,...messages].map(m=>bubble(m,false)).join('')
+      questionForms(log,messages,async answer=>{
+        if(send.disabled)return
+        await api(path,'POST',{answer,parent_id:id,...turn()})
+        await refresh()
+      },1)
       form.scrollIntoView({block:'nearest'})
     }finally{
       clearTimeout(wait)
@@ -575,6 +590,11 @@ async function poll(v){
     last=key
     $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
       '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||current.role||''))+'</p>'
+    questionForms($('log'),messages,async answer=>{
+      if($('send').disabled)return
+      await api(thread(),'POST',{answer,...turn()})
+      if(v===version){clearTimeout(timer);poll(v)}
+    })
     // A new reply count alone should not move the reader.
     if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
     newest=tail
@@ -1086,6 +1106,153 @@ async function security(){
   }
   $('revoke').onclick=async()=>{
     if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
+  }
+}
+function workspace(title,body){
+  $('nav').classList.remove('open')
+  const modal=$('modal')
+  modal.classList.add('wide')
+  modal.onclose=()=>modal.classList.remove('wide')
+  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" aria-label="Close">×</button></div><small role="alert" id="notice"></small>'+body+'</div>'
+  $('dismiss').onclick=()=>modal.close()
+  if(!modal.open)modal.showModal()
+}
+const contextCategories=['background','interest','preference','convention','project_learning','goal']
+function categorySelect(value,all=false){
+  return '<select name="category" aria-label="Category">'+(all?'<option value="">All categories</option>':'')+
+    contextCategories.map(c=>'<option value="'+c+'" '+(value===c?'selected':'')+'>'+c.replace('_',' ')+'</option>').join('')+'</select>'
+}
+async function contextPanel(q='',category='',notice=''){
+  const path='context/system'
+  const data=await api(path+'?'+new URLSearchParams({q,category}))
+  const entry=e=>'<form class="entry"><div class="row">'+categorySelect(e.category||'preference')+
+    '<label><input name="pinned" type="checkbox" '+(e.pinned?'checked':'')+'> Pin</label></div>'+
+    '<textarea name="content" aria-label="Context" required placeholder="What should Blasto Bots remember?">'+esc(e.content)+'</textarea>'+
+    '<div class="row"><button class="primary">'+(e.id?'Save':'Add entry')+'</button>'+
+    (e.id?'<button type="button">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
+  workspace('System Context','<details><summary>Learning and peer settings</summary><form id="peers">'+
+    '<label><input type="checkbox" name="auto_learn" '+(data.auto_learn?'checked':'')+'> Automatically learn from chat and worksheets</label>'+
+    input('Blasto Core URL','core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
+    input('Blasto Bots URL','bots_url',data.peers.bots_url,'url')+
+    '<small>Sync shares all entries, including forgotten records, with the configured Blasto Core and Blasto Vibe servers.</small>'+
+    '<div class="row"><button>Save settings</button><button value="sync">Save and sync</button></div></form></details>'+
+    entry({})+'<form id="filters"><div class="row"><input name="q" placeholder="Search" value="'+esc(q)+'">'+categorySelect(category,true)+
+    '<button>Filter</button></div></form>'+data.entries.map(entry).join('')+(data.entries.length?'':'<small>No matching entries</small>'))
+  $('notice').textContent=notice
+  $('filters').onsubmit=e=>{
+    e.preventDefault()
+    const f=new FormData(e.target)
+    return contextPanel(f.get('q'),f.get('category'))
+  }
+  $('peers').onsubmit=async e=>{
+    e.preventDefault()
+    const f=new FormData(e.target)
+    await api(path+'/settings','PUT',{...Object.fromEntries(f),auto_learn:f.has('auto_learn')})
+    let message='Settings saved'
+    if(e.submitter?.value==='sync'){
+      const result=await api(path+'/sync','POST',{})
+      message='Merged '+result.merged_count+' entries'+(result.failed_peers.length?' · Failed to reach '+result.failed_peers.join(', '):'')
+    }
+    await contextPanel(q,category,message)
+  }
+  document.querySelectorAll('#modal .entry').forEach((form,i)=>{
+    const item=data.entries[i-1],url=item?path+'/'+encodeURIComponent(item.id):path+'/learn'
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      const f=new FormData(form)
+      const entry={...Object.fromEntries(f),pinned:f.has('pinned')}
+      await api(url,item?'PATCH':'POST',item?entry:{entry,explicit:true})
+      await contextPanel(q,category)
+    }
+    if(item)form.querySelector('button[type=button]').onclick=async()=>{
+      if(confirm('Forget this entry across synced services?')){
+        await api(url,'DELETE')
+        await contextPanel(q,category)
+      }
+    }
+  })
+}
+
+function questionForms(log,messages,submit,offset=0){
+  for(let i=messages.findLastIndex(m=>m.sender_type==='user')+1;i<messages.length;i++){
+    const q=messages[i].human_question
+    if(!q)continue
+    const form=document.createElement('form')
+    form.innerHTML=choices(q)+'<button class="primary">Reply</button>'
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      await submit(readChoice(form,q))
+    }
+    log.children[i+offset].append(form)
+  }
+}
+function choices(q,a={}){
+  const value=a.value??q.default_value
+  const options=q.options||[]
+  const selected=v=>value===undefined?options.some(o=>o.value===v&&o.recommended):[].concat(value).includes(v)
+  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' — '+esc(o.description):'')
+  let body=input('Answer','value',value)
+  if(q.input_type==='select')body='<select name="value" aria-label="Answer"><option value="">Choose…</option>'+
+    options.map(o=>'<option value="'+esc(o.value)+'" '+(selected(o.value)?'selected':'')+'>'+label(o)+'</option>').join('')+'</select>'
+  if(q.input_type==='multiselect')body=options.map(o=>'<label><input type="checkbox" name="value" value="'+esc(o.value)+'" '+
+    (selected(o.value)?'checked':'')+'> '+label(o)+'</label>').join('')
+  return body+(q.allow_custom?input('Custom answer','custom',a.custom):'')+input('Note (optional)','note',a.note)
+}
+function readChoice(el,q){
+  const values=Array.from(el.querySelectorAll('[name=value]')).filter(x=>x.type!=='checkbox'||x.checked).map(x=>x.value)
+  return {selected:q.input_type==='multiselect'?values:values[0],custom:el.querySelector('[name=custom]')?.value,note:el.querySelector('[name=note]').value}
+}
+async function worksheets(){
+  const {worksheets:list}=await api('worksheets')
+  workspace('Planning Worksheets','<form id="createSheet">'+input('Goal','goal','','text','required')+
+    '<button class="primary">Create worksheet</button></form>'+list.map(w=>'<button class="sheet">'+esc(w.title)+' · '+esc(w.status)+'</button>').join(''))
+  $('createSheet').onsubmit=async e=>{
+    e.preventDefault()
+    showSheet((await api('worksheets','POST',{goal:new FormData(e.target).get('goal')})).worksheet)
+  }
+  document.querySelectorAll('.sheet').forEach((b,i)=>b.onclick=async()=>showSheet((await api('worksheets/'+list[i].id)).worksheet))
+}
+function showSheet(w){
+  const path='worksheets/'+w.id
+  const questions=w.sections.flatMap(s=>s.questions)
+  workspace(w.title,'<small>'+esc(w.summary)+' · '+esc(w.status)+'</small><div class="row jumps"><button id="back">All worksheets</button>'+
+    w.sections.map(s=>'<button class="jump">'+esc(s.title)+'</button>').join('')+'</div>'+
+    '<label id="count" for="progress"></label><progress id="progress" max="'+questions.length+'"></progress><form id="decisions">'+
+    w.sections.map(s=>'<h3>'+esc(s.title)+'</h3>'+esc(s.summary)+s.questions.map(q=>
+      '<fieldset class="stack"><legend>'+esc(q.prompt)+'</legend>'+esc(q.note)+choices(q,w.answers[q.id])+'</fieldset>').join('')).join('')+
+    '<div class="row jumps"><button value="save">Save draft</button><button value="export">Export Markdown</button>'+
+    '<button class="primary" value="submit">Submit &amp; Apply Decisions</button></div></form>')
+  $('back').onclick=worksheets
+  const form=$('decisions')
+  document.querySelectorAll('.jump').forEach((b,i)=>b.onclick=()=>form.querySelectorAll('h3')[i].scrollIntoView())
+  const answers=()=>Object.fromEntries(Array.from(form.querySelectorAll('fieldset'),(el,i)=>[questions[i].id,readChoice(el,questions[i])]))
+  form.oninput=()=>{
+    const n=Object.values(answers()).filter(a=>a.selected?.length||a.custom?.trim()).length
+    $('count').textContent=n+' of '+questions.length+' answered'
+    $('progress').value=n
+  }
+  form.oninput()
+  let initial=JSON.stringify(answers())
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const action=e.submitter?.value,data={answers:answers()}
+    if(action==='export'){
+      if(initial!==JSON.stringify(data.answers)){
+        await api(path,'PATCH',data)
+        initial=JSON.stringify(data.answers)
+      }
+      const {markdown}=await api(path+'?format=markdown')
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(new Blob([markdown],{type:'text/markdown'}))
+      link.download='blasto-plan.md'
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+      return
+    }
+    const apply=action==='submit'
+    showSheet((await api(path+(apply?'/submit':''),apply?'POST':'PATCH',data)).worksheet)
+    $('modal').scrollTop=0
+    $('notice').textContent=apply?'Decisions submitted':'Draft saved'
   }
 }
 function licensePanel(){

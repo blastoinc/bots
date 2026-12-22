@@ -70,7 +70,7 @@ function publicResult(path: string, d: Data): Data {
   )
 }
 
-async function proxy(req: Request, path: string, s: Settings) {
+async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage) {
   try {
     const target = new URL(s.foreman_url)
     target.pathname = target.pathname.replace(/\/$/, "") + "/api" + path
@@ -84,12 +84,19 @@ async function proxy(req: Request, path: string, s: Settings) {
       body: req.body ? await req.arrayBuffer() : undefined,
     })
     if (!res.ok) return reply({ error: "Core request failed" }, res.status >= 400 ? res.status : 502)
+    if (req.method === "DELETE" && path.startsWith("/remote-sessions/"))
+      db.delete("remote-alias/" + path.split("/")[2])
     if (res.status === 204) return reply({ ok: true })
     if (path.endsWith("/frame") && /^image\/(png|jpeg|webp)$/.test(res.headers.get("content-type") || ""))
       return new Response(res.body, {
         headers: { "Content-Type": res.headers.get("content-type")!, "Cache-Control": "no-store" },
       })
-    return reply(publicResult(path, await res.json<Data>()), res.status)
+    const result = publicResult(path, await res.json<Data>())
+    if (req.method === "POST" && path === "/remote-sessions") {
+      const id = result.session?.id ?? result.id
+      if (typeof id === "string") db.put("remote-alias/" + id, true)
+    }
+    return reply(result, res.status)
   } catch {
     return reply({ error: "Core unavailable" }, 502)
   }
@@ -187,8 +194,8 @@ export async function remote(req: Request, db: SyncKvStorage, s: Settings) {
     [/^\/connectors\/1password\/configure$/, ["POST"]],
   ] as const
   if (!allowed.some(([pattern, methods]) => pattern.test(path) && methods.some((v) => method === v)))
-    return missing()
-  if (s.foreman_url) return proxy(req, path, s)
+    return undefined
+  if (s.foreman_url) return proxy(req, path, s, db)
   try {
     const d: Data = post || method === "PATCH" ? JSON.parse((await req.text()) || "{}") : {}
     check(d && typeof d === "object" && !Array.isArray(d))

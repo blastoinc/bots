@@ -1,7 +1,7 @@
 import { foreman, type Settings } from "./foreman.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
-// Foreman name, type, suggested model, credential variable and optional base URL.
+// Blasto Core name, type, suggested model, credential variable and optional base URL.
 const providers = {
   "Workers AI": ["workers_ai", "openai_compatible", llama, "CLOUDFLARE_API_TOKEN"],
   OpenAI: ["openai", "openai_compatible", "gpt-4o-mini", "OPENAI_API_KEY", "https://api.openai.com/v1"],
@@ -58,7 +58,10 @@ export function initial(s: Settings, saved?: Setup): Setup {
 }
 
 export function view(x: Setup) {
-  return { step: x.step, revision: x.revision, messages: x.messages, replies: prompt(x)[1], complete: x.step === "done" }
+  const [question, replies] = prompt(x)
+  return { step: x.step, revision: x.revision, messages: x.messages, replies, complete: x.step === "done",
+    question, input_type: replies.length ? "select" : "text", options: replies.map(value => ({ value, label: value })),
+    allow_custom: ["repo", "endpoint", "model"].includes(x.step) }
 }
 
 function requireValue(ok: unknown, message = "Choose one of the suggested replies."): asserts ok {
@@ -69,14 +72,14 @@ async function remote<T>(s: Settings, path: string, body?: unknown) {
   try {
     return await foreman<T>(s, path, body, 15000, body ? "PUT" : "GET")
   } catch {
-    throw Error("Agent Foreman request failed. Check Settings, credentials and project, then retry.")
+    throw Error("Blasto Core request failed. Check Settings, credentials and project, then retry.")
   }
 }
 
 async function sync(x: Setup, s: Settings) {
   requireValue(Object.keys(x.providers).length, "Configure a provider first.")
   const { config } = await remote<{ config: { providers: Record<string, Provider> } }>(s, "/api/config")
-  requireValue(config?.providers, "Missing Foreman configuration.")
+  requireValue(config?.providers, "Missing Blasto Core configuration.")
   for (const [name, p] of Object.entries(x.providers)) {
     const old = config.providers[name]
     config.providers[name] = { ...old, ...p, options: { ...(old && (old.type ?? name) === p.type ? old.options : {}), ...p.options } }

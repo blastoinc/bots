@@ -20,8 +20,8 @@ export const remoteDialogs = String.raw`
 <dialog id="remote" aria-label="Remote Computer and Browser Control">
 <div class="row"><strong>Remote Computer &amp; Browser Control</strong><button id="closeRemote">Close</button></div>
 <div class="row"><select id="sessions" aria-label="Remote session"></select><button id="newSession">New session</button>
-<button id="desktop">Full Desktop</button><button id="browser">Browser</button><select id="windows" aria-label="Window Picker"></select></div>
-<form id="navigate"><div class="row"><input id="address" type="url" placeholder="https://…" aria-label="Remote URL" required><button>Go</button></div></form>
+<button id="desktop">Full Desktop</button><button id="remoteBrowser">Browser</button><select id="windows" aria-label="Window Picker"></select></div>
+<form id="navigate"><div class="row"><input id="remoteAddress" type="url" placeholder="https://…" aria-label="Remote URL" required><button>Go</button></div></form>
 <div class="row"><span class="badge" id="controller"></span><button id="take" class="primary">Take Over</button><button id="release">Hand Back to AI</button><button id="pause">Pause AI</button></div>
 <small id="preview" hidden>Standalone preview · Remote actions are simulated. Use test credentials only.</small>
 <div id="remoteError" role="alert"></div>
@@ -280,7 +280,7 @@ function updateSession(data){
   $('controller').textContent=session.controller==='human'?'You Have Control':session.ai_paused||session.controller==='paused'?'Paused':'AI Controlling'
   $('pause').textContent=session.controller==='paused'?'Resume AI':'Pause AI'
   if(old.url!==session.url||old.app!==session.app){
-    $('address').value=session.url||''
+    $('remoteAddress').value=session.url||''
     if($('drawer').open)credentials()
   }
 }
@@ -302,9 +302,9 @@ async function focusRemote(data){
   if(current===base){updateSession(result);fit()}
 }
 $('desktop').onclick=()=>focusRemote({mode:'desktop'})
-$('browser').onclick=()=>focusRemote({mode:'browser',url:$('address').value})
+$('remoteBrowser').onclick=()=>focusRemote({mode:'browser',url:$('remoteAddress').value})
 $('windows').onchange=e=>focusRemote({window_id:e.target.value})
-$('navigate').onsubmit=e=>{e.preventDefault();$('browser').click()}
+$('navigate').onsubmit=e=>{e.preventDefault();$('remoteBrowser').click()}
 function registration(c){return ['create','register'].includes(c.type)}
 async function respond(action){
   const c=challenge,current=base
@@ -385,7 +385,7 @@ function resetRemote(){
   $('promptBox').hidden=screenImage.hidden=true
   $('matches').replaceChildren()
   $('fillStatus').textContent=''
-  $('address').value=$('typing').value=$('remoteError').textContent=''
+  $('remoteAddress').value=$('typing').value=$('remoteError').textContent=''
   if(frameURL)URL.revokeObjectURL(frameURL)
   screenImage.removeAttribute('src')
 }

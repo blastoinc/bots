@@ -28,16 +28,19 @@ test("discovery and browser aliases, frames, CRUD and control audit", async () =
   for (const path of ["status", "health", "capabilities"]) {
     const data = await api(path)
     assert.equal(data.api_version, "2026-12-22")
-    assert.deepEqual(data.capabilities, [
+    const flags = [
       "remote_desktop_control",
       "onepassword_connector",
       "core_secrets_vault",
       "remote_credential_fill",
       "remote_webauthn_bridge",
-    ])
+    ]
+    if (path === "status") assert.deepEqual(data.capabilities, flags)
+    else for (const flag of flags) assert.equal(data.capabilities[flag], true)
   }
   const { id } = await api("browser/sessions", "POST", { mode: "browser" })
   const path = "remote-sessions/" + id
+  assert.equal((await api("browser/sessions/" + id)).session.id, id)
   assert.equal((await api("remote-sessions")).sessions[0].id, id)
   assert.equal((await api(path, "PATCH", { name: "test" })).session.name, "test")
   await api(path + "/frame", "POST", { data_url: "image", width: 800, height: 600 })

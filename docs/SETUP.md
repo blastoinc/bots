@@ -1,0 +1,95 @@
+# Set up Blasto Bots
+
+Start with one workspace and a test conversation. You can explore the interface before connecting a model or enabling email.
+
+## 1. Understand what runs where
+
+```text
+Flutter bots-app ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blasto.dev)
+                         ↕                              ↕
+                 BotsDO and SQLite              task workers and models
+                         ↓
+                 Cloudflare Email Sending
+
+Flutter vibe-app ↔ Blasto Vibe (vibe.blasto.dev)
+```
+
+Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds the owner, configuration, conversations, files and task queue. An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names and up to 80 messages. Choose a trusted backend.
+
+Blasto Vibe is a companion service. Configure its connection to the intended Core project and Bots workspace in the companion deployment where supported. The walkthrough checks the supplied Core and Vibe URLs for valid configuration. This Worker has no shared identity, automatic conversation sync or Vibe provisioning protocol.
+
+## 2. Try a local workspace
+
+Install Node 22 and Wrangler 4. From the root of the `blastoinc/bots` checkout run
+
+```sh
+npm ci
+cp .dev.vars.example .dev.vars
+```
+
+Before starting Wrangler, remove the two placeholder backend variables from the copy or replace both with your own URL and token. For local email testing set `DEV_OUTBOX="true"` in that file. Keep it private. Run `npx wrangler dev`. Open the printed localhost URL, create the owner and open **Setup Walkthrough**. Local data stays separate from production.
+
+## 3. Deploy the Worker and database
+
+1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
+2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment. No separate database server is needed.
+3. Restrict access to the deployment during registration. Run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
+4. **Claim the owner immediately.** The first successful setup request wins. Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password.
+5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
+
+For optional object storage, provision a private R2, S3 or GCS bucket or an Azure Blob container in the service handling large artifacts. Give that service access only to its tenant's objects, configure its supported storage adapter and test a write and read with a disposable file. Use an R2 binding for a compatible Worker or the service's secret store for external provider credentials. This repository stores text files in SQLite. It has no external storage adapter, so adding a bucket alone leaves the database unchanged.
+
+## 4. Connect a provider and companion services
+
+Open **#setup**. Supply the Blasto Core control plane URL and its admin token, or verify the existing connection. To pin them at deployment time, use `npx wrangler secret put NAME` for each of the first two variables in `.dev.vars.example`. Set both together. Worker overrides take precedence.
+
+Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. Send a short DM to confirm a real model can answer.
+
+Set optional Worker variables `CORE_URL` and `VIBE_URL` to your companion base URLs, for example `https://core.blasto.dev` and `https://vibe.blasto.dev`. These describe the companion deployments. The authenticated task destination still comes from #setup or the pinned backend variables. Check the same project in each service before sharing data.
+
+## 5. Enable Cloudflare Email Sending
+
+1. Use a domain you control. For Blasto Inc's domain, run `npx wrangler email sending enable blasto.dev`. Substitute your own domain and sender when appropriate. Complete the DNS steps shown by Cloudflare and wait for verification.
+2. Uncomment the following line in `wrangler.jsonc` only after onboarding.
+
+   ```jsonc
+   "send_email": [{ "name": "EMAIL" }],
+   ```
+
+3. Configure optional Worker variables `EMAIL_FROM` (defaults to `bots@blasto.dev`), `EMAIL_FROM_NAME` (Blasto Bots) and `EMAIL_REPLY_TO` (defaults to the sender). Use a sender on your verified domain. The native binding needs no REST token. Keep `DEV_OUTBOX` unset in production. Run `npx wrangler deploy`.
+4. Open **Settings → Cloudflare Email Sending** and send a test. Check the inbox separately from the acceptance status. If you signed up before enabling delivery, request a fresh verification code. Paste it in **Verify Email** in Settings or on the sign-in page.
+5. Save notification preferences for human input, bot milestones and worker failures. Verified owners receive security alerts independently of those choices. Invitations share a location only. They never create another account or send credentials.
+
+Without the binding, the latest 50 messages live in memory in the current isolate and disappear on eviction. Tests can inspect `outbox` from `src/email.ts`. The local logging flag prints sensitive codes to your terminal. Never use shared logs for this. A binding failure reports a failed test and leaves the account usable.
+
+## 6. Pair Flutter clients and secure access
+
+In a compatible **bots-app** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or generate a key under **Security → API key** if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-app**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
+
+Mark mobile pairing in **Setup Walkthrough** after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. Dismiss and reopen the walkthrough from the sidebar to recheck configuration.
+
+Local sessions expire after 30 days. GitHub and Cloudflare Access can also authenticate the owner as described in the [README](../README.md). If locked out, select **Forgot Password**, enter the verified address, then paste the code into **Reset Password** with a new password. A successful reset invalidates local sessions. Rotate a compromised API key separately and review external identity sessions.
+
+## API quick reference
+
+Use JSON with the same origin for browser writes. Unless marked public, these operations require owner authentication.
+
+| Method and path | Body or result |
+| --- | --- |
+| GET /api/setup/walkthrough | Six steps, `api_version`, `capabilities`, email check and progress |
+| POST /api/setup/walkthrough/progress | Optional booleans `dismissed` and `mobile` |
+| POST /api/auth/forgot-password | Public `email`, generic success, five requests per workspace per 15 minutes |
+| POST /api/auth/reset-password | Public `token` and `password` |
+| POST /api/auth/verify-email/request | Empty object, uses saved owner address |
+| POST /api/auth/verify-email/confirm | Public `token` |
+| GET or PUT /api/notifications/email/preferences | Read or update `human_needed`, `bot_activity`, `worker_health` |
+| GET /api/email/status | Sender, binding, verification and last test status |
+| POST /api/email/test | Empty object, sends to owner |
+| POST /api/invites | Recipient `email` |
+
+## Troubleshooting
+
+- **Missing code** — Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
+- **401 or wrong workspace** — Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
+- **Provider pending** — Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.
+- **Task stuck** — Check the backend job and worker logs, then review the poll timeout in Settings. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.

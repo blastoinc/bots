@@ -1,21 +1,37 @@
 import { en, translator } from "./i18n/messages.ts"
 
 export const defaults = {
+  vibe_url: "",
+  vibe_token: "",
   foreman_url: "",
   foreman_token: "",
   foreman_project: "",
   foreman_submit_path: "/api/tasks/submit",
   max_hops: 5,
   poll_timeout_s: 180,
+  voice_model: "auto",
+  push_webhook_url: "",
 }
-export type Settings = typeof defaults
+type VibeSettings = "vibe_url" | "vibe_token"
+export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>>
 
 interface Result {
+  model?: string
   task_ids?: string[]
   status?: string
   report?: string
-  human_question?: { question: string }
+  human_question?: string | import("./worksheets.ts").HumanQuestion
   error?: string
+}
+
+export class ForemanError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(message)
+  }
 }
 
 export async function foreman<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
@@ -30,8 +46,13 @@ export async function foreman<T = Result>(s: Settings, path: string, body?: unkn
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   })
-  if ([401, 403].includes(res.status)) throw Error(en.badToken)
-  if (!res.ok) throw Error(translator("en")("http", { status: res.status }))
+  if (!res.ok) {
+    const message = [401, 403].includes(res.status)
+      ? en.badToken
+      : translator("en")("http", { status: res.status })
+    throw new ForemanError(message, res.status, await res.json().catch(() => null))
+  }
+  if (res.status === 204) return {} as T
   return res.json<T>()
 }
 
@@ -42,7 +63,7 @@ export function answer(job: Result) {
     throw Error(en.noReport)
   }
   throw Error(
-    ["Blasto", job.status || en.invalidJob, job.human_question?.question || job.error]
+    ["Blasto Core", job.status || en.invalidJob, (typeof job.human_question === "string" ? job.human_question : job.human_question?.question) || job.error]
       .filter(Boolean)
       .join(" "),
   )

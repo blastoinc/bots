@@ -3,7 +3,7 @@ import { en, localize, translator } from "./i18n/messages.ts"
 import { foreman, type Settings } from "./foreman.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
-// Foreman name, type, suggested model, credential variable and optional base URL.
+// Blasto Core name, type, suggested model, credential variable and optional base URL.
 const providers = {
   "Workers AI": ["workers_ai", "openai_compatible", llama, "CLOUDFLARE_API_TOKEN"],
   OpenAI: ["openai", "openai_compatible", "gpt-4o-mini", "OPENAI_API_KEY", "https://api.openai.com/v1"],
@@ -68,15 +68,19 @@ function replyLabel(value: string, lang: Language) {
   }
 }
 
-export function view(x: Setup, lang: Language) {
-  const replies = prompt(x)[1]
+export function view(x: Setup, lang: Language = "en") {
+  const [question, replies] = prompt(x)
+  const replyLabels = replies.map(r => replyLabel(r, lang))
   const messages = x.messages.map(({ sender, text, instruction }) => ({
     sender,
     text: sender === "You" ? replyLabel(text, lang) : localize(lang === "es" ? instruction ?? text : text, lang),
   }))
   return {
     step: x.step, revision: x.revision, messages, replies,
-    replyLabels: replies.map(r => replyLabel(r, lang)), complete: x.step === "done",
+    question: localize(question, lang), input_type: replies.length ? "select" : "text",
+    options: replies.map((value, i) => ({ value, label: replyLabels[i] })),
+    allow_custom: ["repo", "endpoint", "model"].includes(x.step),
+    replyLabels, complete: x.step === "done",
   }
 }
 

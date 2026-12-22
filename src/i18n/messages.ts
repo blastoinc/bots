@@ -17,7 +17,13 @@ const templates = ["modelKey", "unknown", "self", "maxHops", "http"] as const
 
 export function localize(text: string, lang: Language) {
   // Only call this on generated messages, never user text or bot responses.
-  text = text.replace(/\b(?:Agent )?Foreman\b/g, "Blasto")
+  text = text.replace(/\b(?:Agent )?Foreman\b/g, "Blasto Core")
+  // Earlier catalogs used the short product name in generated messages.
+  const updated = text.replace(/\bBlasto\b(?! Core)/, "Blasto Core")
+  if (fixed.has(updated) || (["http", "modelKey"] as const).some(id => {
+    const [start, end] = en[id].split(/{{\w+}}/)
+    return updated.startsWith(start) && updated.endsWith(end)
+  })) text = updated
   // Older setup entries may include a generated introductory sentence.
   if (lang === "es") text = text.replace(/^[\w ,’'-]{3,90}[.!] (?=.+)/, (intro) =>
     fixed.has(text.slice(intro.length)) || text.slice(intro.length).startsWith(en.modelKey.split("{{")[0]) ? "" : intro,

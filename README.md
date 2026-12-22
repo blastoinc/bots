@@ -89,6 +89,17 @@ Clients register with `/api/push/register`. To send notifications, set `PUSH_WEB
 
 For each bot message, the Worker posts `{notification, registrations}` to that relay. `notification` has `title`, `body`, `thread`, `parent_id`, `message_id` and `badge` (total unread). `registrations` includes the device tokens and Web Push keys, so only use a relay you trust. The relay holds the APNs, FCM and VAPID credentials and sends the notifications. Without a webhook or registrations nothing is sent, and webhook failures never block messages. The web UI does not subscribe to Web Push itself.
 
+## Optional Blasto licensing
+
+Without a key, Bots reports an active self-hosted plan and makes no license requests. License status is informational. It does not restrict bot operations.
+
+- Set `BLASTO_ADMIN_URL` to your trusted Blasto Admin base URL for online checks and code redemption. Settings → License & Trial accepts a license key or an invitation code and email address. The workspace stores the activated key in its Durable Object.
+- Alternatively, set the Worker secret `BLASTO_LICENSE_KEY` to manage the key through deployment. In the installation owner's default workspace, this overrides any stored key and disables activation and redemption. Other workspaces manage their own keys and verification caches.
+- For offline verification only, omit the Admin URL and set `BLASTO_LICENSE_SIGNING_SECRET` as a Worker secret. Use this only on trusted deployments because the shared HMAC secret can also issue keys.
+- `BLASTO_LICENSE_GRACE_HOURS` defaults to 168. During an Admin outage, a previously approved key remains valid up to this many hours after verification, capped at license expiry. Set it to 0 to disable grace. A denial clears the cached approval.
+
+The existing authentication gate protects `GET /api/license/status`, `POST /api/license/activate` with JSON `{"license_key":"…"}`, and `POST /api/license/redeem` with JSON `{"code":"…","email":"…"}`. Successful requests return public license status.
+
 ## API
 
 Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.

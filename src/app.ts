@@ -6,6 +6,7 @@ import {
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
@@ -93,7 +94,7 @@ export class App {
 
   constructor(
     private db: SyncKvStorage,
-    private env: Config,
+    private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
   ) {}
 
@@ -107,7 +108,12 @@ export class App {
   }
 
   private workspace(context: Context) {
-    const env = context.prefix ? { AI: this.env.AI, VIBE_URL: this.env.VIBE_URL } : this.env
+    const env = context.prefix ? {
+      AI: this.env.AI, VIBE_URL: this.env.VIBE_URL,
+      BLASTO_ADMIN_URL: this.env.BLASTO_ADMIN_URL,
+      BLASTO_LICENSE_SIGNING_SECRET: this.env.BLASTO_LICENSE_SIGNING_SECRET,
+      BLASTO_LICENSE_GRACE_HOURS: this.env.BLASTO_LICENSE_GRACE_HOURS,
+    } : this.env
     const browsers = this.browsers.get(context.prefix) ?? new Browsers()
     this.browsers.set(context.prefix, browsers)
     return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
@@ -155,7 +161,7 @@ class Workspace {
 
   constructor(
     private shared: SyncKvStorage,
-    private env: Config,
+    private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
     private context: Context,
     private setups: Set<string>,
@@ -465,7 +471,7 @@ class Workspace {
       }
       if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db)
       const match = pathname.match(
-        /^\/api\/(storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: "Not found" }, { status: 404 })
       if (!match) return missing()
@@ -480,6 +486,15 @@ class Workspace {
       const d: Record<string, any> | null =
         write || (route === "push" && method === "DELETE") ? await readBody().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
+      if (route === "license") {
+        const license = new Licensing(this.db, this.env)
+        const reply = (result: unknown) => json(result, { headers: { "Cache-Control": "no-store" } })
+        if (sub) return missing()
+        if (method === "GET" && id === "status") return reply(await license.status())
+        if (method === "POST" && id === "activate") return reply(await license.activate(field(d.license_key, true)))
+        if (method === "POST" && id === "redeem") return reply(await license.redeem(field(d.code, true), field(d.email, true)))
+        return missing()
+      }
       const team = this.team()
       const { bots, rooms, settings } = team
       const { user, workspace } = this.context

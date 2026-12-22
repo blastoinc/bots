@@ -1303,6 +1303,200 @@
           "notes": "Planned: not implemented as of commit b59a6f6. Updates the caller's own preferences; omitted values are unchanged. Email is sent through Cloudflare Email Sending by Blasto Core."
         }
       ]
+    },
+    {
+      "id": "bots.license.v1",
+      "api_version": "v1",
+      "capabilities": [
+        "license_status",
+        "license_activation",
+        "trial_redemption"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "status",
+          "valid"
+        ],
+        "error_fields": [
+          "error"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/license/status",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "status": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string|null"
+            },
+            "is_comped": {
+              "type": "boolean"
+            },
+            "is_trial": {
+              "type": "boolean"
+            },
+            "trial_days_remaining": {
+              "type": "number|null"
+            },
+            "expires_at": {
+              "type": "string|null"
+            },
+            "entitlements": {
+              "type": "object|null"
+            },
+            "grace_until": {
+              "type": "string|null"
+            },
+            "tenant_id": {
+              "type": "string"
+            },
+            "license_id": {
+              "type": "string"
+            }
+          },
+          "notes": "Defaults to self-hosted when no key is configured. A cached verification may grant bounded grace during an outage. Returns flat status fields without the license key."
+        },
+        {
+          "method": "POST",
+          "path": "/api/license/activate",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "license_key": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "status": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string|null"
+            },
+            "is_comped": {
+              "type": "boolean"
+            },
+            "is_trial": {
+              "type": "boolean"
+            },
+            "trial_days_remaining": {
+              "type": "number|null"
+            },
+            "expires_at": {
+              "type": "string|null"
+            },
+            "entitlements": {
+              "type": "object|null"
+            },
+            "grace_until": {
+              "type": "string|null"
+            },
+            "tenant_id": {
+              "type": "string"
+            },
+            "license_id": {
+              "type": "string"
+            }
+          },
+          "notes": "Verifies online with Blasto Admin or offline with a configured signing secret before saving the workspace key. Returns flat status fields without the license key."
+        },
+        {
+          "method": "POST",
+          "path": "/api/license/redeem",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "code": {
+              "type": "string",
+              "required": true
+            },
+            "email": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "status": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string|null"
+            },
+            "is_comped": {
+              "type": "boolean"
+            },
+            "is_trial": {
+              "type": "boolean"
+            },
+            "trial_days_remaining": {
+              "type": "number|null"
+            },
+            "expires_at": {
+              "type": "string|null"
+            },
+            "entitlements": {
+              "type": "object|null"
+            },
+            "grace_until": {
+              "type": "string|null"
+            },
+            "tenant_id": {
+              "type": "string"
+            },
+            "license_id": {
+              "type": "string"
+            }
+          },
+          "notes": "Redeems an invitation through Blasto Admin and stores the verified key in the workspace. Returns flat status fields without the license key."
+        }
+      ]
     }
   ],
   "consumes": [

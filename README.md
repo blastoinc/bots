@@ -21,7 +21,7 @@ npm run deploy:cloudflare -- --dry-run
 npm run deploy:cloudflare -- --foreman-path ../core
 ```
 
-The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in the ignored `.foreman-team-deploy.json` (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
+The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in an ignored local JSON file (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
 
 ## Setup chat
 
@@ -124,6 +124,23 @@ Session `control`, `action` and `stream` routes also work under `/bots/:id`. The
 Browser and worker routes proxy the same paths on core. Without a core browser route, sessions are **simulated**: they track URL, history, control and actions in memory with a placeholder frame, load no pages, and disappear when the Durable Object restarts.
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
+
+## Durable storage, snapshots, and fleet health
+
+Blasto Bots supports pluggable durable object storage for uploaded bot icons, file attachments, and workspace snapshots while keeping Durable Object state lean with metadata pointers (`object_key`, `r2_key`, `storage_backend`, `sha256`, `size_bytes`, `content_type`, `created_at`).
+
+Supported backends (with automatic fallback to Durable Object storage when none is bound):
+- **Cloudflare R2** (`r2`): bind `R2_BUCKET` in `wrangler.jsonc`.
+- **S3-compatible** (`s3`): configure `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_PREFIX`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`.
+- **Microsoft Azure Blob Storage** (`azure_blob`): configure `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_CONTAINER`, optional `AZURE_STORAGE_ENDPOINT` / `AZURE_STORAGE_PREFIX`, and `AZURE_STORAGE_SAS_TOKEN` or `AZURE_STORAGE_KEY`.
+- **Google Cloud Storage** (`gcs`): configure `GCS_BUCKET`, `GCS_PROJECT_ID`, optional `GCS_ENDPOINT` / `GCS_PREFIX`, and `GCS_HMAC_ACCESS_KEY` + `GCS_HMAC_SECRET` or `GCS_SERVICE_ACCOUNT_JSON`.
+
+Additional versioned, backward-compatible endpoints under `/api`:
+- `GET /api/capabilities`: API version and supported capabilities discovery.
+- `GET /api/storage/status`, `PUT /api/storage/config`: inspect active storage backend and switch backend for new writes. Send `{"backend":"r2"}` to select a runtime backend. The `storage_backends.runtime` capability lists supported choices. Provider settings below use separate request bodies.
+- `POST /api/storage/objects`, `GET /api/storage/objects/:id`: persist and serve icons/attachments through the active storage backend.
+- `GET /api/snapshots`, `POST /api/snapshots`, `POST /api/snapshots/:id/restore`: save and restore workspace snapshots.
+- `GET /api/health/status`, `POST /api/health/recover`: view Blasto Core fleet health, active storage backend, last context sync timestamp, and trigger worker recovery.
 
 ## Source control
 

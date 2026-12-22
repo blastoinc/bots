@@ -134,7 +134,8 @@ const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
 let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,listening
-const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(bot.icon.src)+'">':''
+const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
+const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(iconSrc(bot.icon))+'">':''
 const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
 const info=m=>m.model+' · '+m.family+' · '+m.speed
 const options=(models,value)=>models.map(m=>'<option value="'+esc(m.model)+'" '+(m.model===value?'selected':'')+'>'+
@@ -216,13 +217,14 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="vcs">Source control</button><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('workers').onclick=workers
   $('vcs').onclick=sourceControl
   $('settings').onclick=settings
   $('security').onclick=security
+  $('health').onclick=health
   $('nav').querySelectorAll('[data-open]').forEach(b=>{
     b.classList.toggle('selected',b.dataset.open===current?.id)
     b.onclick=()=>select(b.dataset.open)
@@ -242,6 +244,7 @@ function select(id){
   room=current?.members
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
+  $('health').classList.remove('selected')
   $('security').classList.remove('selected')
   $('workers').classList.remove('selected')
   $('panel').hidden=true
@@ -688,7 +691,7 @@ function inspect(bot={}){
   const r=bot.routing||{}
   const path='bots/'+bot.id
   let newIcon
-  editor(bot.id?'Bot inspector':'New bot','<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(bot.icon.src)+'"':'hidden')+'>'+
+  editor(bot.id?'Bot inspector':'New bot','<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
     '<label>Upload icon · up to 256 KB<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>'+
     '<div class="row"><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
     (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
@@ -732,6 +735,17 @@ function inspect(bot={}){
   }
   if(bot.id)$('iconAuto').onclick=()=>setIcon({})
   if(!bot.id)return
+  $('panel').insertAdjacentHTML('beforeend','<label>Upload icon to object storage<input id="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>')
+  $('icon').onchange=async e=>{
+    const file=e.target.files[0]
+    if(!file)return
+    const reader=new FileReader()
+    reader.onload=async()=>{
+      await api('storage/objects','POST',{kind:'icon',bot_id:bot.id,content_type:file.type,content_base64:reader.result.split(',')[1]})
+      await load(bot.id)
+    }
+    reader.readAsDataURL(file)
+  }
   $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
     const button=document.createElement('button')
@@ -760,6 +774,51 @@ function editRoom(x={}){
       const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,description:d.description,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
+}
+async function health(){
+  select(null)
+  const v=version
+  $('health').classList.add('selected')
+  $('title').textContent='Health & storage'
+  $('log').textContent='Checking fleet…'
+  const [h,{snapshots}]=await Promise.all([api('health/status'),api('snapshots')])
+  if(v!==version)return
+  const badge=status=>'<span class="badge" style="color:var(--'+(status==='healthy'?'good':status==='recovering'?'blue':'bad')+')">'+esc(status)+'</span>'
+  const time=value=>value?esc(new Date(value).toLocaleString()):'Unknown'
+  $('log').innerHTML='<div class="stack" style="max-width:520px"><div class="row"><h2>Fleet '+badge(h.status)+'</h2><button id="refresh">Refresh</button></div>'+
+    '<small>Last context sync · '+time(h.last_context_sync_at)+' · Core storage · '+esc(h.fleet.storage_backend||'Unknown')+'</small>'+
+    h.workers.map(w=>'<div class="row"><div style="flex:1">'+esc(w.id)+' '+badge(w.status)+'<small>'+esc(w.storage_backend||'Unknown')+' · '+time(w.last_context_sync_at)+'</small></div>'+
+      '<button data-recover="'+esc(w.id)+'" '+(w.status==='recovering'?'disabled':'')+'>Recover</button></div>').join('')+
+    '<hr><h2>Bot storage · '+esc(h.storage_backend)+'</h2><label>Backend for new objects<select id="backend">'+
+    h.capabilities.storage_backends.runtime.map(b=>'<option '+(b===h.storage_backend?'selected':'')+'>'+esc(b)+'</option>').join('')+
+    '</select></label><small>Configure bindings and secrets on the Worker first. Keep earlier backends available for reads.</small>'+
+    '<button id="apply">Save backend</button><hr><div class="row"><h2>Snapshots</h2><button id="backup">Back up now</button></div>'+
+    snapshots.map(s=>'<div class="row"><div style="flex:1">'+time(s.created_at)+'<small>'+esc(s.storage_backend)+' · '+s.size_bytes+' bytes</small></div>'+
+      '<button data-restore="'+esc(s.id)+'">Restore</button></div>').join('')+'</div>'
+  $('refresh').onclick=health
+  function action(button,run){
+    button.onclick=async()=>{
+      button.disabled=true
+      try{await run()}finally{button.disabled=false}
+    }
+  }
+  action($('apply'),async()=>{
+    await api('storage/config','PUT',{backend:$('backend').value})
+    if(v===version)await health()
+  })
+  action($('backup'),async()=>{
+    await api('snapshots','POST',{})
+    if(v===version)await health()
+  })
+  $('log').querySelectorAll('[data-recover]').forEach(b=>action(b,async()=>{
+    await api('health/recover','POST',{worker_id:b.dataset.recover})
+    b.replaceWith('Recovery requested')
+  }))
+  $('log').querySelectorAll('[data-restore]').forEach(b=>action(b,async()=>{
+    if(!confirm('Replace bots, groups and messages with this snapshot?'))return
+    await api('snapshots/'+b.dataset.restore+'/restore','POST',{})
+    await load(null)
+  }))
 }
 async function sourceControl(){
   $('nav').classList.remove('open')

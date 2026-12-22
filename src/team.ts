@@ -1,12 +1,14 @@
+import type { Pointer } from "./storage.ts"
 import type { Context } from "./vibe.ts"
 import { compatible, type ModelInfo } from "./models.ts"
 
 export interface Bot {
+  icon?: Pointer & { id: string }
   id: string
   name: string
   role: string
   system_instructions: string
-  files: { id: string; name: string; content: string }[]
+  files: { id: string; name: string; content: string; object?: Pointer }[]
   routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string }
   pinned?: boolean
 }

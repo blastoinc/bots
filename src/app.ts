@@ -1,12 +1,22 @@
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
-import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
+import {
+  type Bot, type Room, type Message, type TurnOptions,
+  handoff, parseDirectives, payload, pinnedFirst, recipients,
+} from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
+import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
+import { fleet } from "./workers.ts"
+import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
+import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
+import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 import { VibeBridgeClient } from "./vibe.ts"
 import { defaultStorage, fields, validateStorage, type StorageConfig } from "./storage_config.ts"
 
-export const API_VERSION = "2026-12-22"
+export { API_VERSION }
 const capabilities = {
+  ...coreCapabilities,
   vibe_bridge: true,
   bidirectional_context_sync: true,
   chat_project_actions: true,
@@ -24,6 +34,8 @@ export interface Config {
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
+  PUSH_WEBHOOK_URL?: string
+  PUSH_WEBHOOK_TOKEN?: string
 }
 interface Team {
   bots: Bot[]
@@ -36,7 +48,7 @@ interface Turn {
   job?: string
   deadline?: number
 }
-interface Work {
+interface Work extends TurnOptions {
   thread: string
   turns: Turn[]
   due: number
@@ -44,6 +56,10 @@ interface Work {
 
 const json = Response.json.bind(Response)
 const uuid = () => crypto.randomUUID()
+const messagePrefix = (thread: string, parent?: string) =>
+  parent ? "reply/" + thread + "/" + parent + "/" : "msg/" + thread + "/"
+const workKey = (thread: string, parent?: string) => "work/" + thread + (parent ? "/" + parent : "")
+const withBubble = (icon: Icon) => ({ ...icon, bubble: bubbleColors(icon.color) })
 function check(ok: unknown, message = "Invalid request"): asserts ok {
   if (!ok) throw Error(message)
 }
@@ -63,6 +79,7 @@ function errorText(e: unknown, token = "") {
 
 export class App {
   private settingUp = false
+  private browsers = new Browsers()
 
   constructor(
     private db: SyncKvStorage,
@@ -73,19 +90,77 @@ export class App {
   settings(saved: Settings) {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
     return {
+      ...defaults,
       ...saved,
       vibe_url: this.env.VIBE_URL || saved.vibe_url || "",
       vibe_token: this.env.VIBE_API_TOKEN || token || "",
       foreman_url: this.env.FOREMAN_URL || saved.foreman_url,
       foreman_token: this.env.FOREMAN_API_TOKEN || saved.foreman_token,
+      push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
     }
   }
 
-  messages(thread: string, limit?: number) {
+  // Uploads are too large to share the team record. Automatic icons are derived, so reads never write.
+  icon(bot: Bot): Icon {
+    const saved = this.db.get<Icon>("icon/" + bot.id)
+    return !saved || saved.source === "auto" ? autoIcon(bot, saved?.seed) : saved
+  }
+
+  show(bot: Bot) {
+    return { ...bot, icon: withBubble(this.icon(bot)), active_model: botModel(bot) }
+  }
+
+  messages(thread: string, limit?: number, parent?: string) {
     return Array.from(
-      this.db.list<Message>({ prefix: "msg/" + thread + "/", reverse: true, limit }),
+      this.db.list<Message>({ prefix: messagePrefix(thread, parent), reverse: true, limit }),
       (x) => x[1],
     ).reverse()
+  }
+
+  replyCounts(thread: string) {
+    return this.db.get<Record<string, number>>("replies/" + thread) ?? {}
+  }
+
+  // Keyed by thread, or thread/parent for replies.
+  unreadCounts() {
+    return this.db.get<Record<string, number>>("unread") ?? {}
+  }
+
+  unread() {
+    const threads: Record<string, number> = {}
+    const replies: Record<string, number> = {}
+    let total = 0
+    for (const [key, count] of Object.entries(this.unreadCounts())) {
+      const [thread, parent] = key.split("/")
+      if (parent) replies[parent] = count
+      else threads[thread] = count
+      total += count
+    }
+    return { total, threads, replies }
+  }
+
+  clearUnread(match: (key: string) => boolean) {
+    const counts = this.unreadCounts()
+    const kept = Object.entries(counts).filter(([key]) => !match(key))
+    if (kept.length < Object.keys(counts).length) this.db.put("unread", Object.fromEntries(kept))
+  }
+
+  registrations() {
+    return Array.from(this.db.list<Registration>({ prefix: "push/" }), (x) => x[1])
+  }
+
+  private async push(team: Team, messages: Message[]) {
+    const url = this.settings(team.settings).push_webhook_url
+    if (!url || !messages.length) return
+    const registrations = this.registrations()
+    if (!registrations.length) return
+    // The environment token is only for the environment URL.
+    const token = this.env.PUSH_WEBHOOK_URL ? this.env.PUSH_WEBHOOK_TOKEN : undefined
+    const { total } = this.unread()
+    await Promise.all(messages.map((m) => {
+      const group = team.rooms.find((r) => r.id === m.thread)?.name
+      return deliver(url, token, notification(m, group, total), registrations)
+    }))
   }
 
   add(
@@ -95,27 +170,103 @@ export class App {
     sender = "System",
     hop = 0,
     to?: string,
+    extra: Partial<Message> = {},
   ) {
     const seq = (this.db.get<number>("seq") || 0) + 1
-    const msg = { id: uuid(), thread, sender_type, sender, text, hop, to, created_at: new Date().toISOString() }
+    const msg: Message = {
+      id: uuid(), thread, sender_type, sender, text, hop, to, created_at: new Date().toISOString(), ...extra,
+    }
     this.db.put("seq", seq)
-    this.db.put("msg/" + thread + "/" + String(seq).padStart(16, "0"), msg)
+    this.db.put(messagePrefix(thread, msg.parent_id) + String(seq).padStart(16, "0"), msg)
+    if (msg.parent_id && sender_type !== "system") {
+      const counts = this.replyCounts(thread)
+      this.db.put("replies/" + thread, { ...counts, [msg.parent_id]: (counts[msg.parent_id] ?? 0) + 1 })
+    }
+    if (sender_type === "bot") {
+      const counts = this.unreadCounts()
+      const key = thread + (msg.parent_id ? "/" + msg.parent_id : "")
+      this.db.put("unread", { ...counts, [key]: (counts[key] ?? 0) + 1 })
+    }
     return msg
   }
 
+  // Responses are { ok, api_version, ...fields } or { ok, api_version, error: { code, message } }.
+  private async versioned(req: Request, [, resource, botId, id, sub]: RegExpMatchArray) {
+    const team = this.db.get<Team>("team")
+    const s = this.settings(team?.settings ?? defaults)
+    const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
+    try {
+      const core = coreClient(s)
+      const { browsers } = this
+      const route = req.method + " " + (resource ?? sub ?? (id ? "session" : "sessions"))
+      if (route === "GET health") return reply({ service: "bots", capabilities })
+      if (route === "GET workers") return reply({ capabilities, ...(await fleet(core)) })
+      if (route === "GET capabilities") {
+        const remote = await core?.capabilities().catch(() => null)
+        // Cores without discovery still count as connected when their state route answers.
+        const connected = !!remote || (!!core && (await foreman(s, "/api/state").then(() => true, () => false)))
+        return reply({ service: "bots", capabilities, core_connected: connected, core: remote ?? null })
+      }
+
+      const bots = team?.bots ?? starters().bots
+      if (botId && !bots.some((b) => b.id === botId)) throw notFound("Bot")
+      if (botId && id && (await browsers.get(core, id)).bot_id !== botId) throw notFound("Browser session")
+      const body = req.method === "POST" ? await req.text() : ""
+      const d: Raw = body ? JSON.parse(body) : {}
+      check(d && typeof d === "object" && !Array.isArray(d))
+      switch (route) {
+        case "GET sessions": {
+          const sessions = await browsers.list(core)
+          return reply({ sessions: botId ? sessions.filter((x) => x.bot_id === botId) : sessions })
+        }
+        case "POST sessions": {
+          const owner = botId ?? d.bot_id ?? null
+          if (owner !== null && !bots.some((b) => b.id === owner)) throw notFound("Bot")
+          return reply({ session: await browsers.create(core, parseSession(d, owner)) })
+        }
+        case "GET session":
+          return reply({ session: await browsers.get(core, id) })
+        case "DELETE session":
+          await browsers.remove(core, id)
+          return reply({})
+        case "POST control":
+          return reply({ session: await browsers.control(core, id, parseController(d.controller)) })
+        case "POST action":
+          return reply(await browsers.act(core, id, parseController(d.actor ?? "ai"), parseAction(d)))
+        case "GET stream":
+          return reply(await browsers.stream(core, id))
+      }
+      throw notFound()
+    } catch (e) {
+      const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
+      const error = { code, message: errorText(e, s.foreman_token) }
+      return json({ ok: false, api_version: API_VERSION, error }, { status })
+    }
+  }
+
   async fetch(req: Request) {
+    const versioned = new URL(req.url).pathname.match(
+      /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
+    )
+    if (versioned) return this.versioned(req, versioned)
     try {
       const method = req.method
-      const url = new URL(req.url)
-      const match = url.pathname.match(
-        /^\/api\/(capabilities|storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/([\w-]+)(?:\/([\w-]+))?)?)?$/,
+      const { pathname, searchParams } = new URL(req.url)
+      const match = pathname.match(
+        /^\/api\/(storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding|icons|push)(?:\/([\w-]+)(?:\/([\w-]+)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: "Not found" }, { status: 404 })
       if (!match) return missing()
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT"
-      const emptyTest = route === "storage" && id === "test" && method === "POST" && !req.body
-      const d = write && !emptyTest ? await req.json<Record<string, any>>().catch(() => null) : {}
+      const readBody = async () => {
+        const raw = await req.text()
+        const emptyTest = route === "storage" && id === "test" && method === "POST"
+        if (!raw && (sub === "read" || emptyTest)) return {}
+        return JSON.parse(raw)
+      }
+      const d: Record<string, any> | null =
+        write || (route === "push" && method === "DELETE") ? await readBody().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
       const stored = this.db.get<Team>("team")
       // Show the starter team in memory until the first mutation persists it; GETs never write.
@@ -124,7 +275,6 @@ export class App {
       const s = this.settings(settings)
       const vibe = new VibeBridgeClient(this.db, s)
       const result = (data: object) => json({ ok: true, api_version: API_VERSION, ...data })
-      if (route === "capabilities" && !id && method === "GET") return json({ ...metadata, service: "bots" })
       if (route === "storage" && !sub) {
         const current = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
         if (id === "config" && method === "GET") return result({ config: current })
@@ -137,7 +287,7 @@ export class App {
       }
       if (route === "vibe" && id === "projects") {
         if (!sub && method === "GET")
-          return result({ projects: await vibe.listProjects(url.searchParams.get("q") ?? url.searchParams.get("query") ?? "") })
+          return result({ projects: await vibe.listProjects(searchParams.get("q") ?? searchParams.get("query") ?? "") })
         if (method !== "POST") return missing()
         if (!sub) {
           const project = await vibe.createProject({
@@ -159,7 +309,10 @@ export class App {
       if (method === "POST" && !fileId && (link || (route === "vibe" && id === "context" && sub === "sync"))) {
         const thread = link ? id : field(d.thread_id, true)
         check([...bots, ...rooms].some(x => x.id === thread), "Unknown thread")
-        check(!this.db.get("work/" + thread), "Wait for the thread to finish")
+        check(
+          !this.db.get(workKey(thread)) && !Array.from(this.db.list({ prefix: workKey(thread) + "/", limit: 1 })).length,
+          "Wait for the thread to finish",
+        )
         if (link && d.project_id === null) {
           this.db.delete("vibe/link/" + thread)
           return result({ thread_id: thread, project_id: null })
@@ -179,7 +332,12 @@ export class App {
       }
       const bot = bots.find((b) => b.id === id)
       const room = rooms.find((r) => r.id === id)
-      const busy = this.db.get<Work>("work/" + id)
+      const parentId: unknown = route === "threads" ? searchParams.get("parent_id") || d.parent_id || undefined : undefined
+      check(parentId === undefined || typeof parentId === "string")
+      const parent = parentId
+        ? this.messages(id).find((m) => m.id === parentId && m.sender_type !== "system")
+        : undefined
+      const busy = this.db.get<Work>(workKey(id, parentId))
       const save = (value: unknown) => {
         this.db.put("team", team)
         return json(value)
@@ -187,23 +345,32 @@ export class App {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { foreman_token, vibe_token, ...summary } = s
+          const { foreman_token, vibe_token, push_webhook_url, ...summary } = s
           return json({
             ...metadata,
             onboarding: view(setup()),
-            bots,
-            rooms,
+            bots: pinnedFirst(bots).map((b) => this.show(b)),
+            rooms: pinnedFirst(rooms),
+            models: catalog([
+              ...Object.values(setup().providers).map((p) => p.model),
+              ...bots.map((b) => b.routing.model),
+            ]),
+            voice_models: voiceCatalog(s.voice_model),
+            unread: this.unread(),
             settings: {
               ...summary,
               has_vibe_token: !!vibe_token,
               vibe_url_locked: !!this.env.VIBE_URL,
               vibe_token_locked: !!this.env.VIBE_API_TOKEN,
               has_token: !!foreman_token,
+              has_push_webhook: !!push_webhook_url,
               url_locked: !!this.env.FOREMAN_URL,
               token_locked: !!this.env.FOREMAN_API_TOKEN,
             },
           })
         }
+        // A light poll for badges, since the full state carries every icon.
+        if (route === "state" && id === "unread" && !sub) return json(this.unread())
         if (route === "foreman" && id === "test" && !sub) {
           try {
             await foreman(s, "/api/state")
@@ -212,8 +379,15 @@ export class App {
             return json({ ok: false, status: errorText(e, s.foreman_token) })
           }
         }
-        if (route === "threads" && sub === "messages" && !fileId && (bot || room))
-          return json({ messages: this.messages(id), thinking: !!busy, vibe: vibe.linked(id) })
+        if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
+          if (parentId) {
+            check(parent, "Message not found")
+            return json({ parent, messages: this.messages(id, undefined, parentId), thinking: !!busy, vibe: vibe.linked(id) })
+          }
+          const counts = this.replyCounts(id)
+          const messages = this.messages(id).map((m) => (counts[m.id] ? { ...m, reply_count: counts[m.id] } : m))
+          return json({ messages, thinking: !!busy, vibe: vibe.linked(id) })
+        }
         return missing()
       }
 
@@ -251,7 +425,7 @@ export class App {
 
       if (route === "settings" && !id && method === "PUT") {
         check(!this.settingUp, "Setup is busy. Please retry.")
-        for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path"] as const)
+        for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
           if (key in d) settings[key] = d[key]
@@ -268,8 +442,10 @@ export class App {
           check(!this.env.VIBE_API_TOKEN, "Set VIBE_URL alongside VIBE_API_TOKEN")
           if (!d.vibe_token) settings.vibe_token = ""
         }
+        if ("voice_model" in d) settings.voice_model = modelName(d.voice_model)
         check(!settings.foreman_url || validUrl(settings.foreman_url), "Invalid Control Plane URL")
         check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), "Invalid submit path")
+        check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
         if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
           check(!this.env.FOREMAN_API_TOKEN, "Set FOREMAN_URL alongside FOREMAN_API_TOKEN")
           if (!d.foreman_token) settings.foreman_token = ""
@@ -285,19 +461,73 @@ export class App {
         return save({ ok: true })
       }
 
-      if (route === "threads" && method === "POST" && sub === "messages" && !fileId && (room || bot)) {
+      if (route === "push" && id === "register" && !sub) {
+        const saved = this.registrations()
+        if (method === "POST") {
+          const next = subscription(d)
+          const existing = saved.find((r) => sameTarget(r, next))
+          const registration: Registration = { ...next, id: existing?.id ?? uuid() }
+          this.db.put("push/" + registration.id, registration)
+          return json({ ok: true, id: registration.id, count: saved.length + (existing ? 0 : 1) })
+        }
+        if (method === "DELETE") {
+          const removed = saved.filter(selector(d))
+          for (const r of removed) this.db.delete("push/" + r.id)
+          return json({ ok: true, removed: removed.length, count: saved.length - removed.length })
+        }
+        return missing()
+      }
+
+      if (route === "threads" && sub === "read" && !fileId && method === "POST" && (bot || room)) {
+        check(!parentId || parent, "Message not found")
+        const key = id + (parent ? "/" + parent.id : "")
+        this.clearUnread((k) => k === key)
+        return json({ ok: true, unread: this.unread() })
+      }
+
+      // Preview an icon before its bot exists.
+      if (route === "icons" && id === "generate" && !sub && method === "POST") {
+        const subject = {
+          name: field(d.name ?? ""),
+          role: field(d.role ?? ""),
+          system_instructions: field(d.system_instructions ?? ""),
+        }
+        return json(withBubble(makeIcon(d, subject)))
+      }
+
+      const speaking = sub === "voice" || d.mode === "voice"
+      if (route === "threads" && method === "POST" && (sub === "messages" || sub === "voice") && !fileId && (room || bot)) {
+        check(!parentId || parent, "Message not found")
         check(!busy, "This thread is still thinking")
+        check(d.mode === undefined || d.mode === "chat" || d.mode === "voice", "Invalid mode")
         const text = field(d.text, true)
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, "Add members to this room first")
-        const msg = this.add(id, text, "user", "You")
-        const work: Work = { thread: id, turns: targets.map((b) => ({ bot: b.id, hop: 0 })), due: Date.now() }
+        const model = modelName(d.model ?? d.model_override)
+        const requested = modelName(d.voice_model)
+        const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
+        const msg = this.add(id, text, "user", "You", 0, undefined, {
+          parent_id: parent?.id,
+          meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
+          voice: voice ? describe(voice) : undefined,
+        })
+        const work: Work = {
+          thread: id,
+          turns: targets.map((b) => ({ bot: b.id, hop: 0 })),
+          due: Date.now(),
+          model,
+          voice,
+          parent,
+        }
         if (!s.foreman_url)
-          this.add(id, "Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
-        else this.db.put("work/" + id, work)
+          this.add(
+            id, "Connect Blasto Core in Settings. Enter the Control Plane URL and token.",
+            "system", "System", 0, undefined, { parent_id: parent?.id },
+          )
+        else this.db.put(workKey(id, parent?.id), work)
         const response = save(msg)
         const warning = await vibe.record(msg)
-        if (warning) this.add(id, warning)
+        if (warning) this.add(id, warning, "system", "System", 0, undefined, { parent_id: parent?.id })
         if (s.foreman_url) await this.schedule(work.due)
         return response
       }
@@ -321,7 +551,12 @@ export class App {
         else bot.files.push(next)
         return save(next)
       }
+      if (route === "bots" && bot && sub === "icon" && !fileId && create) {
+        this.db.put("icon/" + id, makeIcon(d, bot, this.icon(bot)))
+        return save(this.show(bot))
+      }
       if (sub || (create ? !!id : !id)) return missing()
+      check(d.pinned === undefined || typeof d.pinned === "boolean", "Invalid pinned value")
       if (route === "bots") {
         if (!create && !bot) return missing()
         if (remove) {
@@ -342,6 +577,7 @@ export class App {
             system_instructions: field(d.system_instructions ?? bot?.system_instructions ?? ""),
             files: bot?.files ?? [],
             routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? "") },
+            pinned: d.pinned ?? bot?.pinned ?? false,
           }
           if (create && d.files !== undefined) {
             check(Array.isArray(d.files), "Invalid files")
@@ -351,10 +587,14 @@ export class App {
               content: field(f.content ?? ""),
             }))
           }
+          if (create && d.icon !== undefined) {
+            check(d.icon && typeof d.icon === "object", "Invalid icon")
+            this.db.put("icon/" + next.id, makeIcon(d.icon, next))
+          }
           if (bot) Object.assign(bot, next)
           else if (!stored) team.bots = [...starters().bots, next]
           else bots.push(next)
-          return save(next)
+          return save(this.show(next))
         }
       } else if (route === "rooms") {
         if (!create && !room) return missing()
@@ -365,60 +605,87 @@ export class App {
             Array.isArray(members) && members.every((m) => bots.some((b) => b.id === m)),
             "Invalid room members",
           )
-          const next = { id: id || uuid(), name: field(d.name ?? room?.name, true), members }
+          const next: Room = {
+            id: id || uuid(),
+            name: field(d.name ?? room?.name, true),
+            members,
+            description: field(d.description ?? room?.description ?? ""),
+            pinned: d.pinned ?? room?.pinned ?? false,
+          }
           if (room) Object.assign(room, next)
           else rooms.push(next)
           return save(next)
         }
       } else return missing()
-      check(!busy, "Wait for the thread to finish")
+      check(
+        !busy && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length,
+        "Wait for the thread to finish",
+      )
       this.db.delete("vibe/link/" + id)
-      for (const [key] of this.db.list({ prefix: "msg/" + id + "/" })) this.db.delete(key)
+      for (const prefix of ["msg/", "reply/"])
+        for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
+      this.db.delete("replies/" + id)
+      this.db.delete("icon/" + id)
+      this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
       return json({ ok: false, api_version: API_VERSION, error: errorText(e) }, { status: 400 })
     }
   }
 
-  // One Foreman request per alarm. Persist the job ID between polls and across evictions.
+  // One Blasto Core request per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
     const pending = () =>
       Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
     const work = pending()
     if (!work) return
     if (work.due > Date.now()) return this.schedule(work.due)
-    const { thread, turns } = work
+    const { thread, turns, parent } = work
+    const key = workKey(thread, parent?.id)
+    const scope = { parent_id: parent?.id }
     const turn = turns[0]
     const team = this.db.get<Team>("team")!
     const s = this.settings(team.settings)
     const vibe = new VibeBridgeClient(this.db, s)
     const bot = team.bots.find((b) => b.id === turn.bot)
+    const posted: Message[] = []
     try {
       check(bot, "Bot was removed.")
       if (!turn.job) {
-        const body = payload(bot, team.bots, this.messages(thread, 80), vibe.linked(thread))
+        const body = payload(bot, team.bots, this.messages(thread, parent ? 79 : 80, parent?.id), work, vibe.linked(thread))
         const result = await foreman(s, s.foreman_submit_path, body)
         const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Agent Foreman returned no task ID")
+        check(typeof job === "string" && /^[\w.-]+$/.test(job), "Blasto Core returned no task ID")
         turn.job = job
         turn.deadline = Date.now() + s.poll_timeout_s * 1000
       } else {
         const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, "Agent Foreman timed out.")
-        const report = answer(await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000)))
+        check(remaining > 0, "Blasto Core timed out.")
+        const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
+        const report = answer(result)
         if (report !== null) {
           turns.shift()
           const { visible, sends } = parseDirectives(
             redact(report, s.foreman_token),
           )
+          // Prefer the model Blasto Core reports over the requested one.
+          const used = typeof result.model === "string" && result.model ? result.model : work.model
+          const extra: Partial<Message> = {
+            ...scope,
+            bot_id: bot.id,
+            meta: botModel(bot, used),
+            voice: work.voice ? describe(work.voice) : undefined,
+          }
           const reply = async (text: string, hop: number, to?: string) => {
-            const warning = await vibe.record(this.add(thread, text, "bot", bot.name, hop, to))
-            if (warning) this.add(thread, warning)
+            const message = this.add(thread, text, "bot", bot.name, hop, to, extra)
+            posted.push(message)
+            const warning = await vibe.record(message)
+            if (warning) this.add(thread, warning, "system", "System", 0, undefined, scope)
           }
           if (visible) await reply(visible, turn.hop)
           for (const send of sends) {
             const target = handoff(team.bots, bot, send.to, turn.hop, s.max_hops)
-            if (typeof target === "string") this.add(thread, target, "system", "System", turn.hop)
+            if (typeof target === "string") this.add(thread, target, "system", "System", turn.hop, undefined, scope)
             else {
               await reply(send.message, turn.hop + 1, target.name)
               turns.push({ bot: target.id, hop: turn.hop + 1 })
@@ -428,13 +695,15 @@ export class App {
       }
     } catch (e) {
       turns.shift()
-      this.add(thread, errorText(e, s.foreman_token), "system", "System", turn.hop)
+      this.add(thread, errorText(e, s.foreman_token), "system", "System", turn.hop, undefined, scope)
     }
     if (turns.length) {
       work.due = turns[0] === turn ? Math.min(Date.now() + 2000, turn.deadline!) : Date.now()
-      this.db.put("work/" + thread, work)
-    } else this.db.delete("work/" + thread)
+      this.db.put(key, work)
+    } else this.db.delete(key)
     const next = pending()
     if (next) await this.schedule(next.due)
+    // Last, so a slow webhook cannot delay saving or scheduling turns.
+    await this.push(team, posted)
   }
 }

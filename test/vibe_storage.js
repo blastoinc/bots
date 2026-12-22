@@ -36,8 +36,10 @@ test("version and capabilities are additive for legacy teams", async () => {
   const state = await api("state")
   assert.equal(API_VERSION, "2026-12-22")
   assert.deepEqual(await api("capabilities"), {
-    ok: true, api_version: API_VERSION, service: "bots",
+    ok: true, api_version: API_VERSION, service: "bots", core_connected: false, core: null,
     capabilities: {
+      browser_control: true, browser_stream: true, human_takeover: true,
+      bot_browser_sessions: true, worker_telemetry: true,
       vibe_bridge: true, bidirectional_context_sync: true, chat_project_actions: true,
       storage_backends: {
         database: ["durable_object", "d1", "hyperdrive"],
@@ -49,7 +51,7 @@ test("version and capabilities are additive for legacy teams", async () => {
   assert.equal(state.api_version, API_VERSION)
   assert.equal(state.settings.vibe_url, "")
   assert.deepEqual(state.rooms, team.rooms)
-  assert.deepEqual(state.bots, team.bots)
+  assert.deepEqual(state.bots.map(({ icon, active_model, ...bot }) => bot), team.bots)
   assert.ok(state.onboarding)
 })
 

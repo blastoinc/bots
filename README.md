@@ -1,8 +1,8 @@
-# foreman-team
+# [Blasto](https://blasto.dev) Bots
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
 
-**Agent Foreman** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Foreman machine.
+**Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
 
 ## Deploy to Cloudflare
 
@@ -12,13 +12,13 @@ Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run
 npm run deploy:cloudflare
 ```
 
-**Open the printed Foreman Team URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
+**Open the printed Blasto Bots URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
-The script checks your Cloudflare login and existing Worker secrets. Supply both `FOREMAN_URL` and `FOREMAN_API_TOKEN` in the environment or follow the prompts. The flags `--foreman-url` and `--foreman-token` also work, but command arguments may appear in shell history. Without an existing backend, the script clones `blasto333/agent-foreman`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
+The script checks your Cloudflare login and existing Worker secrets. Supply both `FOREMAN_URL` and `FOREMAN_API_TOKEN` in the environment or follow the prompts. The flags `--foreman-url` and `--foreman-token` also work, but command arguments may appear in shell history. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 
 ```sh
 npm run deploy:cloudflare -- --dry-run
-npm run deploy:cloudflare -- --foreman-path ../agent-foreman
+npm run deploy:cloudflare -- --foreman-path ../core
 ```
 
 The dry run only prints the plan. The path points to an existing checkout to deploy instead of cloning. The script saves generated backend credentials in the ignored `.foreman-team-deploy.json` (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
@@ -27,16 +27,16 @@ The dry run only prints the plan. The path points to an existing checkout to dep
 
 After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
 
-1. Enter the Agent Foreman URL and admin token, or select **Verify** for an existing connection. Worker settings `FOREMAN_URL` and `FOREMAN_API_TOKEN` take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
+1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Worker settings `FOREMAN_URL` and `FOREMAN_API_TOKEN` take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
 2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
-3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Foreman's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Foreman accepted the configuration. It does not test model access.
+3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
 4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
 
-Set credentials on the machine running the Foreman agent. Never paste provider keys into chat. OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY` with Claude CLI, xAI Grok uses `XAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
+Set credentials on the machine running the Blasto Core agent. Never paste provider keys into chat. OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY` with Claude CLI, xAI Grok uses `XAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
 
-**Settings** shows onboarding status. **Re-run Setup Chat** starts a fresh conversation and retains saved configuration. **Re-sync to Agent Foreman** reapplies saved choices after a backend reset while preserving unrelated configuration. Neither action reopens owner registration.
+**Settings** shows onboarding status. **Re-run Setup Chat** starts a fresh conversation and retains saved configuration. **Re-sync to Blasto Core** reapplies saved choices after a backend reset while preserving unrelated configuration. Neither action reopens owner registration.
 
-For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wrangler.jsonc`. Only built-in instructions go to Workers AI. The steps and buttons are deterministic, and built-in prompts work when the binding is absent or fails. This binding is independent of the Foreman task provider.
+For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wrangler.jsonc`. Only built-in instructions go to Workers AI. The steps and buttons are deterministic, and built-in prompts work when the binding is absent or fails. This binding is independent of the Blasto Core task provider.
 
 ## Sign in and manage security
 
@@ -45,7 +45,7 @@ Open **Security** in the sidebar. All sign-in methods grant full owner access.
 - **Owner** changes the username or password after checking the current password. Credentials use salted PBKDF2-SHA256. Saving signs out other browser sessions. Signed session cookies expire after 30 days. **Sign out** revokes the current cookie.
 - **GitHub** shows the callback URL (`https://<your-host>/auth/github/callback`). Register it in a GitHub OAuth app and save the client ID, client secret and one allowed GitHub username. The login page then offers **Sign in with GitHub**. The saved secret stays in the Durable Object.
 - **Cloudflare Access** accepts a team domain such as `myteam.cloudflareaccess.com`, the application's AUD tag and one allowed email. Configure the Access application in Cloudflare first. The Worker verifies the assertion header or Access cookie on each request. A valid Access session can sign you straight back in after local sign-out. Sign out of Access separately. Either provider can be disabled in Security.
-- **API key** generates, rotates or revokes a script credential. Copy it immediately into a secret store. Only its SHA-256 hash is retained. Rotation invalidates the previous key. The Agent Foreman admin token is exclusively for outbound calls.
+- **API key** generates, rotates or revokes a script credential. Copy it immediately into a secret store. Only its SHA-256 hash is retained. Rotation invalidates the previous key. The Blasto Core admin token is exclusively for outbound calls.
 
 ```sh
 curl -H "Authorization: Bearer $TEAM_API_KEY" https://your-worker.example.com/api/state
@@ -60,21 +60,34 @@ Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm in
 ```sh
 npm ci
 cp .dev.vars.example .dev.vars
-# Set or remove both optional Agent Foreman values.
+# Set or remove both optional Blasto Core values.
 npm run dev
 ```
 
 Open the localhost URL, register the owner and follow **#setup**. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
 
-Open a DM and use **Bot inspector** to edit the bot and its files. In a room, mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
+Open a DM and use **Bot inspector** to edit the bot, its icon and its files. In a group (a `room` in the API), mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
 
 Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `message_bot` JSON block containing `to` and `message`. Handoffs stay in the same thread and can reach any teammate. The default limit is five hops.
+
+- **Icons** are generated from the bot's name, role and instructions. Regenerate one, describe one, or upload an image up to 256 KB. Chat bubble colors follow the icon.
+- **Model** defaults to `auto`. An override applies to that message, including handoffs. Bot messages show the model, family and speed. The model is the one Blasto Core reports for the job, or the requested one if it reports none. Speed is a label inferred from the model name.
+- **Voice mode** uses the browser for speech recognition and playback, and sends the transcript to Blasto Core with the chosen `voice_model`. No audio is streamed to that model. Browsers without speech recognition fall back to typing.
+- **Reply in thread** opens a side conversation. Bots see only the parent message and its replies.
+- **Pin** bots and groups to keep them at the top of the sidebar.
+- **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
 
 ## Configuration and deployment
 
 For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put FOREMAN_URL` and `npx wrangler secret put FOREMAN_API_TOKEN`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and model are prompt hints since this Foreman version ignores those fields. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+
+### Push notifications
+
+Clients register with `/api/push/register`. To send notifications, set `PUSH_WEBHOOK_URL` (and optionally `PUSH_WEBHOOK_TOKEN`, sent as a bearer token) as Worker secrets, or save an https `push_webhook_url` through `PUT /api/settings`. The environment URL takes precedence, and the token is only sent to it.
+
+For each bot message, the Worker posts `{notification, registrations}` to that relay. `notification` has `title`, `body`, `thread`, `parent_id`, `message_id` and `badge` (total unread). `registrations` includes the device tokens and Web Push keys, so only use a relay you trust. The relay holds the APNs, FCM and VAPID credentials and sends the notifications. Without a webhook or registrations nothing is sent, and webhook failures never block messages. The web UI does not subscribe to Web Push itself.
 
 ## API
 
@@ -82,15 +95,33 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/state` | Bots with files, rooms, onboarding progress and settings without the token |
+| GET | `/state` | Bots with files, rooms, onboarding progress, settings without the token, and `unread: {total, threads, replies}` |
+| GET | `/state/unread` | Only the unread counts, for polling. `threads` is keyed by bot or room ID and `replies` by parent message ID |
 | POST | `/onboarding` | Send the current `revision` with `text` (or `token` at the token step), or send `action` set to `restart` or `sync` |
 | POST | `/bots`, `/rooms` | Create a bot or room with a name. Rooms take a `members` array of bot IDs |
-| PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete |
+| PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete. Both accept `pinned`; rooms also accept `description` |
+| POST | `/bots/:id/icon` | Upload `{src, color}`, generate from `{prompt}`, or send `{}` for a new automatic icon |
+| POST | `/icons/generate` | Preview an icon without saving |
 | POST | `/bots/:id/files` | Add a file with `name` and `content` |
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
-| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` |
-| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, or `poll_timeout_s` |
-| GET | `/foreman/test` | Check Foreman's `/api/state` with saved credentials |
+| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
+| POST | `/threads/:id/voice` | Send a voice turn: `text` with optional `voice_model`, `model` and `parent_id` |
+| POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |
+| POST | `/push/register` | Register `{kind: "web", endpoint, keys: {p256dh, auth}}` (`kind` is optional here) or `{kind: "apns" or "fcm", token, platform, device_id}` (`platform` and `device_id` are optional). Returns `{ok, id, count}` |
+| DELETE | `/push/register` | Unregister by `{id}`, `{endpoint}` or `{token, kind}` (`kind` is optional). Returns `{ok, removed, count}` |
+| PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, `poll_timeout_s`, `voice_model`, or `push_webhook_url` |
+| GET | `/foreman/test` | Check Blasto Core's `/api/state` with saved credentials |
+| GET | `/capabilities`, `/health` | `api_version` and capabilities. `/capabilities` also probes the core connection |
+| GET | `/workers` | Worker telemetry and a fleet summary from core |
+| GET, POST | `/browser/sessions`, `/bots/:id/browser/sessions` | List sessions or start one with an optional `url` and `viewport` |
+| GET, DELETE | `/browser/sessions/:id` | Read or end a session |
+| POST | `/browser/sessions/:id/control` | Set `controller` to `human` or `ai` |
+| POST | `/browser/sessions/:id/action` | Run an `action` as `actor` `human` or `ai` (default) |
+| GET | `/browser/sessions/:id/stream` | Latest frame, page, controller and action log. Poll to follow along |
+
+Session `control`, `action` and `stream` routes also work under `/bots/:id`. The routes from `/capabilities` down return `{ok, api_version, ...}` and report failures as `{ok: false, api_version, error: {code, message}}`. AI actions fail with HTTP 409 `paused_for_human` while a human has control.
+
+Browser and worker routes proxy the same paths on core. Without a core browser route, sessions are **simulated**: they track URL, history, control and actions in memory with a placeholder frame, load no pages, and disappear when the Durable Object restarts.
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
 
@@ -100,7 +131,7 @@ Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScrip
 
 Leave the Vibe URL blank to keep projects in this workspace's Durable Object. For a remote service, set `VIBE_URL` and provision `VIBE_API_TOKEN` as a Worker secret. These override Settings. For a custom connection, `PUT /api/settings` accepts `vibe_url` and an optional `vibe_token` **environment variable name** matching `VIBE_*_TOKEN`. Use HTTPS for remote services.
 
-In a chat, choose **Create in Vibe** to create a project, then **Link Vibe project** to share future messages, including bot handoffs. Linked chats can create tasks, artifacts and subprojects. Foreman receives project details, subprojects and up to 20 recent events. Choose **No project** to stop sharing. Previously shared events remain in the project.
+In a chat, choose **Create in Vibe** to create a project, then **Link Vibe project** to share future messages, including bot handoffs. Linked chats can create tasks, artifacts and subprojects. Blasto Core receives project details, subprojects and up to 20 recent events. Choose **No project** to stop sharing. Previously shared events remain in the project.
 
 | Bots API | Request |
 | --- | --- |
@@ -116,7 +147,7 @@ The remote bridge expects JSON under the configured URL. It uses GET and POST on
 
 ## Independent storage setup
 
-Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Foreman and Vibe. This configures provider metadata only. Existing chat and workspace data stay in the Durable Object. Saving does not provision resources, migrate data or switch runtime reads and writes.
+Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Blasto Core and Vibe. This configures provider metadata only. Existing chat and workspace data stay in the Durable Object. Saving does not provision resources, migrate data or switch runtime reads and writes.
 
 | Provider | Required fields | Optional fields |
 | --- | --- | --- |

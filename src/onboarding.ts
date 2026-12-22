@@ -1,7 +1,7 @@
 import { foreman, type Settings } from "./foreman.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
-// Foreman name, type, suggested model, credential variable and optional base URL.
+// Blasto Core name, type, suggested model, credential variable and optional base URL.
 const providers = {
   "Workers AI": ["workers_ai", "openai_compatible", llama, "CLOUDFLARE_API_TOKEN"],
   OpenAI: ["openai", "openai_compatible", "gpt-4o-mini", "OPENAI_API_KEY", "https://api.openai.com/v1"],
@@ -28,16 +28,16 @@ export interface Setup {
 function prompt(x: Setup): [string, string[]] {
   const [, , model, key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
-    case "url": return ["Welcome! What’s your Agent Foreman Control Plane URL?", []]
-    case "token": return ["Enter the Agent Foreman admin token. It stays out of chat history.", []]
-    case "verify": return ["Let’s check your saved Agent Foreman connection.", ["Verify"]]
+    case "url": return ["Welcome! What’s your Blasto Core URL?", []]
+    case "token": return ["Enter the Blasto Core admin token. It stays out of chat history.", []]
+    case "verify": return ["Let’s check your saved Blasto Core connection.", ["Verify"]]
     case "repo": return ["Connected. Which primary repository should this project use? Enter owner/repo or keep the current default.", ["Skip"]]
-    case "routing": return ["How should Foreman route work across providers?", ["round_robin", "least_busy", "weighted", "Skip"]]
+    case "routing": return ["How should Blasto Core route work across providers?", ["round_robin", "least_busy", "weighted", "Skip"]]
     case "provider": return ["Choose an AI provider. Select Grok for xAI or Custom for an OpenAI-compatible endpoint. Never paste provider keys here.", Object.keys(providers)]
     case "endpoint": return x.choice === "Workers AI"
-      ? ["Enter your 32-character Cloudflare account ID. Keep your API token on Foreman.", []]
-      : ["Enter the provider base URL as seen from Foreman, without credentials.", base ? [base] : []]
-    case "model": return [(key ? "Set " + key + " on the Foreman machine before running tasks. Keep the key out of chat. " : "") +
+      ? ["Enter your 32-character Cloudflare account ID. Keep your API token on Blasto Core.", []]
+      : ["Enter the provider base URL as seen from Blasto Core, without credentials.", base ? [base] : []]
+    case "model": return [(key ? "Set " + key + " on the Blasto Core machine before running tasks. Keep the key out of chat. " : "") +
       "Which model should I sync?", model ? [model] : []]
     case "team": return ["Provider synced. Keep your current team? New teams start with Chief of Staff, Engineer and #general. You can add bots in the sidebar.", ["Finish", "Add provider"]]
     case "done": return ["Setup complete. Open a bot or #general to start chatting.", []]
@@ -69,14 +69,14 @@ async function remote<T>(s: Settings, path: string, body?: unknown) {
   try {
     return await foreman<T>(s, path, body, 15000, body ? "PUT" : "GET")
   } catch {
-    throw Error("Agent Foreman request failed. Check Settings, credentials and project, then retry.")
+    throw Error("Blasto Core request failed. Check Settings, credentials and project, then retry.")
   }
 }
 
 async function sync(x: Setup, s: Settings) {
   requireValue(Object.keys(x.providers).length, "Configure a provider first.")
   const { config } = await remote<{ config: { providers: Record<string, Provider> } }>(s, "/api/config")
-  requireValue(config?.providers, "Missing Foreman configuration.")
+  requireValue(config?.providers, "Missing Blasto Core configuration.")
   for (const [name, p] of Object.entries(x.providers)) {
     const old = config.providers[name]
     config.providers[name] = { ...old, ...p, options: { ...(old && (old.type ?? name) === p.type ? old.options : {}), ...p.options } }

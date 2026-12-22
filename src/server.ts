@@ -118,5 +118,5 @@ export async function start(env: Settings) {
 }
 
 const process = (await builtin("process")).default
-if (import.meta.url === (await builtin("url")).pathToFileURL(process.argv[1]).href)
+if ((import.meta as { url?: string }).url === (await builtin("url")).pathToFileURL(process.argv[1]).href)
   await start(process.env)

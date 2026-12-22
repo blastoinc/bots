@@ -38,6 +38,7 @@ test("version and capabilities are additive for legacy teams", async () => {
   assert.deepEqual(await api("capabilities"), {
     ok: true, api_version: API_VERSION, service: "bots", core_connected: false, core: null,
     capabilities: {
+      in_app_docs: true, help_assistant: true,
       system_context: true, worksheets: true, structured_questions: true,
       multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
       shared_spaces: true, vibe_bot_activity: true,

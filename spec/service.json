@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 2,
+  "revision": 3,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-app.",
   "runtime": [
     "typescript",
@@ -17,7 +17,7 @@
       "Never remove or rename endpoints, fields or capabilities, or change response shapes or types.",
       "New request fields are optional with sensible defaults; new response fields are additive.",
       "Flat JSON responses stay flat. The declared envelope applies only to endpoints returning data:object.",
-      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/foreman/test, /api/setup, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
+      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/foreman/test, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
@@ -69,6 +69,11 @@
         "passkey"
       ],
       "invariants": [
+    {
+      "id": "invite-only-signup",
+      "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Only offline tests may substitute BLASTO_INVITE_CODES. Existing authentication and credential changes never require an invite.",
+      "severity": "must"
+    },
         "Every endpoint declared with auth other than none authorizes the caller on the server.",
         "RBAC and MFA are target requirements: today every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
         "Once MFA is enabled, no session is issued until the challenge succeeds.",
@@ -182,6 +187,10 @@
         "groups",
         "pins",
         "push_notifications",
+        "invite_only_signup",
+        "waitlist_enabled",
+        "invite_codes",
+        "waitlist",
         "in_app_docs",
         "help_assistant"
       ],
@@ -204,6 +213,117 @@
         "min_supported_version": "v1"
       },
       "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/setup",
+          "auth": "none",
+          "request_fields": {
+            "username": {
+              "type": "string",
+              "required": true
+            },
+            "password": {
+              "type": "string",
+              "required": true
+            },
+            "email": {
+              "type": "string",
+              "required": false
+            },
+            "invite_code": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {},
+          "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup."
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/waitlist",
+          "auth": "none",
+          "request_fields": {
+            "name": {
+              "type": "string",
+              "required": true
+            },
+            "email": {
+              "type": "string",
+              "required": true
+            },
+            "company": {
+              "type": "string",
+              "required": false
+            },
+            "use_case": {
+              "type": "string",
+              "required": false
+            },
+            "language": {
+              "type": "string",
+              "required": false
+            },
+            "source": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400."
+        },
+        {
+          "method": "POST",
+          "path": "/api/waitlist",
+          "auth": "none",
+          "request_fields": {
+            "name": {
+              "type": "string",
+              "required": true
+            },
+            "email": {
+              "type": "string",
+              "required": true
+            },
+            "company": {
+              "type": "string",
+              "required": false
+            },
+            "use_case": {
+              "type": "string",
+              "required": false
+            },
+            "language": {
+              "type": "string",
+              "required": false
+            },
+            "source": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400."
+        },
         {
           "method": "GET",
           "path": "/api/health",
@@ -232,7 +352,7 @@
             "service": { "type": "string" },
             "capabilities": { "type": "object" }
           },
-          "notes": "Flat discovery includes capabilities.in_app_docs and capabilities.help_assistant, both true. The data envelope remains planned."
+          "notes": "Flat discovery includes invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true and capabilities.in_app_docs and capabilities.help_assistant, both true. The data envelope remains planned."
         },
         {
           "method": "GET",
@@ -256,7 +376,7 @@
           "path": "/api/help/ask",
           "auth": "bearer_or_session",
           "request_fields": {
-            "messages": { "type": "array", "required": true, "description": "1–24 user or assistant messages of 1–4000 trimmed characters each, ending with a user message." },
+            "messages": { "type": "array", "required": true, "description": "1-24 user or assistant messages of 1-4000 trimmed characters each, ending with a user message." },
             "language": { "type": "string", "required": false, "description": "en or es, defaults to negotiated language." },
             "platform": { "type": "string", "required": false, "description": "web (default), mobile or desktop." },
             "page": { "type": "string", "required": false }

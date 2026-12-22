@@ -269,3 +269,11 @@ Read `GET /api/storage/config` for the current `config`. PUT or POST to the same
 ```
 
 POST that same body to `/api/storage/test` for offline validation, or send `{}` to check saved settings. Inspect `ok` and the per-field `checks`. The test makes no writes and requires no cloud credentials.
+
+## Invite-only owner setup
+
+Enter your invite code when creating the first owner or [request waitlist access](https://blasto.dev/#waitlist). Existing owners sign in and recover passwords as usual.
+
+`POST /api/setup` accepts `invite_code` or `inviteCode` with the owner credentials. Bots redeems the code through Blasto Admin before saving the owner. Each successful redemption consumes one use, so avoid automatic retries. Set `ADMIN_API_URL` or `BLASTO_ADMIN_URL` to override the default origin `https://admin.blasto.dev`. For offline tests only, `BLASTO_INVITE_CODES` replaces redemption with a comma-separated list of reusable codes. Leave it unset in production.
+
+Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name and email. Optional fields are `company`, `use_case`, `language` and `source`. A pending request does not grant access.

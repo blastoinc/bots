@@ -2,6 +2,7 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { Licensing, type LicenseConfig } from "./licensing.ts"
 
 export interface Config {
   AI?: Ai
@@ -46,7 +47,7 @@ export class App {
 
   constructor(
     private db: SyncKvStorage,
-    private env: Config,
+    private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
   ) {}
 
@@ -84,7 +85,7 @@ export class App {
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(
-        /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
+        /^\/api\/(state|settings|license|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
       const missing = () => json({ error: "Not found" }, { status: 404 })
       if (!match) return missing()
@@ -92,6 +93,15 @@ export class App {
       const write = method === "POST" || method === "PUT"
       const d = write ? await req.json<Record<string, any>>().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
+      if (route === "license") {
+        const license = new Licensing(this.db, this.env)
+        const reply = (result: unknown) => json(result, { headers: { "Cache-Control": "no-store" } })
+        if (sub) return missing()
+        if (method === "GET" && id === "status") return reply(await license.status())
+        if (method === "POST" && id === "activate") return reply(await license.activate(field(d.license_key, true)))
+        if (method === "POST" && id === "redeem") return reply(await license.redeem(field(d.code, true), field(d.email, true)))
+        return missing()
+      }
       const stored = this.db.get<Team>("team")
       // Show the starter team in memory until the first mutation persists it; GETs never write.
       const team = stored ?? { ...starters(), settings: { ...defaults } }

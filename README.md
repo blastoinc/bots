@@ -76,6 +76,17 @@ For a manual deployment, run `npx wrangler deploy` and complete Setup immediatel
 
 Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and model are prompt hints since this Foreman version ignores those fields. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
+## Optional Blasto licensing
+
+Without a key, Bots reports an active self-hosted plan and makes no license requests. License status is informational. It does not restrict bot operations.
+
+- Set `BLASTO_ADMIN_URL` to your trusted Blasto Admin base URL for online checks and code redemption. Settings → License & Trial accepts a license key or an invitation code and email address. The workspace stores the activated key in its Durable Object.
+- Alternatively, set the Worker secret `BLASTO_LICENSE_KEY` to manage the key through deployment. This overrides any stored key and disables activation and redemption.
+- For offline verification only, omit the Admin URL and set `BLASTO_LICENSE_SIGNING_SECRET` as a Worker secret. Use this only on trusted deployments because the shared HMAC secret can also issue keys.
+- `BLASTO_LICENSE_GRACE_HOURS` defaults to 168. During an Admin outage, a previously approved key remains valid up to this many hours after verification, capped at license expiry. Set it to 0 to disable grace. A denial clears the cached approval.
+
+The existing authentication gate protects `GET /api/license/status`, `POST /api/license/activate` with JSON `{"license_key":"…"}`, and `POST /api/license/redeem` with JSON `{"code":"…","email":"…"}`. Successful requests return public license status.
+
 ## API
 
 Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.

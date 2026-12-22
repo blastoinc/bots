@@ -33,6 +33,9 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap}
 .user{margin-left:auto;background:var(--ink);color:var(--card)}
 .badge{display:inline-block;background:var(--bg);padding:2px 9px;border-radius:20px;color:var(--blue)}
+.license{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
+.license .row{flex-wrap:wrap}
+.license .badge{color:var(--accent);font-weight:600}
 .handoff{border-left:3px solid var(--blue)}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
@@ -332,6 +335,45 @@ async function security(){
     if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
   }
 }
+function licensePanel(){
+  const panel=document.createElement('div')
+  panel.className='license stack'
+  panel.innerHTML='<div class="row"><strong>License &amp; Trial</strong><small class="badge" role="status">Checking…</small></div>'+
+    '<small class="details"></small>'+
+    '<form><label>License key<input name="license_key" type="password" autocomplete="off" placeholder="BLASTO-…" required></label>'+
+    '<button>Activate License Key</button></form>'+
+    '<form><label>Email address<input name="email" type="email" autocomplete="email" required></label>'+
+    '<label>Invitation code<input name="code" autocomplete="off" required></label><button>Redeem Code</button></form>'+
+    '<small role="alert"></small>'
+  $('modal').append(panel)
+  const badge=panel.querySelector('.badge'),notice=panel.querySelector('[role=alert]')
+  function show(s){
+    badge.textContent=s.mode==='self_hosted'?'Self-hosted':[(s.plan||'').replaceAll('_',' '),s.status].filter(Boolean).join(' · ')
+    badge.style.color=s.valid?'var(--good)':'var(--bad)'
+    panel.querySelector('.details').textContent=[
+      s.trial_days_remaining!=null?s.trial_days_remaining+' trial days left':'',
+      s.expires_at?'Expires '+new Date(s.expires_at).toLocaleDateString():'',
+      s.mode==='grace'?'Offline grace until '+new Date(s.grace_until).toLocaleString():''
+    ].filter(Boolean).join(' · ')
+  }
+  const buttons=panel.querySelectorAll('button')
+  async function run(action,form){
+    buttons.forEach(b=>b.disabled=true)
+    notice.textContent=''
+    try{
+      show(await api('license/'+action,form?'POST':'GET',form?Object.fromEntries(new FormData(form)):undefined))
+      if(form){form.reset();notice.textContent='License activated.'}
+    }catch(e){
+      if(!form)badge.textContent='Unavailable'
+      notice.textContent=e.message
+    }finally{buttons.forEach(b=>b.disabled=false)}
+  }
+  panel.querySelectorAll('form').forEach((form,i)=>form.onsubmit=e=>{
+    e.preventDefault()
+    run(i?'redeem':'activate',form)
+  })
+  run('status')
+}
 function settings(){
   const s=state.settings
   editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
@@ -346,6 +388,7 @@ function settings(){
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  licensePanel()
   $('restart').onclick=async()=>{
     await api('onboarding','POST',{action:'restart'})
     $('modal').close()

@@ -1,3 +1,5 @@
+import { fields } from "./storage_config.ts"
+
 export const html = String.raw`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blasto Bots</title>
@@ -85,6 +87,9 @@ section,header{padding:12px}button{padding:8px}}
 <nav id="nav"></nav>
 <section class="stack">
 <div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>Live Browser</button><button id="edit" hidden></button></div>
+<div class="row" id="vibe" hidden style="flex-wrap:wrap">
+<button id="pick">Link Vibe project</button><button id="createVibe">Create in Vibe</button>
+<small id="context"></small></div>
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden>Thinking…</div>
 <form id="setupChat" hidden>
@@ -250,6 +255,7 @@ function select(id){
   $('log').textContent=''
   $('thinking').hidden=true
   $('title').textContent=current?.name||'Build your team'
+  $('vibe').hidden=true
   $('setupChat').hidden=true
   $('reply').value=''
   if(id==='setup'){
@@ -429,9 +435,15 @@ function openThread(id){
 }
 async function poll(v){
   try{
-    const [{messages,thinking},unread]=await Promise.all([api(thread()),api('state/unread')])
+    const [{messages,thinking,vibe},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
     viewed(unread)
+    $('vibe').hidden=false
+    $('pick').textContent=vibe?'Vibe · '+vibe.project.name:'Link Vibe project'
+    $('pick').disabled=$('createVibe').disabled=thinking
+    $('context').textContent=vibe?vibe.subprojects.length+' subprojects · '+vibe.entries.length+' recent events':''
+    $('pick').onclick=()=>pickProject(current.id,vibe?.project.id)
+    $('createVibe').onclick=()=>createInVibe(current.id,vibe?.project)
     $('thinking').hidden=!thinking
     $('send').disabled=thinking
     const tail=messages.at(-1)?.id||'empty'
@@ -801,10 +813,65 @@ async function security(){
     if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
   }
 }
+async function pickProject(id,linked){
+  const {projects}=await api('vibe/projects')
+  if(current?.id!==id)return
+  editor('Vibe project','<label>Share future messages and bot replies with<select name="project_id"><option value="">No project</option>'+
+    projects.map(p=>'<option value="'+esc(p.id)+'" '+(linked===p.id?'selected':'')+'>'+
+      esc((p.parent_id?(projects.find(x=>x.id===p.parent_id)?.name||'Subproject')+' / ':'')+p.name)+'</option>').join('')+
+    '</select></label><small>Save to refresh project context.</small>',async d=>{
+      await api('threads/'+id+'/link-vibe','POST',{project_id:d.project_id||null})
+      if(current?.id===id)select(id)
+    })
+}
+function createInVibe(id,project){
+  editor('Create in Vibe','<label>Type<select name="type">'+
+    (project?'<option value="create_task">Task</option><option value="create_artifact">Artifact</option><option value="create_subproject">Subproject</option>':'')+
+    '<option value="project">New project</option></select></label>'+
+    (project?'<small>Linked to '+esc(project.name)+'</small>':'')+
+    input('Name','name','','text','required')+area('Details','description',$('draft').value),async d=>{
+      if(d.type==='project')await api('vibe/projects','POST',{name:d.name,description:d.description})
+      else{
+        await api('vibe/projects/'+encodeURIComponent(project.id)+'/actions','POST',{...d,content:d.description})
+        await api('vibe/context/sync','POST',{thread_id:id,project_id:project.id})
+      }
+      if(current?.id===id)select(id)
+    })
+}
+async function storage(){
+  const {config}=await api('storage/config')
+  const schema=${JSON.stringify(fields)}
+  const sections=Object.keys(schema)
+  function read(){
+    return Object.fromEntries(sections.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
+      [...$(k+'Fields').querySelectorAll('input')].filter(el=>el.value).map(el=>[el.name,el.value]))}]))
+  }
+  editor('Setup / Storage','<small>Use binding and environment variable names only. Saving does not migrate data.</small>'+
+    sections.map(k=>'<label>'+(k==='database'?'Database':'Object storage')+'<select id="'+k+'">'+
+      Object.keys(schema[k]).map(p=>'<option>'+p+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
+    '<button type="button" id="validate">Test configuration</button><small id="checks"></small>',async()=>{
+      await api('storage/config','PUT',read())
+    })
+  for(const k of sections){
+    $(k).value=config[k].provider
+    $(k).onchange=()=>{
+      $('checks').textContent=''
+      $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k][name])).join('')
+    }
+    $(k).onchange()
+  }
+  $('validate').onclick=async()=>{
+    const {ok,checks}=await api('storage/test','POST',read())
+    $('checks').textContent=ok?'Valid configuration. No network calls made.':checks.filter(c=>!c.ok).map(c=>c.field+' · '+c.message).join(' · ')
+  }
+}
 function settings(){
   const s=state.settings
   editor('Settings',input('Blasto Core URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
     input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
+    input('Vibe URL · blank for local projects','vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
+    input('Vibe token environment name'+(s.has_vibe_token?' · configured':''),'vibe_token','','text',s.vibe_token_locked?'disabled':'placeholder="VIBE_API_TOKEN"')+
+    '<button type="button" id="storage">Setup / Storage</button>'+
     input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
     '<label>Default voice model<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
@@ -812,10 +879,12 @@ function settings(){
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
     '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto Core</button>'+
     '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
+      if(!d.vibe_token)delete d.vibe_token
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  $('storage').onclick=storage
   $('restart').onclick=async()=>{
     await api('onboarding','POST',{action:'restart'})
     $('modal').close()

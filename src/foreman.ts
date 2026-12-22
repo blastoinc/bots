@@ -1,4 +1,6 @@
 export const defaults = {
+  vibe_url: "",
+  vibe_token: "",
   foreman_url: "",
   foreman_token: "",
   foreman_project: "",
@@ -8,7 +10,8 @@ export const defaults = {
   voice_model: "auto",
   push_webhook_url: "",
 }
-export type Settings = typeof defaults
+type VibeSettings = "vibe_url" | "vibe_token"
+export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>>
 
 interface Result {
   model?: string

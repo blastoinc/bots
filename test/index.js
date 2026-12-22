@@ -489,3 +489,5 @@ test("Setup requires a model and successful config sync before team confirmation
   assert.deepEqual(await read(), model)
   assert.deepEqual(db.get("onboarding").providers, {})
 })
+
+import "./vibe_storage.js"

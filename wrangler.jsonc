@@ -5,6 +5,10 @@
   // Optional secret FOREMAN_API_TOKEN authenticates outbound calls to Blasto Core.
   // Optional Workers AI phrasing for Setup. Leave commented to use built-in prompts.
   // "ai": { "binding": "AI" },
+  // Optional VIBE_URL and secret VIBE_API_TOKEN connect a remote Vibe service.
+  // "d1_databases": [{ "binding": "DB", "database_name": "bots", "database_id": "<database-id>" }],
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
+  // "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "bots" }],
   "compatibility_date": "2026-05-01",
   "durable_objects": { "bindings": [{ "name": "BOTS", "class_name": "BotsDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotsDO"] }]

@@ -40,6 +40,7 @@ test("version and capabilities are additive for legacy teams", async () => {
     capabilities: {
       browser_control: true, browser_stream: true, human_takeover: true,
       bot_browser_sessions: true, worker_telemetry: true,
+      vcs_api_version: 1, vcs_providers: ["github", "bitbucket", "origin"],
       vibe_bridge: true, bidirectional_context_sync: true, chat_project_actions: true,
       storage_backends: {
         database: ["durable_object", "d1", "hyperdrive"],

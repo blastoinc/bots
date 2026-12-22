@@ -1,3 +1,4 @@
+import { metadata as vcsMetadata, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
@@ -17,6 +18,8 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 export { API_VERSION }
 const capabilities = {
   ...coreCapabilities,
+  ...vcsMetadata.capabilities,
+  vcs_api_version: vcsMetadata.api_version,
   vibe_bridge: true,
   bidirectional_context_sync: true,
   chat_project_actions: true,
@@ -27,7 +30,7 @@ const capabilities = {
 }
 const metadata = { ok: true, api_version: API_VERSION, capabilities }
 
-export interface Config {
+export interface Config extends VcsConfig {
   VIBE_URL?: string
   VIBE_API_TOKEN?: string
   [name: `VIBE_${string}_TOKEN`]: string | undefined
@@ -245,13 +248,14 @@ export class App {
   }
 
   async fetch(req: Request) {
-    const versioned = new URL(req.url).pathname.match(
+    const { pathname, searchParams } = new URL(req.url)
+    const versioned = pathname.match(
       /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
     )
     if (versioned) return this.versioned(req, versioned)
     try {
       const method = req.method
-      const { pathname, searchParams } = new URL(req.url)
+      if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db)
       const match = pathname.match(
         /^\/api\/(storage|vibe|state|settings|bots|rooms|threads|foreman|onboarding|icons|push)(?:\/([\w-]+)(?:\/([\w-]+)(?:\/([\w-]+))?)?)?$/,
       )

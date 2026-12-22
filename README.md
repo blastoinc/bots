@@ -125,6 +125,44 @@ Browser and worker routes proxy the same paths on core. Without a core browser r
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
 
+## Source control
+
+Set Worker secrets `GITHUB_TOKEN`, `BITBUCKET_TOKEN` (Cloud bearer access token) or
+`ORIGIN_TOKEN` for the providers you use. These credentials are separate from
+GitHub sign-in. Authenticated users and API key holders share the team's tokens,
+so limit each token to the repositories and operations the team needs.
+
+Open **Source control** to choose a provider and enter an owner/repository pair
+or paste a clone URL. Bare names default to GitHub. Save a binding to reuse a
+repository for `core`, `vibe`, `bots` or `blasto`. For example, POST
+`{"product":"bots","repo":"https://bitbucket.org/blastoinc/bots"}` to
+`/api/vcs/bindings`, then GET `/api/vcs/prs?product=bots`.
+
+All routes below use the existing authentication and the prefix `/api/vcs/`.
+Pass `repo` and optional `provider` or a bound `product` in the query for reads
+and in the JSON body for POST. Lists return the first page of native records.
+
+| Route | Usage |
+| --- | --- |
+| `providers` | GET providers, products, API version and capabilities. Both `/api/state` and `/api/capabilities` expose `vcs_api_version` and `vcs_providers` under `capabilities`. |
+| `bindings` | GET all, POST a product and repository, or DELETE with `?product=bots`. |
+| `prs` | GET open PRs or POST `title`, `head`, `base` and optional `body`. |
+| `prs/{number}` | GET one PR. |
+| `prs/{number}/reviews` | GET reviews or POST an `event` of `approve`, `request_changes` or `comment`. Send Bitbucket review text separately as a comment. |
+| `prs/{number}/comments` | GET comments or POST a `body`. |
+| `prs/{number}/merge-status` | GET a read-only check. A null `mergeable` means unknown. |
+| `prs/{number}/merge` | POST an explicit `method` of `merge`, `squash` or `rebase`. GitHub and Origin accept an optional head `sha`. |
+| `actions` | GET workflow runs or pipelines. |
+| `actions/trigger` | POST `ref` and `workflow`. Omit the workflow for the default Bitbucket pipeline. |
+| `actions/{id}/cancel` | POST to cancel a run. Use the pipeline UUID on Bitbucket. |
+
+Hosted [Origin](https://docs.grok.com/build/agents-window/api/origin) defaults to
+`https://api.cursor.com/v1/origin` and supports merge and squash. A merge can
+include parent PRs in a stack. For Origin Actions or rebase, configure
+`ORIGIN_API_URL` with a trusted HTTPS gateway implementing the Origin PR API
+and GitHub-style Actions routes. The Worker appends `/repos/{owner}/{repo}`
+to that base and sends the Origin bearer token there. No operation enables auto-merge.
+
 ## Vibe projects and shared context
 
 `GET /api/capabilities` advertises the Bots contract version (`2026-12-22`) and supported backends. `GET /api/state` includes the same version and capabilities.

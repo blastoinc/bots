@@ -33,7 +33,28 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap}
 .user{margin-left:auto;background:var(--ink);color:var(--card)}
 .badge{display:inline-block;background:var(--bg);padding:2px 9px;border-radius:20px;color:var(--blue)}
+.tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);background:var(--tint);border-color:var(--edge)}
+:root.dark .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
+.tint>b{color:var(--name)}
 .handoff{border-left:3px solid var(--blue)}
+.icon{width:26px;height:26px;border-radius:7px;object-fit:cover;vertical-align:middle;flex-shrink:0}
+.icon.big{width:56px;height:56px;border-radius:14px}
+.bubble .icon{margin-right:8px}
+.icons{display:flex;flex-shrink:0}
+.icons .icon+.icon{margin-left:-12px}
+.item{display:flex;align-items:center}
+.item [data-open]{flex:1 1 0;display:flex;align-items:center;gap:9px;white-space:normal}
+nav .item [data-pin]{width:auto;padding:6px;opacity:.45}
+nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
+.bubble small{margin-top:6px}
+.reply{border:0;background:none;padding:4px 0 0;font-size:13px;color:var(--blue)}
+.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:#ac4628;color:white;font-size:11px;font-weight:600;flex-shrink:0}
+.unread:empty{display:none}
+.reply .unread{margin-left:6px}
+.bar{flex-wrap:wrap}
+.bar select{width:auto;max-width:100%}
+.bar button,.bar select{padding:5px 9px;font-size:13px}
+#panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
 dialog::backdrop{background:#14110d88}
@@ -63,16 +84,27 @@ section,header{padding:12px}button{padding:8px}}
 <main>
 <nav id="nav"></nav>
 <section class="stack">
+<<<<<<< HEAD
 <div class="row"><h2 id="title"></h2><button id="liveBrowser" hidden>Live Browser</button><button id="edit" hidden></button></div>
+=======
+<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="edit" hidden></button></div>
+>>>>>>> origin/main
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden>Thinking…</div>
 <form id="setupChat" hidden>
 <div id="replies" class="row" style="flex-wrap:wrap"></div>
 <div class="row"><input id="reply" required autocomplete="off" aria-label="Setup reply"><button class="primary">Send</button></div>
 </form>
-<form id="composer" hidden><div class="row">
+<form id="composer" hidden>
+<div id="voiceBar" class="row bar" hidden><button type="button" id="mic">🎤 Speak</button>
+<select id="voiceModel" aria-label="Voice model"></select><small id="voiceInfo"></small>
+<label id="aloudLabel"><input type="checkbox" id="aloud" checked> Read replies aloud</label></div>
+<div class="row">
 <textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
-</div></form>
+</div>
+<div class="row bar"><select id="model" aria-label="Model"></select><small id="modelInfo"></small>
+<button type="button" id="voice" aria-pressed="false" style="margin-left:auto">Voice mode</button></div>
+</form>
 </section>
 <aside hidden id="panel"></aside>
 <aside hidden id="browser" aria-label="Live Browser">
@@ -98,8 +130,50 @@ section,header{padding:12px}button{padding:8px}}
 <script>
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+<<<<<<< HEAD
 let state,current,room,timer,version=0,last='',errorTimer
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
+=======
+let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,listening
+const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(bot.icon.src)+'">':''
+const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
+const info=m=>m.model+' · '+m.family+' · '+m.speed
+const options=(models,value)=>models.map(m=>'<option value="'+esc(m.model)+'" '+(m.model===value?'selected':'')+'>'+
+  esc(m.model==='auto'?'auto':info(m))+'</option>').join('')
+const unreadText=id=>{
+  const n=state.unread.threads[id]||state.unread.replies[id]
+  return n>99?'99+':n||''
+}
+const pill=id=>'<span class="unread" title="Unread messages" data-unread="'+id+'">'+unreadText(id)+'</span>'
+async function appBadge(n){
+  try{
+    if(n)await navigator.setAppBadge?.(n)
+    else await navigator.clearAppBadge?.()
+  }catch{}
+}
+function badges(unread){
+  state.unread=unread
+  document.querySelectorAll('[data-unread]').forEach(el=>el.textContent=unreadText(el.dataset.unread))
+  document.title=(unread.total?'('+unread.total+') ':'')+'Foreman Team'
+  appBadge(unread.total)
+}
+// Mark the open conversation or reply thread as read, unless the tab is in the background.
+async function viewed(unread,parent){
+  const count=parent?unread.replies[parent]:unread.threads[current.id]
+  if(count&&!document.hidden)
+    unread=(await api('threads/'+current.id+'/read','POST',parent?{parent_id:parent}:{})).unread
+  badges(unread)
+}
+// Views without a conversation still keep badges current.
+async function watch(v){
+  try{
+    const unread=await api('state/unread')
+    if(v===version)badges(unread)
+  }finally{
+    if(v===version)timer=setTimeout(()=>watch(v),6000)
+  }
+}
+>>>>>>> origin/main
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
   $('theme').textContent=dark?'Light mode':'Dark mode'
@@ -131,21 +205,45 @@ async function api(path,method='GET',data){
 }
 async function load(id=current?.id){
   state=await api('state')
+<<<<<<< HEAD
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
     '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
     '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="settings">Settings</button><button id="security">Security</button>'
+=======
+  sidebar()
+  badges(state.unread)
+  $('model').innerHTML=options(state.models,$('model').value||'auto')
+  $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
+  select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
+}
+function sidebar(){
+  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+'<small>'+esc(x.members?x.description:x.role)+'</small></span>'+pill(x.id)+'</button>'+
+    '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?'Unpin ':'Pin ')+esc(x.name)+'" title="'+(x.pinned?'Unpin':'Pin')+'">📌</button></div>'
+  const all=[...state.bots,...state.rooms]
+  const pinned=all.filter(x=>x.pinned)
+  $('nav').innerHTML='<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
+    ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+>>>>>>> origin/main
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('workers').onclick=workers
   $('settings').onclick=settings
   $('security').onclick=security
-  $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
-  select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
+  $('nav').querySelectorAll('[data-open]').forEach(b=>{
+    b.classList.toggle('selected',b.dataset.open===current?.id)
+    b.onclick=()=>select(b.dataset.open)
+  })
+  $('nav').querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{
+    const x=all.find(x=>x.id===b.dataset.pin)
+    await api((x.members?'rooms/':'bots/')+x.id,'PUT',{pinned:!x.pinned})
+    await load()
+  })
 }
 function select(id){
   clearTimeout(timer)
   version++
-  last=''
+  last=newest=''
   const changed=current?.id!==id
   current=[{id:"setup",name:"Setup"},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
@@ -156,8 +254,17 @@ function select(id){
   $('panel').hidden=true
   closeBrowser()
   $('edit').hidden=$('composer').hidden=!current
+<<<<<<< HEAD
   $('liveBrowser').hidden=!current||!!room||id==='setup'
   if(changed)$('draft').value=''
+=======
+  if(changed){
+    hush()
+    $('draft').value=''
+    $('model').value='auto'
+  }
+  $('avatar').innerHTML=icons(current)
+>>>>>>> origin/main
   $('log').textContent=''
   $('thinking').hidden=true
   $('title').textContent=current?.name||'Build your team'
@@ -165,15 +272,18 @@ function select(id){
   $('reply').value=''
   if(id==='setup'){
     $('edit').hidden=$('composer').hidden=true
+    watch(version)
     return setupChat()
   }
   if(!current){
     $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
     $('start').onclick=settings
+    watch(version)
     return
   }
   $('send').disabled=true
-  $('edit').textContent=room?'Edit room':'Bot inspector'
+  modelStatus()
+  $('edit').textContent=room?'Edit group':'Bot inspector'
   $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
   $('draft').placeholder=room?'Mention @'+(state.bots.find(b=>room.includes(b.id))?.name||'bot')+' or message everyone':'Message '+current.name
   poll(++version)
@@ -210,21 +320,147 @@ function setupChat(){
   }
 }
 function thread(){return 'threads/'+current.id+'/messages'}
+function modelStatus(){
+  const model=$('model').value,spoken=$('voiceModel').value
+  const active=model==='auto'?(room?state.models[0]:current.active_model):state.models.find(m=>m.model===model)
+  $('modelInfo').textContent=(model==='auto'?'Auto-routed: ':'Active: ')+info(active)
+  $('voiceInfo').textContent='Voice: '+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
+}
+$('model').onchange=$('voiceModel').onchange=modelStatus
+const turn=()=>({model:$('model').value,...(voice&&{mode:'voice',voice_model:$('voiceModel').value})})
+const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
+if(!Recognition){
+  $('mic').disabled=true
+  $('mic').textContent='Speech input unsupported · type instead'
+}
+$('aloudLabel').hidden=!window.speechSynthesis
+function hush(){
+  if(listening){
+    listening.onend=listening.onerror=null
+    listening.abort()
+    listening=null
+    $('mic').textContent='🎤 Speak'
+  }
+  window.speechSynthesis?.cancel()
+}
+$('voice').onclick=()=>{
+  voice=!voice
+  hush()
+  $('voiceBar').hidden=!voice
+  $('voice').setAttribute('aria-pressed',voice)
+  $('voice').classList.toggle('selected',voice)
+}
+$('mic').onclick=()=>{
+  if(listening)return listening.stop()
+  hush()
+  let heard=false
+  listening=new Recognition()
+  listening.lang=navigator.language
+  listening.interimResults=true
+  listening.onresult=e=>{
+    heard=true
+    $('draft').value=[...e.results].map(r=>r[0].transcript).join(' ')
+  }
+  listening.onerror=e=>{
+    heard=false
+    if(e.error!=='no-speech')Promise.reject(Error('Speech input: '+e.error))
+  }
+  listening.onend=()=>{
+    listening=null
+    $('mic').textContent='🎤 Speak'
+    if(heard&&!$('send').disabled)$('composer').requestSubmit()
+  }
+  $('mic').textContent='■ Stop'
+  listening.start()
+}
+function speak(messages){
+  if(!voice||!$('aloud').checked||!window.speechSynthesis)return
+  for(const m of messages)if(m.sender_type==='bot'&&!m.to)speechSynthesis.speak(new SpeechSynthesisUtterance(m.text))
+}
+function bubble(m,replies=true){
+  if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
+  const bot=m.sender_type==='bot'&&state.bots.find(b=>m.bot_id?b.id===m.bot_id:b.name===m.sender)
+  const c=bot&&bot.icon.bubble
+  const colors=c?' style="'+['light','dark'].map(k=>'--'+k+':'+c[k].background+';--'+k+'-edge:'+c[k].border+';--'+k+'-name:'+c[k].accent).join(';')+'"':''
+  const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
+  const details=[m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
+  const n=m.reply_count
+  return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
+    (details?'<small>'+esc(details)+'</small>':'')+
+    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?' reply':' replies'):'Reply in thread')+pill(m.id)+'</button>':'')+'</div>'
+}
+$('log').onclick=e=>{
+  const button=e.target.closest('[data-reply]')
+  if(button)openThread(button.dataset.reply)
+}
+function openThread(id){
+  const panel=$('panel'),path=thread()
+  panel.innerHTML='<div class="stack"><div class="row"><h2>Thread</h2><button aria-label="Close">×</button></div><div></div>'+
+    '<div class="thinking" hidden>Thinking…</div><form><textarea rows="2" required placeholder="Reply in thread" aria-label="Reply in thread"></textarea>'+
+    '<button class="primary">Reply</button></form></div>'
+  panel.hidden=false
+  const root=panel.firstChild
+  const [,log,busy,form]=root.children
+  const [text,send]=form.children
+  const open=()=>panel.firstChild===root&&!panel.hidden
+  let wait,seen
+  root.querySelector('button').onclick=()=>panel.hidden=true
+  async function refresh(){
+    if(!open())return
+    try{
+      const [{parent,messages,thinking},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
+      if(!open())return
+      viewed(unread,id)
+      busy.hidden=!thinking
+      send.disabled=thinking
+      const key=messages.at(-1)?.id||'empty'
+      if(key===seen)return
+      seen=key
+      log.innerHTML=[parent,...messages].map(m=>bubble(m,false)).join('')
+      form.scrollIntoView({block:'nearest'})
+    }finally{
+      clearTimeout(wait)
+      if(open())wait=setTimeout(refresh,busy.hidden?6000:1500)
+    }
+  }
+  text.onkeydown=e=>{
+    if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+      e.preventDefault()
+      if(!send.disabled)form.requestSubmit()
+    }
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const value=text.value.trim()
+    if(!value||send.disabled)return
+    send.disabled=true
+    try{
+      await api(path,'POST',{text:value,parent_id:id,...turn()})
+      text.value=''
+    }finally{
+      send.disabled=false
+      refresh()
+    }
+  }
+  refresh()
+}
 async function poll(v){
   try{
-    const {messages,thinking}=await api(thread())
+    const [{messages,thinking},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
+    viewed(unread)
     $('thinking').hidden=!thinking
     $('send').disabled=thinking
-    const key=messages.at(-1)?.id||'empty'
+    const tail=messages.at(-1)?.id||'empty'
+    const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
     if(last===key)return
+    if(last)speak(messages.slice(messages.findIndex(m=>m.id===newest)+1))
     last=key
-    $('log').innerHTML=messages.map(m=>{
-      if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+'</div>'
-      const label=m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
-      return '<div class="bubble '+(m.to?'handoff':m.sender_type)+'"><b>'+label+'</b><div>'+esc(m.text)+'</div></div>'
-    }).join('')||'<p>'+(room?'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
-    $('log').scrollTop=$('log').scrollHeight
+    $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
+      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+'Members · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.role))+'</p>'
+    // A new reply count alone should not move the reader.
+    if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
+    newest=tail
   }finally{
     if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
   }
@@ -243,7 +479,7 @@ $('composer').onsubmit=async e=>{
   clearTimeout(timer)
   $('send').disabled=true
   try{
-    await api(thread(),'POST',{text})
+    await api(thread(),'POST',{text,...turn()})
     if(v===version)$('draft').value=''
   }finally{if(v===version)poll(v)}
 }
@@ -273,6 +509,7 @@ function editor(title,fields,submit,remove,panel=false){
   if(panel){closeBrowser();el.hidden=false}
   else el.showModal()
 }
+<<<<<<< HEAD
 function closeBrowser(){
   browserVersion++
   clearTimeout(browserTimer)
@@ -420,18 +657,85 @@ async function workers(){
       '<small>CPU · '+(w.cpu_count??'?')+' cores · load '+(w.load_avg.join(' ')||'unknown')+' · up '+uptime(w.uptime_s)+'</small>'+
       '<small>'+esc([w.os,w.arch].filter(Boolean).join(' / ')||'Unknown OS')+' · '+w.active_workspaces+' workspaces · '+w.active_browser_sessions+' browser sessions</small>'+
       '<div class="row wrap">'+[...w.toolchains,...w.capabilities].map(x=>badge(x)).join('')+'</div></div>').join('')||'<p>'+esc(message)+'</p>')
+=======
+async function readIcon(file){
+  if(file.size>262144)throw Error('Choose an image up to 256 KB')
+  const src=await new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve(reader.result)
+    reader.onerror=()=>reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+  // The server reads colors from SVG source.
+  if(file.type==='image/svg+xml')return {src}
+  const img=new Image()
+  img.src=src
+  await img.decode()
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=32
+  const context=canvas.getContext('2d')
+  context.drawImage(img,0,0,32,32)
+  const data=context.getImageData(0,0,32,32).data,buckets={}
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]<128)continue
+    const rgb=[data[i],data[i+1],data[i+2]]
+    // Favor vivid pixels over white, black and gray backgrounds.
+    const weight=1+(Math.max(...rgb)-Math.min(...rgb))/16
+    const bucket=buckets[rgb.map(c=>c>>5)]??=[0,0,0,0]
+    bucket[0]+=weight
+    rgb.forEach((c,j)=>bucket[j+1]+=c*weight)
+  }
+  const best=Object.values(buckets).sort((a,b)=>b[0]-a[0])[0]
+  return {src,color:best&&'#'+best.slice(1).map(c=>Math.round(c/best[0]).toString(16).padStart(2,'0')).join('')}
+>>>>>>> origin/main
 }
 function inspect(bot={}){
   const r=bot.routing||{}
   const path='bots/'+bot.id
-  editor(bot.id?'Bot inspector':'New bot',input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
+  let newIcon
+  editor(bot.id?'Bot inspector':'New bot','<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(bot.icon.src)+'"':'hidden')+'>'+
+    '<label>Upload icon · up to 256 KB<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>'+
+    '<div class="row"><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
+    (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input('Name','name',bot.name,'text','required')+input('Role','role',bot.role)+
     area('System instructions · Markdown','system_instructions',bot.system_instructions)+
     '<label>Difficulty<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option '+(x===r.difficulty?'selected':'')+'>'+x+'</option>').join('')+'</select></label>'+
     input('Provider','provider',r.provider)+input('Model hint','model',r.model),async d=>{
       const {name,role,system_instructions,...routing}=d
-      const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing})
+      const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
+  async function setIcon(data){
+    let icon
+    if(bot.id){
+      const saved=await api(path+'/icon','POST',data)
+      icon=saved.icon
+      Object.assign(state.bots.find(b=>b.id===bot.id),{icon})
+      sidebar()
+      $('avatar').innerHTML=icons(current)
+      last=''
+    }else{
+      icon=await api('icons/generate','POST',data)
+      newIcon=data
+    }
+    $('iconView').src=icon.src
+    $('iconView').hidden=false
+  }
+  $('iconFile').onchange=async e=>{
+    const file=e.target.files[0]
+    if(file)await setIcon(await readIcon(file))
+  }
+  $('iconMake').onclick=async()=>{
+    const prompt=$('iconPrompt').value.trim()
+    if(!prompt)return $('iconPrompt').focus()
+    await setIcon({prompt})
+  }
+  $('iconPrompt').onkeydown=e=>{
+    if(e.key==='Enter'){
+      e.preventDefault()
+      $('iconMake').click()
+    }
+  }
+  if(bot.id)$('iconAuto').onclick=()=>setIcon({})
   if(!bot.id)return
   $('panel').insertAdjacentHTML('beforeend','<p>FILES</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
@@ -455,10 +759,10 @@ function inspect(bot={}){
 }
 function editRoom(x={}){
   const path='rooms/'+x.id
-  editor(x.id?'Edit room':'New room',input('Name','name',x.name,'text','required')+'<small>Members</small>'+
-    state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+esc(b.name)+'</label>').join('')+
+  editor(x.id?'Edit group':'New group',input('Name','name',x.name,'text','required')+input('Description','description',x.description)+'<small>Bots in this group</small>'+
+    state.bots.map(b=>'<label><input name="members" type="checkbox" value="'+b.id+'" '+(x.members?.includes(b.id)?'checked':'')+'> '+icon(b)+' '+esc(b.name)+'</label>').join('')+
     (!state.bots.length?'<small>Save first, then edit to add starter bots.</small>':''),async(d,data)=>{
-      const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,members:data.getAll('members')})
+      const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,description:d.description,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
 }
@@ -522,6 +826,7 @@ function settings(){
     input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
+    '<label>Default voice model<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
     (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
     '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Agent Foreman</button>'+

@@ -36,6 +36,7 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .handoff{border-left:3px solid var(--blue)}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
+#source .row{flex-wrap:wrap}#results{white-space:pre-wrap;max-height:32vh;overflow:auto;font-size:14px}
 dialog::backdrop{background:#14110d88}
 #menu,[hidden]{display:none!important}
 #error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
@@ -101,9 +102,10 @@ async function load(id=current?.id){
   state=await api('state')
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
     '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="vcs">Source control</button><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
+  $('vcs').onclick=sourceControl
   $('settings').onclick=settings
   $('security').onclick=security
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
@@ -277,6 +279,96 @@ function editRoom(x={}){
       const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,members:data.getAll('members')})
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
+}
+async function sourceControl(){
+  $('nav').classList.remove('open')
+  const modal=$('modal')
+  let bindings=await api('vcs/bindings')
+  const options=state.capabilities.vcs_providers.map(p=>
+    '<option value="'+esc(p)+'">'+esc(({github:'GitHub',bitbucket:'Bitbucket',origin:'Origin (Cursor/Grok)'})[p]||p)+'</option>').join('')
+  modal.innerHTML='<form id="source"><div class="row"><h2>Source control</h2><button type="button" id="dismiss">Close</button></div>'+
+    '<div class="row"><label>Product<select name="product"><option>bots</option><option>core</option><option>vibe</option><option>blasto</option></select></label>'+
+    '<label>Provider<select name="provider"><option value="">Auto from URL</option>'+options+'</select></label></div>'+
+    input('Repository URL or owner/repo','repo')+
+    '<button hidden disabled></button><div class="row"><button value="save">Save binding</button><button value="clear">Clear binding</button></div>'+
+    '<div class="row"><button value="prs">Pull requests</button><button value="actions">Actions / pipelines</button></div>'+
+    '<details><summary>New pull request</summary>'+input('Title','title')+input('Head branch','head')+input('Base branch','base','main')+
+    area('Description','description','',2)+'<button value="create">Create PR</button></details>'+
+    '<details><summary>Inspect, review or merge</summary>'+input('PR number','number')+
+    '<div class="row"><button value="view">View</button><button value="reviews">Reviews</button><button value="comments">Comments</button></div>'+
+    area('Comment','body','',2)+'<div class="row"><button value="comment">Comment</button><button value="approve">Approve</button></div>'+
+    '<button value="request_changes">Request changes</button>'+
+    '<label>Merge strategy<select name="strategy"><option>merge</option><option>squash</option><option>rebase</option></select></label>'+
+    '<div class="row"><button value="merge-status">Check mergeability</button><button value="merge">Merge…</button></div></details>'+
+    '<details><summary>Manage runs</summary>'+input('Workflow or custom pipeline (optional for Bitbucket)','workflow')+
+    input('Branch or ref','ref','main')+'<button value="trigger">Trigger run</button>'+input('Run ID or pipeline UUID','run')+
+    '<button value="cancel">Cancel run…</button></details><small id="notice"></small><div id="results" aria-live="polite"></div></form>'
+  $('dismiss').onclick=()=>modal.close()
+  const form=$('source'), fields=form.elements, out=$('results')
+  function restore(){
+    const product=fields.product.value, saved=bindings[product]
+    fields.provider.value=saved?.provider||''
+    fields.repo.value=saved?.repo||'blastoinc/'+product
+    fields.number.value=fields.run.value=out.textContent=''
+  }
+  fields.product.onchange=restore
+  restore()
+  const buttons=form.querySelectorAll('button[value]')
+  const notice=form.querySelector('#notice')
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const action=e.submitter?.value
+    if(!action||buttons[0].disabled)return
+    const {product,provider,repo,number,title,head,base,description,body,strategy,workflow,ref,run}=Object.fromEntries(new FormData(form))
+    const target={provider,repo}
+    const get=path=>api('vcs/'+path+'?'+new URLSearchParams(target))
+    const post=(path,data)=>api('vcs/'+path,'POST',{...target,...data})
+    const label=(provider||'auto')+' · '+repo
+    async function submit(){
+      if(action==='save'||action==='clear'){
+        bindings=action==='save'?await post('bindings',{product}):await api('vcs/bindings?product='+product,'DELETE')
+        restore()
+        return action==='save'?'Binding saved':'Binding cleared'
+      }
+      if(action==='prs'||action==='actions')return get(action)
+      if(action==='create')return post('prs',{title,head,base,body:description})
+      if(action==='trigger')return post('actions/trigger',{workflow,ref})
+      if(action==='cancel'){
+        if(!run)throw Error('Enter a run ID')
+        if(confirm('Cancel run '+run+' on '+label+'?'))return post('actions/'+encodeURIComponent(run)+'/cancel')
+        return
+      }
+      if(!/^[1-9]\d*$/.test(number))throw Error('Enter a PR number')
+      const pr='prs/'+number
+      if(action==='view')return get(pr)
+      if(action==='comment')return post(pr+'/comments',{body})
+      if(action==='approve'||action==='request_changes')return post(pr+'/reviews',{event:action})
+      if(action==='merge'){
+        if(confirm('Merge PR #'+number+' on '+label+' using '+strategy+'? Origin may also merge parent PRs.'))return post(pr+'/merge',{method:strategy})
+        return
+      }
+      return get(pr+'/'+action)
+    }
+    buttons.forEach(b=>b.disabled=true)
+    notice.textContent='Working…'
+    out.textContent=''
+    try{
+      const result=await submit()
+      if(result===undefined)return
+      if(action==='merge-status'){
+        out.textContent=(result.mergeable===null?'Unknown':result.mergeable?'Mergeable':'Blocked')+'\n'+JSON.stringify(result.details,null,2)
+        return
+      }
+      out.textContent=Array.isArray(result)?result.map(x=>x.title?'#'+(x.number??x.id)+' · '+x.title:
+        x.uuid||x.status?[x.uuid??x.id,x.name??x.target?.ref_name,x.conclusion??x.status??x.state?.name].join(' · '):
+        x.content?.raw||x.body||JSON.stringify(x)).join('\n')||'No results':
+        typeof result==='string'?result:JSON.stringify(result,null,2)
+    }finally{
+      buttons.forEach(b=>b.disabled=false)
+      notice.textContent=''
+    }
+  }
+  modal.showModal()
 }
 async function security(){
   select(null)

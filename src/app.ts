@@ -1,9 +1,10 @@
+import { metadata, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
 
-export interface Config {
+export interface Config extends VcsConfig {
   AI?: Ai
   FOREMAN_URL?: string
   FOREMAN_API_TOKEN?: string
@@ -83,6 +84,7 @@ export class App {
   async fetch(req: Request) {
     try {
       const method = req.method
+      if (new URL(req.url).pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db)
       const match = new URL(req.url).pathname.match(
         /^\/api\/(state|settings|bots|rooms|threads|foreman|onboarding)(?:\/([\w-]+)(?:\/(files|messages)(?:\/([\w-]+))?)?)?$/,
       )
@@ -117,6 +119,7 @@ export class App {
         if (route === "state" && !id) {
           const { foreman_token, ...summary } = s
           return json({
+            ...metadata,
             onboarding: view(setup()),
             bots,
             rooms,

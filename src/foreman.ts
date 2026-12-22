@@ -16,6 +16,16 @@ interface Result {
   error?: string
 }
 
+export class ForemanError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(message)
+  }
+}
+
 export async function foreman<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
   if (!s.foreman_url) throw Error("Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
   const url = new URL(s.foreman_url)
@@ -28,8 +38,13 @@ export async function foreman<T = Result>(s: Settings, path: string, body?: unkn
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   })
-  if ([401, 403].includes(res.status)) throw Error("Agent Foreman reachable but token invalid.")
-  if (!res.ok) throw Error("Agent Foreman returned HTTP " + res.status)
+  if (!res.ok) {
+    const message = [401, 403].includes(res.status)
+      ? "Agent Foreman reachable but token invalid."
+      : "Agent Foreman returned HTTP " + res.status
+    throw new ForemanError(message, res.status, await res.json().catch(() => null))
+  }
+  if (res.status === 204) return {} as T
   return res.json<T>()
 }
 

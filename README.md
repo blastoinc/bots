@@ -91,5 +91,16 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` |
 | PUT | `/settings` | Update `foreman_url`, `foreman_token`, `foreman_project`, `foreman_submit_path`, `max_hops`, or `poll_timeout_s` |
 | GET | `/foreman/test` | Check Foreman's `/api/state` with saved credentials |
+| GET | `/capabilities`, `/health` | `api_version` and capabilities. `/capabilities` also probes the core connection |
+| GET | `/workers` | Worker telemetry and a fleet summary from core |
+| GET, POST | `/browser/sessions`, `/bots/:id/browser/sessions` | List sessions or start one with an optional `url` and `viewport` |
+| GET, DELETE | `/browser/sessions/:id` | Read or end a session |
+| POST | `/browser/sessions/:id/control` | Set `controller` to `human` or `ai` |
+| POST | `/browser/sessions/:id/action` | Run an `action` as `actor` `human` or `ai` (default) |
+| GET | `/browser/sessions/:id/stream` | Latest frame, page, controller and action log. Poll to follow along |
+
+Session `control`, `action` and `stream` routes also work under `/bots/:id`. The routes from `/capabilities` down return `{ok, api_version, ...}` and report failures as `{ok: false, api_version, error: {code, message}}`. AI actions fail with HTTP 409 `paused_for_human` while a human has control.
+
+Browser and worker routes proxy the same paths on core. Without a core browser route, sessions are **simulated**: they track URL, history, control and actions in memory with a placeholder frame, load no pages, and disappear when the Durable Object restarts.
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.

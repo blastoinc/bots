@@ -40,7 +40,20 @@ dialog::backdrop{background:#14110d88}
 #menu,[hidden]{display:none!important}
 #error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
 #error:empty{display:none}
+#browser{width:min(680px,50%)}
+#browser .row,#browser form{margin-bottom:10px}
+#frame{display:block;width:100%;border:1px solid var(--line);border-radius:10px}
+#frame.human{border-color:var(--accent);cursor:crosshair}
+#snapshot{max-height:160px;overflow:auto;white-space:pre-wrap}
+#snapshot:empty{display:none}
+.wrap{flex-wrap:wrap}
+.card{max-width:640px;margin:14px 0;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.bar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
+.bar div{height:100%;background:var(--good)}
+.low .bar div{background:var(--bad)}
+.badge.warn{color:var(--bad)}
 @media(max-width:760px){
+#browser{width:96vw}
 #menu{display:block!important}
 nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
 nav{left:0;right:auto;display:none}nav.open{display:block}
@@ -50,7 +63,7 @@ section,header{padding:12px}button{padding:8px}}
 <main>
 <nav id="nav"></nav>
 <section class="stack">
-<div class="row"><h2 id="title"></h2><button id="edit" hidden></button></div>
+<div class="row"><h2 id="title"></h2><button id="liveBrowser" hidden>Live Browser</button><button id="edit" hidden></button></div>
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden>Thinking…</div>
 <form id="setupChat" hidden>
@@ -62,12 +75,31 @@ section,header{padding:12px}button{padding:8px}}
 </div></form>
 </section>
 <aside hidden id="panel"></aside>
+<aside hidden id="browser" aria-label="Live Browser">
+<div class="row"><h2>Live Browser</h2><button id="closeBrowser" aria-label="Close">×</button></div>
+<div class="row wrap"><span id="controlStatus" class="badge" role="status">Connecting…</span><button id="control" class="primary">Take control</button></div>
+<form id="addressBar"><div class="row">
+<button type="button" data-browser="back" aria-label="Back">←</button><button type="button" data-browser="forward" aria-label="Forward">→</button><button type="button" data-browser="reload" aria-label="Reload">↻</button>
+<input id="address" required autocomplete="off" aria-label="Address"><button class="primary">Go</button>
+</div></form>
+<img id="frame" hidden tabindex="0" draggable="false" alt="Live browser viewport">
+<small id="browserNote"></small>
+<p>QUICK ACTION</p>
+<form id="quickAction"><div class="row">
+<select id="quick" aria-label="Browser action"><option>navigate</option><option>click</option><option>type</option><option>key</option><option>scroll</option><option>screenshot</option><option>dom_snapshot</option></select>
+<input id="quickValue" autocomplete="off" placeholder="URL, x,y, text, key or distance" aria-label="Action value"><button>Run</button>
+</div></form>
+<pre id="snapshot"></pre>
+<p>ACTION LOG</p><div id="actions"></div>
+<hr><button id="endBrowser">End session</button>
+</aside>
 </main>
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let state,current,room,timer,version=0,last='',errorTimer
+let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
 function theme(dark){
   document.documentElement.classList.toggle('dark',dark)
   $('theme').textContent=dark?'Light mode':'Dark mode'
@@ -94,16 +126,17 @@ async function api(path,method='GET',data){
   const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
   if(res.status===401)location.replace('/')
   const result=await res.json()
-  if(!res.ok)throw Error(result.error||res.status)
+  if(!res.ok)throw Object.assign(Error(result.error?.message||result.error||res.status),{status:res.status})
   return result
 }
 async function load(id=current?.id){
   state=await api('state')
   $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
     '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="workers">Workers</button><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
+  $('workers').onclick=workers
   $('settings').onclick=settings
   $('security').onclick=security
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
@@ -119,8 +152,11 @@ function select(id){
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
   $('security').classList.remove('selected')
+  $('workers').classList.remove('selected')
   $('panel').hidden=true
+  closeBrowser()
   $('edit').hidden=$('composer').hidden=!current
+  $('liveBrowser').hidden=!current||!!room||id==='setup'
   if(changed)$('draft').value=''
   $('log').textContent=''
   $('thinking').hidden=true
@@ -234,8 +270,156 @@ function editor(title,fields,submit,remove,panel=false){
     await submit(Object.fromEntries(data),data)
     close()
   }
-  if(panel)el.hidden=false
+  if(panel){closeBrowser();el.hidden=false}
   else el.showModal()
+}
+function closeBrowser(){
+  browserVersion++
+  clearTimeout(browserTimer)
+  clearTimeout(typeTimer)
+  clearTimeout(wheelTimer)
+  browserId=wheel=null
+  typed=''
+  human=false
+  $('browser').hidden=true
+}
+$('closeBrowser').onclick=closeBrowser
+$('liveBrowser').onclick=async()=>{
+  if(!$('browser').hidden)return closeBrowser()
+  const v=++browserVersion
+  const path='bots/'+current.id+'/browser/sessions'
+  $('panel').hidden=true
+  $('frame').hidden=true
+  $('controlStatus').textContent='Connecting…'
+  $('browserNote').textContent=$('actions').textContent=$('snapshot').textContent=$('address').value=''
+  $('browser').hidden=false
+  try{
+    const {sessions}=await api(path)
+    if(v!==browserVersion)return
+    const session=sessions.find(s=>s.status!=='closed')||(await api(path,'POST',{})).session
+    if(v!==browserVersion)return
+    browserId=session.id
+  }catch(e){
+    if(v===browserVersion)closeBrowser()
+    throw e
+  }
+  watchBrowser(v)
+}
+async function watchBrowser(v){
+  clearTimeout(browserTimer)
+  try{
+    const s=await api('browser/sessions/'+browserId+'/stream')
+    if(v===browserVersion)drawBrowser(s)
+  }catch(e){
+    if(v===browserVersion&&e.status===404)closeBrowser()
+    throw e
+  }finally{
+    if(v===browserVersion)browserTimer=setTimeout(()=>watchBrowser(v),1500)
+  }
+}
+function drawBrowser(s){
+  human=s.controller==='human'
+  viewport=s.viewport
+  $('controlStatus').textContent=human?'You have control — AI paused':'AI controlling'
+  $('control').textContent=human?'Hand back to AI':'Take control'
+  if(document.activeElement!==$('address'))$('address').value=s.url
+  $('frame').hidden=!s.frame
+  if(s.frame&&$('frame').src!==s.frame)$('frame').src=s.frame
+  $('frame').classList.toggle('human',human)
+  $('browserNote').textContent=(s.title?s.title+' · ':'')+(s.backend==='local'?'Simulated session, no live browser connected':human?'Click, type or scroll in the viewport':'Take control to use the viewport')
+  $('actions').innerHTML=s.actions.slice(-20).reverse().map(a=>'<small><span class="badge">'+(a.actor==='human'?'You':'AI')+'</span> '+esc(a.action)+' '+esc(a.detail)+'</small>').join('')||'<small>No actions yet</small>'
+}
+// Requests run in order so typing, clicks and handback cannot overtake each other.
+function send(sub,data){
+  const id=browserId
+  const run=queue.then(async()=>{
+    if(!id)return
+    const result=await api('browser/sessions/'+id+'/'+sub,'POST',data)
+    if(id===browserId)watchBrowser(++browserVersion)
+    return result
+  })
+  queue=run.catch(()=>{})
+  return run.then(x=>x)
+}
+const act=data=>send('action',{actor:'human',...data})
+function flushTyped(){
+  clearTimeout(typeTimer)
+  if(typed)act({action:'type',text:typed})
+  typed=''
+}
+$('control').onclick=()=>{
+  flushTyped()
+  send('control',{controller:human?'ai':'human'})
+}
+$('browser').querySelectorAll('[data-browser]').forEach(b=>b.onclick=()=>act({action:b.dataset.browser}))
+$('addressBar').onsubmit=e=>{
+  e.preventDefault()
+  act({action:'navigate',url:$('address').value})
+  $('address').blur()
+}
+$('quickAction').onsubmit=async e=>{
+  e.preventDefault()
+  const id=browserId,value=$('quickValue').value
+  const [x,y]=value.split(',').map(n=>n.trim()?Number(n):NaN)
+  // The server reads only the fields its action needs.
+  const done=await act({action:$('quick').value,url:value,text:value,key:value,x,y,dy:Number(value)||400})
+  if(id===browserId)$('snapshot').textContent=done?.result?.dom||''
+}
+$('endBrowser').onclick=async()=>{
+  const id=browserId
+  if(!id)return
+  await api('browser/sessions/'+id,'DELETE')
+  if(id===browserId)closeBrowser()
+}
+$('frame').onclick=e=>{
+  if(!human)return
+  const box=$('frame').getBoundingClientRect()
+  flushTyped()
+  act({action:'click',x:Math.round(e.offsetX/box.width*viewport.width),y:Math.round(e.offsetY/box.height*viewport.height)})
+}
+$('frame').onwheel=e=>{
+  if(!human)return
+  e.preventDefault()
+  wheel={dx:(wheel?.dx||0)+e.deltaX,dy:(wheel?.dy||0)+e.deltaY}
+  clearTimeout(wheelTimer)
+  wheelTimer=setTimeout(()=>{act({action:'scroll',...wheel});wheel=null},150)
+}
+$('frame').onkeydown=e=>{
+  // Tab keeps moving focus so keyboard users can leave the viewport.
+  if(!human||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return
+  if(e.key.length===1){
+    typed+=e.key
+    clearTimeout(typeTimer)
+    typeTimer=setTimeout(flushTyped,250)
+  }else if(/^(Enter|Backspace|Delete|Escape|Home|End|Page(Up|Down)|Arrow(Up|Down|Left|Right))$/.test(e.key)){
+    flushTyped()
+    act({action:'key',key:e.key})
+  }else return
+  e.preventDefault()
+}
+async function workers(){
+  select(null)
+  const v=version
+  $('title').textContent='Workers'
+  $('workers').classList.add('selected')
+  $('log').innerHTML='<p>Loading…</p>'
+  const {workers,summary,message}=await api('workers').catch(e=>{
+    if(v===version)$('log').innerHTML='<p>Could not load workers.</p>'
+    throw e
+  })
+  if(v!==version)return
+  const badge=(text,warn)=>'<span class="badge'+(warn?' warn':'')+'">'+esc(text)+'</span>'
+  const gb=(free,total)=>(free??'?')+' GB free of '+(total??'?')+' GB'
+  const uptime=s=>s===null?'unknown':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
+  $('log').innerHTML='<div id="fleet" class="row wrap">'+badge(summary.total_workers+' workers')+badge(summary.online+' online')+
+    badge(summary.browser_capable+' browser-capable')+badge(summary.low_disk_warnings+' low disk',summary.low_disk_warnings)+'</div>'+
+    (workers.map(w=>'<div class="card'+(w.low_disk?' low':'')+'"><div class="row wrap"><h2>'+esc(w.name)+'</h2>'+badge(w.status,w.status==='offline')+(w.low_disk?badge('Low disk',true):'')+'</div>'+
+      '<small>Disk · '+gb(w.disk_free_gb,w.disk_total_gb)+(w.disk_free_pct===null?'':' ('+w.disk_free_pct+'% free)')+'</small>'+
+      (w.disk_free_pct===null?'':'<div class="bar"><div style="width:'+Math.min(100,Math.max(0,100-w.disk_free_pct))+'%"></div></div>')+
+      '<small>RAM · '+gb(w.ram_free_gb,w.ram_total_gb)+'</small>'+
+      '<small>CPU · '+(w.cpu_count??'?')+' cores · load '+(w.load_avg.join(' ')||'unknown')+' · up '+uptime(w.uptime_s)+'</small>'+
+      '<small>'+esc([w.os,w.arch].filter(Boolean).join(' / ')||'Unknown OS')+' · '+w.active_workspaces+' workspaces · '+w.active_browser_sessions+' browser sessions</small>'+
+      '<div class="row wrap">'+[...w.toolchains,...w.capabilities].map(x=>badge(x)).join('')+'</div></div>').join('')||'<p>'+esc(message)+'</p>')
 }
 function inspect(bot={}){
   const r=bot.routing||{}

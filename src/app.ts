@@ -2,6 +2,9 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import { type Bot, type Room, type Message, handoff, parseDirectives, payload, recipients } from "./team.ts"
 import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { API_VERSION, ApiError, type Raw, capabilities, coreClient, notFound } from "./core-client.ts"
+import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
+import { fleet } from "./workers.ts"
 
 export interface Config {
   AI?: Ai
@@ -43,6 +46,7 @@ function errorText(e: unknown, token = "") {
 
 export class App {
   private settingUp = false
+  private browsers = new Browsers()
 
   constructor(
     private db: SyncKvStorage,
@@ -80,7 +84,65 @@ export class App {
     return msg
   }
 
+  // Responses are { ok, api_version, ...fields } or { ok, api_version, error: { code, message } }.
+  private async versioned(req: Request, [, resource, botId, id, sub]: RegExpMatchArray) {
+    const team = this.db.get<Team>("team")
+    const s = this.settings(team?.settings ?? defaults)
+    const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
+    try {
+      const core = coreClient(s)
+      const { browsers } = this
+      const route = req.method + " " + (resource ?? sub ?? (id ? "session" : "sessions"))
+      if (route === "GET health") return reply({ service: "bots", capabilities })
+      if (route === "GET workers") return reply({ capabilities, ...(await fleet(core)) })
+      if (route === "GET capabilities") {
+        const remote = await core?.capabilities().catch(() => null)
+        // Cores without discovery still count as connected when their state route answers.
+        const connected = !!remote || (!!core && (await foreman(s, "/api/state").then(() => true, () => false)))
+        return reply({ service: "bots", capabilities, core_connected: connected, core: remote ?? null })
+      }
+
+      const bots = team?.bots ?? starters().bots
+      if (botId && !bots.some((b) => b.id === botId)) throw notFound("Bot")
+      if (botId && id && (await browsers.get(core, id)).bot_id !== botId) throw notFound("Browser session")
+      const body = req.method === "POST" ? await req.text() : ""
+      const d: Raw = body ? JSON.parse(body) : {}
+      check(d && typeof d === "object" && !Array.isArray(d))
+      switch (route) {
+        case "GET sessions": {
+          const sessions = await browsers.list(core)
+          return reply({ sessions: botId ? sessions.filter((x) => x.bot_id === botId) : sessions })
+        }
+        case "POST sessions": {
+          const owner = botId ?? d.bot_id ?? null
+          if (owner !== null && !bots.some((b) => b.id === owner)) throw notFound("Bot")
+          return reply({ session: await browsers.create(core, parseSession(d, owner)) })
+        }
+        case "GET session":
+          return reply({ session: await browsers.get(core, id) })
+        case "DELETE session":
+          await browsers.remove(core, id)
+          return reply({})
+        case "POST control":
+          return reply({ session: await browsers.control(core, id, parseController(d.controller)) })
+        case "POST action":
+          return reply(await browsers.act(core, id, parseController(d.actor ?? "ai"), parseAction(d)))
+        case "GET stream":
+          return reply(await browsers.stream(core, id))
+      }
+      throw notFound()
+    } catch (e) {
+      const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
+      const error = { code, message: errorText(e, s.foreman_token) }
+      return json({ ok: false, api_version: API_VERSION, error }, { status })
+    }
+  }
+
   async fetch(req: Request) {
+    const versioned = new URL(req.url).pathname.match(
+      /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
+    )
+    if (versioned) return this.versioned(req, versioned)
     try {
       const method = req.method
       const match = new URL(req.url).pathname.match(

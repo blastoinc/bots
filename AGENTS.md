@@ -53,3 +53,9 @@ node "$BLASTO/spec/contracts.mjs" check spec/service.json ../core/spec/service.j
 - Follow `spec/i18n.json` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
 - Use the shared locale and date/time helpers in `src/i18n` for English and Spanish. Never display raw ISO dates, hardcoded English dates or fixed US clocks.
 - Preserve language negotiation and additive API compatibility. Run `npm test` and require the i18n parity and date/time checks to pass.
+
+## Help & Docs
+
+- Update frozen articles in both locale catalogs with each feature. Keep IDs in `src/help.ts` stable so citations open the same topic across languages.
+- Use the authenticated workspace connection for Blasto Core help. Retrieve only bundled Blasto Bots articles and preserve localized excerpts when AI is unavailable.
+- Keep chat history isolated by user and workspace in sessionStorage. Preserve `#help/docs`, `#help/assistant` and their `?help=` equivalents.

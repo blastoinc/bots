@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 1,
+  "revision": 2,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-app.",
   "runtime": [
     "typescript",
@@ -181,7 +181,9 @@
         "threads",
         "groups",
         "pins",
-        "push_notifications"
+        "push_notifications",
+        "in_app_docs",
+        "help_assistant"
       ],
       "envelope": {
         "success_fields": [
@@ -226,9 +228,52 @@
             },
             "data": {
               "type": "object"
-            }
+            },
+            "service": { "type": "string" },
+            "capabilities": { "type": "object" }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. data lists provided interfaces, api_version and capabilities."
+          "notes": "Flat discovery includes capabilities.in_app_docs and capabilities.help_assistant, both true. The data envelope remains planned."
+        },
+        {
+          "method": "GET",
+          "path": "/api/help/docs",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "lang": { "type": "string", "required": false, "description": "Query language en or es, then saved preference, Accept-Language and en." }
+          },
+          "response_fields": {
+            "ok": { "type": "boolean" },
+            "api_version": { "type": "string" },
+            "service": { "type": "string" },
+            "language": { "type": "string" },
+            "app_version": { "type": "string" },
+            "categories": { "type": "array" },
+            "articles": { "type": "array", "description": "Frozen release articles with stable id, title, category, summary, body and keywords." }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/help/ask",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "messages": { "type": "array", "required": true, "description": "1–24 user or assistant messages of 1–4000 trimmed characters each, ending with a user message." },
+            "language": { "type": "string", "required": false, "description": "en or es, defaults to negotiated language." },
+            "platform": { "type": "string", "required": false, "description": "web (default), mobile or desktop." },
+            "page": { "type": "string", "required": false }
+          },
+          "response_fields": {
+            "ok": { "type": "boolean" },
+            "api_version": { "type": "string" },
+            "service": { "type": "string" },
+            "product": { "type": "string" },
+            "language": { "type": "string" },
+            "answer": { "type": "string" },
+            "citations": { "type": "array", "description": "Bundled article id, title and category." },
+            "ai_configured": { "type": "boolean" },
+            "provider": { "type": "string|null" },
+            "model": { "type": "string|null" }
+          },
+          "notes": "Use only bundled Bots articles and the current workspace Core connection. Return localized excerpts with ai_configured false when Core AI is unavailable. The web client keeps at most 24 messages per user and workspace in sessionStorage and clears other users’ histories."
         },
         {
           "method": "GET",
@@ -1941,7 +1986,7 @@
           ]
         }
       ],
-      "fallback_behavior": "Keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted."
     },
     {
       "service": "core",

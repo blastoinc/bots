@@ -122,6 +122,7 @@ export function coreClient(s: Settings) {
   const one = (raw: Raw) => session(raw.session ?? raw)
   const getSession = async (id: string) => one(await call(root + "/" + id))
   return {
+    askHelp: (input: object) => call("/api/help/ask", input),
     async capabilities(): Promise<CoreCapabilities> {
       const raw = await call("/api/capabilities")
       return { api_version: raw.api_version ?? null, capabilities: raw.capabilities ?? {} }

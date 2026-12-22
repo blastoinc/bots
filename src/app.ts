@@ -1,3 +1,4 @@
+import { help } from "./help.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
@@ -28,6 +29,8 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 
 export { API_VERSION }
 const capabilities = {
+  in_app_docs: true,
+  help_assistant: true,
   ...contract.capabilities,
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
@@ -641,6 +644,8 @@ class Workspace {
           s.foreman_url = this.env.CORE_URL
           s.foreman_token = this.env.CORE_API_TOKEN || ""
         }
+        if ((method === "GET" && pathname === "/api/help/docs") || (method === "POST" && pathname === "/api/help/ask"))
+          return await help(req, s, lang)
         return await remote(req, this.db, s) ?? missing()
       }
       const [, route, id, sub, fileId] = match

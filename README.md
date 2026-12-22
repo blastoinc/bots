@@ -112,12 +112,20 @@ Without a key, Bots reports an active self-hosted plan and makes no license requ
 
 The existing authentication gate protects `GET /api/license/status`, `POST /api/license/activate` with JSON `{"license_key":"…"}`, and `POST /api/license/redeem` with JSON `{"code":"…","email":"…"}`. Successful requests return public license status.
 
+## Help & Docs
+
+Open **Help & Docs** in the header to search the English or Spanish articles bundled with this release. Select a category to narrow the list. In **Help Assistant**, select a citation to open its article. Desktop menus can append `#help/docs` or `#help/assistant` to the workspace URL. The equivalent query strings are `?help=docs` and `?help=assistant`.
+
+The assistant sends up to 24 messages and matching articles to Blasto Core using the workspace connection. Core resolves the AI settings of the account associated with the token. When AI is unavailable, Blasto Bots shows article excerpts. Use **Clear chat** to erase the history in this tab. Signing out clears it too.
+
 ## API
 
 Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/help/docs?lang=es` | Bundled articles and categories. Omit the language to use the workspace preference or browser language. |
+| POST | `/help/ask` | Send `messages` ending in a user question. Each message has a role and up to 4,000 characters of content. Optional fields include `language`, `platform` and `page`. |
 | GET | `/state` | Bots with files, rooms, onboarding progress, settings without the token, and `unread: {total, threads, replies}` |
 | GET | `/state/unread` | Only the unread counts, for polling. `threads` is keyed by bot or room ID and `replies` by parent message ID |
 | POST | `/onboarding` | Send the current `revision` with `text` (or `token` at the token step), or send `action` set to `restart` or `sync` |

@@ -16,13 +16,13 @@ interface Result {
   error?: string
 }
 
-export async function foreman(s: Settings, path: string, body?: unknown, timeout = 15000) {
+export async function foreman<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
   if (!s.foreman_url) throw Error("Connect Agent Foreman in Settings. Enter the Control Plane URL and token.")
   const url = new URL(s.foreman_url)
   url.pathname = url.pathname.replace(/\/$/, "") + path
   if (s.foreman_project) url.searchParams.set("project", s.foreman_project)
   const res = await fetch(url, {
-    method: body ? "POST" : "GET",
+    method,
     redirect: "manual",
     headers: { Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
@@ -30,7 +30,7 @@ export async function foreman(s: Settings, path: string, body?: unknown, timeout
   })
   if ([401, 403].includes(res.status)) throw Error("Agent Foreman reachable but token invalid.")
   if (!res.ok) throw Error("Agent Foreman returned HTTP " + res.status)
-  return res.json<Result>()
+  return res.json<T>()
 }
 
 export function answer(job: Result) {

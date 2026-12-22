@@ -46,13 +46,17 @@ nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
 </style>
-<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button></header>
+<header><button id="menu">☰</button><strong>Foreman <span style="color:var(--accent)">Team</span></strong><button id="theme">Dark mode</button><button id="logout">Sign out</button></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
 <div class="row"><h2 id="title"></h2><button id="edit" hidden></button></div>
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden>Thinking…</div>
+<form id="setupChat" hidden>
+<div id="replies" class="row" style="flex-wrap:wrap"></div>
+<div class="row"><input id="reply" required autocomplete="off" aria-label="Setup reply"><button class="primary">Send</button></div>
+</form>
 <form id="composer" hidden><div class="row">
 <textarea rows="2" id="draft" required placeholder="Message"></textarea><button id="send" class="primary">Send</button>
 </div></form>
@@ -81,38 +85,52 @@ window.onunhandledrejection=e=>{
   clearTimeout(errorTimer)
   errorTimer=setTimeout(()=>out.textContent='',5000)
 }
+$('logout').onclick=async()=>{
+  await api('logout','POST')
+  location.replace('/')
+}
 async function api(path,method='GET',data){
-  const res=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const headers={'Content-Type':'application/json'}
+  const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
+  if(res.status===401)location.replace('/')
   const result=await res.json()
   if(!res.ok)throw Error(result.error||res.status)
   return result
 }
 async function load(id=current?.id){
   state=await api('state')
-  $('nav').innerHTML=['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
+  $('nav').innerHTML='<button data-open="setup">#setup</button>'+['bots','rooms'].map(k=>'<p>'+k.toUpperCase()+'</p>'+state[k].map(x=>
     '<button data-open="'+x.id+'">'+esc(x.name)+'<small>'+esc(x.role)+'</small></button>').join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'Room')+'</button>').join('')+'<hr><button id="settings">Settings</button><button id="security">Security</button>'
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('settings').onclick=settings
+  $('security').onclick=security
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
-  select(id||state.bots[0]?.id)
+  select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
 function select(id){
   clearTimeout(timer)
   version++
   last=''
   const changed=current?.id!==id
-  current=[...state.bots,...state.rooms].find(x=>x.id===id)
+  current=[{id:"setup",name:"Setup"},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
   $('nav').classList.remove('open')
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
+  $('security').classList.remove('selected')
   $('panel').hidden=true
   $('edit').hidden=$('composer').hidden=!current
   if(changed)$('draft').value=''
   $('log').textContent=''
   $('thinking').hidden=true
   $('title').textContent=current?.name||'Build your team'
+  $('setupChat').hidden=true
+  $('reply').value=''
+  if(id==='setup'){
+    $('edit').hidden=$('composer').hidden=true
+    return setupChat()
+  }
   if(!current){
     $('log').innerHTML='<p>Connect Agent Foreman in Settings or create a bot. Save Settings to add the starter bots, Chief of Staff and Engineer, plus #general.</p><button id="start" class="primary">Open Settings</button>'
     $('start').onclick=settings
@@ -123,6 +141,37 @@ function select(id){
   $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
   $('draft').placeholder=room?'Mention @'+(state.bots.find(b=>room.includes(b.id))?.name||'bot')+' or message everyone':'Message '+current.name
   poll(++version)
+}
+function setupChat(){
+  const {step,messages,replies,revision,complete}=state.onboarding
+  const form=$('setupChat'),input=$('reply'),log=$('log')
+  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender)+'</b><div>'+esc(m.text)+'</div></div>').join('')
+  form.hidden=complete
+  input.type=step==='token'?'password':'text'
+  input.placeholder=step==='token'?'Admin token':'Reply to Setup'
+  $('replies').replaceChildren()
+  for(const reply of replies){
+    const button=document.createElement('button')
+    button.type='button'
+    button.textContent=reply
+    button.onclick=()=>{input.value=reply;form.requestSubmit()}
+    $('replies').append(button)
+  }
+  log.scrollTop=log.scrollHeight
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const v=version
+    const data=step==='token'?{token:input.value}:{text:input.value}
+    input.value=''
+    form.hidden=true
+    $('thinking').hidden=false
+    try{
+      await api('onboarding','POST',{revision,...data})
+      await load()
+    }finally{
+      if(v===version){form.hidden=false;$('thinking').hidden=true}
+    }
+  }
 }
 function thread(){return 'threads/'+current.id+'/messages'}
 async function poll(v){
@@ -229,6 +278,60 @@ function editRoom(x={}){
       await load(saved.id)
     },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
 }
+async function security(){
+  select(null)
+  const v=version
+  const s=await api('security')
+  if(v!==version)return
+  $('title').textContent='Security'
+  $('security').classList.add('selected')
+  $('log').innerHTML='<div class="stack" style="max-width:480px"></div>'
+  const root=$('log').firstChild
+  function section(name,title,fields,enabled){
+    const form=document.createElement('form')
+    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">Save</button>'+
+      (enabled?'<button type="button">Disable</button>':'')+'<small></small></div><hr>'
+    const path='security/'+name
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      await api(path,'PUT',Object.fromEntries(new FormData(form)))
+      await security()
+      if($('saved'+name))$('saved'+name).textContent='Saved'
+    }
+    form.querySelector('.row small').id='saved'+name
+    if(enabled)form.querySelector('button[type=button]').onclick=async()=>{
+      await api(path,'DELETE')
+      await security()
+    }
+    root.append(form)
+  }
+  section('owner','Owner',input('Username','username',s.username,'text','required')+
+    input('Current password','current','','password','autocomplete="current-password" required')+
+    input('New password · leave blank to keep','password','','password','autocomplete="new-password" minlength="8"'))
+  section('github','GitHub'+(s.github?' · enabled':''),
+    '<small>Callback URL<br>'+esc(location.origin)+'/auth/github/callback</small>'+
+    input('Client ID','clientId',s.github?.clientId)+
+    input('Client secret'+(s.github?' · saved':''),'secret','','password','autocomplete="off"')+
+    input('Allowed GitHub username','login',s.github?.login),s.github)
+  section('access','Cloudflare Access'+(s.access?' · enabled':''),
+    input('Team domain','domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
+    input('Application AUD','aud',s.access?.aud)+input('Allowed email','email',s.access?.email,'email'),s.access)
+  root.insertAdjacentHTML('beforeend','<h2>API key</h2><div class="row"><button id="generate">'+
+    (s.apiKey?'Rotate':'Generate')+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>Revoke</button></div><div id="once"></div>')
+  $('generate').onclick=async e=>{
+    if(!$('revoke').hidden&&!confirm('Replace the existing API key?'))return
+    e.target.disabled=true
+    try{
+      const {key}=await api('security/apiKey','POST')
+      root.querySelector('#once').innerHTML=input('Copy now · shown only once','key',key,'text','readonly')
+      root.querySelector('#revoke').hidden=false
+      e.target.textContent='Rotate'
+    }finally{e.target.disabled=false}
+  }
+  $('revoke').onclick=async()=>{
+    if(confirm('Revoke the API key?')){await api('security/apiKey','DELETE');await security()}
+  }
+}
 function settings(){
   const s=state.settings
   editor('Settings',input('Agent Foreman URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
@@ -236,11 +339,22 @@ function settings(){
     input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
     (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
+    '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
+    '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Agent Foreman</button>'+
     '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>',async d=>{
       if(!d.foreman_token)delete d.foreman_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  $('restart').onclick=async()=>{
+    await api('onboarding','POST',{action:'restart'})
+    $('modal').close()
+    await load('setup')
+  }
+  $('sync').onclick=async()=>{
+    await api('onboarding','POST',{action:'sync'})
+    $('status').textContent='Saved configuration synced.'
+  }
   $('test').onclick=async()=>{
     const out=$('status')
     out.textContent='Testing…'
@@ -248,4 +362,32 @@ function settings(){
   }
 }
 load()
+</script></html>`
+
+export const loginPage = (setup: boolean, github: boolean) => String.raw`<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Foreman Team</title>
+<style>
+:root{color-scheme:light dark}
+body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
+button,input{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
+button{background:#ad4828;color:white;cursor:pointer}
+label{display:block;text-align:left}
+</style>
+<h1>Foreman Team</h1>
+<h2>${setup?'Setup · Create owner':'Sign in'}</h2>
+<form id="login" method="post">
+<label>Username<input name="username" autocomplete="username" required></label>
+<label>Password${setup?' · at least 8 characters':''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
+<button>${setup?'Create owner':'Sign in'}</button>
+</form>
+${github?'<a href="/auth/github/login">Sign in with GitHub</a>':''}
+<p id="notice" role="alert"></p>
+<script>
+document.getElementById('login').onsubmit=async e=>{
+  e.preventDefault()
+  const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
+  if(res.ok)location.replace('/')
+  else document.getElementById('notice').textContent=(await res.json()).error
+}
 </script></html>`

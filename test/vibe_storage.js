@@ -43,6 +43,8 @@ test("version and capabilities are additive for legacy teams", async () => {
       shared_spaces: true, vibe_bot_activity: true,
       browser_control: true, browser_stream: true, human_takeover: true,
       bot_browser_sessions: true, worker_telemetry: true,
+      remote_desktop_control: true, onepassword_connector: true, core_secrets_vault: true,
+      remote_credential_fill: true, remote_webauthn_bridge: true,
       vcs_api_version: 1, vcs_providers: ["github", "bitbucket", "origin"],
       vibe_bridge: true, bidirectional_context_sync: true, chat_project_actions: true,
       storage: true, snapshots: true, fleet_health: true, worker_recovery: true,

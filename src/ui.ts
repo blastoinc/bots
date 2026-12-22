@@ -1,3 +1,4 @@
+import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
 
 export const html = String.raw`<!doctype html>
@@ -145,6 +146,7 @@ section,header{padding:12px}button{padding:8px}}
 <hr><button id="endBrowser">End session</button>
 </aside>
 </main>
+${remoteDialogs}
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
 <script>
 const $=id=>document.getElementById(id)
@@ -202,7 +204,7 @@ $('theme').onclick=()=>{
 }
 $('menu').onclick=()=>$('nav').classList.toggle('open')
 window.onunhandledrejection=e=>{
-  const out=$('modal').open?$('notice'):$('error')
+  const out=$('remote').open?$('remoteError'):$('vault').open?$('vaultError'):$('modal').open?$('notice'):$('error')
   out.textContent=e.reason.message
   clearTimeout(errorTimer)
   errorTimer=setTimeout(()=>out.textContent='',5000)
@@ -302,7 +304,7 @@ function participants(space){
 }
 async function vibe(){
   const {entries}=await api('vibe/activity')
-  editor('Blasto Vibe',input('Project ID','project',state.settings.foreman_project,'text','required pattern="[A-Za-z0-9_\-]+"')+
+  editor('Blasto Vibe',input('Project ID','project',state.settings.core_project,'text','required pattern="[A-Za-z0-9_\-]+"')+
     '<label>Post as<select name="bot_id" required>'+state.bots.map(b=>'<option value="'+b.id+'" '+(current?.id===b.id?'selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select></label>'+
     area('Activity','message','',3)+input('Item reference','target_ref')+
     '<label><input type="checkbox" name="marked"> Mark item</label>'+input('Mark label','mark_label')+
@@ -331,10 +333,11 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML=switcher(false)+'<button data-open="setup">#setup</button>'+(pinned.length?'<p>PINNED</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+(k==='bots'?'BOTS':'GROUPS')+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="systemContext">System Context</button><button id="plans">Planning Worksheets</button><button id="vibeActivity">Blasto Vibe</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="walk">'+(state.walkthrough_dismissed?'Reopen ':'')+'Setup Walkthrough</button><button id="settings">Settings</button><button id="security">Security</button>'
+    '<button id="new'+k+'">+ New '+(k==='bots'?'Bot':'group')+'</button>').join('')+'<hr><button id="systemContext">System Context</button><button id="plans">Planning Worksheets</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">Remote Computer</button><button id="workers">Workers</button><button id="health">Health &amp; storage</button><button id="vcs">Source control</button><button id="walk">'+(state.walkthrough_dismissed?'Reopen ':'')+'Setup Walkthrough</button><button id="settings">Settings</button><button id="security">Security</button>'
   bindSwitcher()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
+  $('openRemote').onclick=()=>openRemote()
   $('workers').onclick=workers
   $('vcs').onclick=sourceControl
   $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
@@ -1392,24 +1395,25 @@ async function settings(){
     '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
     input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
   const s=state.settings
-  editor('Settings',input('Blasto Core URL','foreman_url',s.foreman_url,'url',s.url_locked?'disabled':'')+
-    input('Admin token'+(s.has_token?' · saved':'') ,'foreman_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
+  editor('Settings','<button type="button" id="openVault">1Password &amp; Core Secrets</button>'+input('Blasto Core URL','core_url',s.core_url,'url',s.url_locked?'disabled':'')+
+    input('Admin token'+(s.has_token?' · saved':'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input('Vibe URL · blank for local projects','vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
     input('Vibe token environment name'+(s.has_vibe_token?' · configured':''),'vibe_token','','text',s.vibe_token_locked?'disabled':'placeholder="VIBE_API_TOKEN"')+
     '<button type="button" id="storage">Setup / Storage</button>'+
-    input('Project','foreman_project',s.foreman_project)+input('Submit path','foreman_submit_path',s.foreman_submit_path)+
+    input('Project','core_project',s.core_project)+input('Submit path','core_submit_path',s.core_submit_path)+
     input('Maximum hops','max_hops',s.max_hops,'number','min="0" required')+input('Poll timeout (seconds)','poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
     '<label>Default voice model<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
-    (s.foreman_url?'<a href="'+esc(s.foreman_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
+    (s.core_url?'<a href="'+esc(s.core_url)+'" target="_blank" rel="noopener noreferrer">Control Plane · integrations and providers ↗</a>':'')+
     '<small>Onboarding · '+(state.onboarding.complete?'Complete':'In progress')+'</small>'+
     '<button type="button" id="restart">Re-run Setup Chat</button><button type="button" id="sync">Re-sync to Blasto Core</button>'+
     '<button type="button" id="test">Test connection</button><small id="status">Tests saved settings</small>'+controls,async d=>{
       for(const key of [...Object.keys(categories),'code','recipient'])delete d[key]
       if(!d.vibe_token)delete d.vibe_token
-      if(!d.foreman_token)delete d.foreman_token
+      if(!d.core_token)delete d.core_token
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  $('openVault').onclick=openVault
   $('savePrefs').onclick=async()=>{
     const updates={}
     for(const key of Object.keys(categories))updates[key]=$('modal').querySelector('[name="'+key+'"]').checked
@@ -1442,9 +1446,13 @@ async function settings(){
   $('test').onclick=async()=>{
     const out=$('status')
     out.textContent='Testing…'
-    out.textContent=(await api('foreman/test')).status
+    out.textContent=(await api('core/test')).status
   }
 }
+const {openRemote,openVault}=(()=>{
+${remoteScript}
+return {openRemote,openVault}
+})()
 load()
 </script></html>`
 

@@ -1,3 +1,4 @@
+import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
 import { metadata as vcsMetadata, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
@@ -25,6 +26,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 export { API_VERSION }
 const capabilities = {
   ...contract.capabilities,
+  ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
   ...Object.fromEntries(planningCapabilities.map(key => [key, true])),
   ...collaborationCapabilities,
   ...coreCapabilities,
@@ -43,6 +45,7 @@ const metadata = { ok: true, api_version: API_VERSION, capabilities }
 
 export interface Config extends VcsConfig, StorageEnv, EmailConfig {
   CORE_URL?: string
+  CORE_API_TOKEN?: string
   VIBE_URL?: string
   VIBE_API_TOKEN?: string
   [name: `VIBE_${string}_TOKEN`]: string | undefined
@@ -567,7 +570,14 @@ class Workspace {
     const versioned = pathname.match(
       /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
     )
-    if (versioned) return this.versioned(req, versioned)
+    if (versioned) {
+      // Unscoped browser aliases also support remote sessions created with an explicit mode.
+      const [, resource, botId, id] = versioned
+      const remoteAlias = !resource && !botId && (id
+        ? req.method === "PATCH" || this.db.get("remote/" + id) || this.db.get("remote-alias/" + id)
+        : req.method === "POST" && (await req.clone().json<Raw>().catch(() => null))?.mode)
+      if (!remoteAlias) return this.versioned(req, versioned)
+    }
     try {
       const method = req.method
       if (/^\/api\/(setup\/walkthrough|email|notifications\/email|invites)(\/|$)/.test(pathname))
@@ -578,10 +588,17 @@ class Workspace {
       }
       if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db)
       const match = pathname.match(
-        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|core|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: "Not found" }, { status: 404 })
-      if (!match) return missing()
+      if (!match) {
+        const s = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
+        if (this.env.CORE_URL) {
+          s.foreman_url = this.env.CORE_URL
+          s.foreman_token = this.env.CORE_API_TOKEN || ""
+        }
+        return await remote(req, this.db, s) ?? missing()
+      }
       const [, route, id, sub, fileId] = match
       const write = method === "POST" || method === "PUT" || method === "PATCH"
       const readBody = async () => {
@@ -705,6 +722,9 @@ class Workspace {
             unread: this.unread(),
             settings: {
               ...summary,
+              core_url: s.foreman_url,
+              core_project: s.foreman_project,
+              core_submit_path: s.foreman_submit_path,
               has_vibe_token: !!vibe_token,
               vibe_url_locked: !!this.env.VIBE_URL,
               vibe_token_locked: !!this.env.VIBE_API_TOKEN,
@@ -717,7 +737,7 @@ class Workspace {
         }
         // A light poll for badges, since the full state carries every icon.
         if (route === "state" && id === "unread" && !sub) return json(this.unread())
-        if (route === "foreman" && id === "test" && !sub) {
+        if ((route === "foreman" || route === "core") && id === "test" && !sub) {
           try {
             await foreman(s, "/api/state")
             return json({ ok: true, status: "Connected" })
@@ -776,6 +796,8 @@ class Workspace {
 
       if (route === "settings" && !id && method === "PUT") {
         check(!this.setups.has(this.context.prefix), "Setup is busy. Please retry.")
+        for (const key of ["url", "token", "project", "submit_path"])
+          if ("core_" + key in d) d["foreman_" + key] = d["core_" + key]
         for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {

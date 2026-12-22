@@ -21,6 +21,7 @@
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
+      "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior. Keep /api/core/test and core_* settings as aliases for the original connection settings.",
       "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
     ]
   },
@@ -107,6 +108,11 @@
     {
       "id": "live-browser-handoff",
       "rule": "The user can take control of the live browser and hand it back to the AI; who holds control is always shown.",
+      "severity": "must"
+    },
+    {
+      "id": "remote-control",
+      "rule": "Remote sessions, login metadata and 1Password configuration are workspace-scoped. Blasto Core performs credential fills and relays WebAuthn responses for relying-party verification. Standalone preview stores no credential values and cannot perform real fills or authentication.",
       "severity": "must"
     },
     {
@@ -486,6 +492,11 @@
       "discovery_endpoint": "/api/capabilities",
       "capabilities": [
         "live_browser",
+        "remote_desktop_control",
+        "onepassword_connector",
+        "core_secrets_vault",
+        "remote_credential_fill",
+        "remote_webauthn_bridge",
         "worker_telemetry",
         "vcs_github",
         "vcs_bitbucket",

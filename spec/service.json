@@ -1,0 +1,1590 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-app.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never remove or rename endpoints, fields or capabilities, or change response shapes or types.",
+      "New request fields are optional with sensible defaults; new response fields are additive.",
+      "Flat JSON responses stay flat. The declared envelope applies only to endpoints returning data:object.",
+      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/foreman/test, /api/setup, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
+      "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
+    ]
+  },
+  "architecture": {
+    "boundaries": [
+      "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
+      "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",
+      "Blasto Vibe owns chat and code workspaces and source control; Bots reaches them only through the declared vibe.* interfaces.",
+      "The Flutter client lives in blastoinc/bots-app and talks only to the public /api surface.",
+      "Blasto Core owns tenants, shared spaces, email delivery and preferences, and onboarding status; Blasto Vibe owns project activity and marks."
+    ],
+    "storage": {
+      "durable_backends": [
+        "d1",
+        "hyperdrive",
+        "durable_objects"
+      ],
+      "blob_backends": [
+        "r2",
+        "s3",
+        "azure_blob",
+        "gcs"
+      ],
+      "worker_local_rules": [
+        "Store bot icons separately from team Durable Object records; the record holds only a reference.",
+        "Worker memory and isolate globals are disposable caches; never the only copy of state.",
+        "The cloudflare-worker runtime has no durable local filesystem.",
+        "Durable and blob backends are chosen independently."
+      ]
+    },
+    "auth": {
+      "mechanisms": [
+        "bearer",
+        "session"
+      ],
+      "rbac_scopes": [
+        "workspace",
+        "bots"
+      ],
+      "mfa_methods": [
+        "totp",
+        "webauthn",
+        "passkey"
+      ],
+      "invariants": [
+        "Every endpoint declared with auth other than none authorizes the caller on the server.",
+        "RBAC and MFA are target requirements: today every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
+        "Once MFA is enabled, no session is issued until the challenge succeeds.",
+        "Browser writes must come from the same origin.",
+        "Secrets and provider credentials are never returned to clients, logged or committed; a newly generated API key is shown once."
+      ]
+    },
+    "vcs_providers": [
+      "github",
+      "bitbucket",
+      "origin"
+    ],
+    "client_parity": {
+      "counterpart_repo": "blastoinc/bots-app",
+      "rules": [
+        "Any user-facing feature or API change ships in the web client and bots-app, or links a tracking PR or issue for the other.",
+        "Un-updated mobile builds must keep working against a newer server.",
+        "Clients ignore unknown response fields and default missing ones."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "bot-icon-contrast-and-storage",
+      "rule": "Bot icons and bubble colors keep readable contrast, and icons are stored separately from team records.",
+      "severity": "must"
+    },
+    {
+      "id": "visible-resolved-model",
+      "rule": "The resolved model, family and speed are always visible, including when selection is auto.",
+      "severity": "must"
+    },
+    {
+      "id": "flutter-parity",
+      "rule": "Web features and APIs stay in parity with the Flutter app in blastoinc/bots-app.",
+      "severity": "must"
+    },
+    {
+      "id": "live-browser-handoff",
+      "rule": "The user can take control of the live browser and hand it back to the AI; who holds control is always shown.",
+      "severity": "must"
+    },
+    {
+      "id": "planning-worksheets",
+      "rule": "Structured clarifying prompts offer dropdowns, checkboxes, suggested ideas and optional custom input; Planning Worksheets are navigable, multi-section decision documents with jump-nav, defaults, notes, progress and one-click apply.",
+      "severity": "must"
+    },
+    {
+      "id": "learned-context-controls",
+      "rule": "Users can view, edit, sync, pin and forget system learned context.",
+      "severity": "must"
+    },
+    {
+      "id": "backward-compatibility",
+      "rule": "API changes are additive only and never break existing clients.",
+      "severity": "must"
+    },
+    {
+      "id": "blasto-branding",
+      "rule": "User-facing surfaces and docs use only Blasto branding: Blasto, Blasto Core, Blasto Vibe, Blasto Bots, Blasto Inc, blastoinc, blasto.dev.",
+      "severity": "must"
+    },
+    {
+      "id": "per-user-tenant-isolation",
+      "rule": "Each user has an isolated tenant by default; no data crosses tenants except through an explicit share or opt-in.",
+      "severity": "must"
+    },
+    {
+      "id": "system-wide-bot-scope-opt-in",
+      "rule": "system_wide bot scope is an explicit, revocable opt-in and is never the default.",
+      "severity": "must"
+    },
+    {
+      "id": "shared-space-identity",
+      "rule": "Shared spaces show clearly who is human and who is a bot, and each member acts only within scoped permissions.",
+      "severity": "must"
+    },
+    {
+      "id": "bot-vibe-attribution",
+      "rule": "Bot activity updates, marks and tags in Blasto Vibe projects and milestones are attributed to the bot.",
+      "severity": "must"
+    },
+    {
+      "id": "guided-setup",
+      "rule": "A guided setup wizard includes an architecture walkthrough.",
+      "severity": "must"
+    },
+    {
+      "id": "email-preferences",
+      "rule": "Email goes through Cloudflare Email Sending via Blasto Core and honors each user's preferences.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.chat.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "health",
+        "bot_icons",
+        "bubble_colors",
+        "model_picker",
+        "voice_ws",
+        "threads",
+        "groups",
+        "pins",
+        "push_notifications"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "data"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. No sign-in; returns no workspace data."
+        },
+        {
+          "method": "GET",
+          "path": "/api/capabilities",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. data lists provided interfaces, api_version and capabilities."
+        },
+        {
+          "method": "GET",
+          "path": "/api/bots",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "bots": {
+              "type": "array",
+              "description": "Items include icon reference, bubble color and model selection when set."
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/{id}/icon",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "file": {
+              "type": "file",
+              "required": false,
+              "description": "Uploaded image."
+            },
+            "iconId": {
+              "type": "string",
+              "required": false,
+              "description": "A generated icon."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Send file or iconId. Image bytes are stored apart from the team Durable Object record."
+        },
+        {
+          "method": "POST",
+          "path": "/api/icons/generate",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "prompt": {
+              "type": "string",
+              "required": true
+            },
+            "botId": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "GET",
+          "path": "/api/conversations",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "conversations": {
+              "type": "array"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "POST",
+          "path": "/api/conversations/{id}/messages",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "text": {
+              "type": "string",
+              "required": true
+            },
+            "parentId": {
+              "type": "string",
+              "required": false,
+              "description": "Reply in a thread."
+            },
+            "model": {
+              "type": "string",
+              "required": false,
+              "description": "Omitted means auto."
+            }
+          },
+          "response_fields": {
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            },
+            "speed": {
+              "type": "string"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope. Always report the resolved model, family and speed."
+        },
+        {
+          "method": "GET",
+          "path": "/api/threads",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "threads": {
+              "type": "array"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "GET",
+          "path": "/api/groups",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "groups": {
+              "type": "array"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "POST",
+          "path": "/api/pins",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "targetId": {
+              "type": "string",
+              "required": true
+            },
+            "pinned": {
+              "type": "boolean",
+              "required": false,
+              "description": "Defaults to true."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "WS",
+          "path": "/api/voice",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "conversationId": {
+              "type": "string",
+              "required": false
+            },
+            "model": {
+              "type": "string",
+              "required": false
+            },
+            "voice": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {},
+          "notes": "Planned: not implemented as of commit b59a6f6. Authorize before the upgrade; reject foreign origins."
+        },
+        {
+          "method": "POST",
+          "path": "/api/push/register",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "token": {
+              "type": "string",
+              "required": true,
+              "description": "Device push token."
+            },
+            "platform": {
+              "type": "string",
+              "required": true,
+              "description": "ios or android."
+            },
+            "deviceId": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "POST",
+          "path": "/api/push/unregister",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "token": {
+              "type": "string",
+              "required": true,
+              "description": "Device push token."
+            },
+            "platform": {
+              "type": "string",
+              "required": true,
+              "description": "ios or android."
+            },
+            "deviceId": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        }
+      ]
+    },
+    {
+      "id": "bots.ops.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "live_browser",
+        "worker_telemetry",
+        "vcs_github",
+        "vcs_bitbucket",
+        "vcs_origin",
+        "vibe_bridge"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "data"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/browser/session",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Reports the session and whether the user or the AI holds control."
+        },
+        {
+          "method": "POST",
+          "path": "/api/browser/session",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string",
+              "required": false,
+              "description": "takeover, release, navigate, tap or type."
+            },
+            "sessionId": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Takeover pauses AI input until an explicit hand back."
+        },
+        {
+          "method": "GET",
+          "path": "/api/workers/telemetry",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "workers": {
+              "type": "array"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "pipelines": {
+              "type": "array"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines/{runId}/rerun",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "pulls": {
+              "type": "array"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls/{number}/comments",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "action": {
+              "type": "string",
+              "required": true,
+              "description": "comment, approve or requestChanges."
+            },
+            "body": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls/{number}/merge",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "method": {
+              "type": "string",
+              "required": true,
+              "description": "merge, squash or rebase."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. The server rechecks permission, open state, checks and mergeability after the user confirms."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vibe/bridge",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "projectId": {
+              "type": "string",
+              "required": true
+            },
+            "flow": {
+              "type": "string",
+              "required": true,
+              "description": "chat or code."
+            },
+            "model": {
+              "type": "string",
+              "required": true
+            },
+            "message": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "reply": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            },
+            "speed": {
+              "type": "string"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Forwards to vibe.workspace.v1. Response is flat JSON; never wrap it in the envelope."
+        }
+      ]
+    },
+    {
+      "id": "bots.planning.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "structured_clarifying_prompts",
+        "planning_worksheets",
+        "worksheet_jump_nav",
+        "worksheet_one_click_apply"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "data"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/prompts/clarify",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "prompt": {
+              "type": "string",
+              "required": true
+            },
+            "conversationId": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. data.questions offer dropdowns, checkboxes, suggested ideas and optional custom input."
+        },
+        {
+          "method": "GET",
+          "path": "/api/worksheets",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "POST",
+          "path": "/api/worksheets",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "title": {
+              "type": "string",
+              "required": true
+            },
+            "sections": {
+              "type": "array",
+              "required": false
+            },
+            "conversationId": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Worksheets are multi-section decision documents."
+        },
+        {
+          "method": "GET",
+          "path": "/api/worksheets/{id}",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. data includes sections with jump-nav anchors, defaults, dropdown and checkbox choices, notes and progress."
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/worksheets/{id}",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "title": {
+              "type": "string",
+              "required": false
+            },
+            "sections": {
+              "type": "array",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Omitted fields are unchanged."
+        },
+        {
+          "method": "POST",
+          "path": "/api/worksheets/{id}/apply",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. One-click apply of the chosen values and defaults."
+        }
+      ]
+    },
+    {
+      "id": "bots.context.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "system_learned_context",
+        "bidirectional_sync",
+        "context_pin",
+        "context_forget"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "data"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/context/system",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "items": {
+              "type": "array",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "items": {
+              "type": "array",
+              "required": false
+            },
+            "cursor": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Syncs with core.context.v1, which holds the canonical copy."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/{id}/pin",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "pinned": {
+              "type": "boolean",
+              "required": false,
+              "description": "Defaults to true."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6."
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/context/system/{id}",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Forget; a later sync must not restore the item."
+        }
+      ]
+    },
+    {
+      "id": "bots.storage.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "independent_durable_backends",
+        "independent_blob_backends"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "data"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/storage/config",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. data names the selected durable and blob backends; never credentials."
+        }
+      ]
+    },
+    {
+      "id": "bots.collaboration.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "per_user_tenant_isolation",
+        "opt_in_system_wide_bot_scope",
+        "shared_human_bot_spaces",
+        "human_bot_identity_badges",
+        "bot_activity_updates",
+        "bot_item_marking",
+        "guided_setup_wizard",
+        "email_preferences"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version",
+          "data"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/spaces",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Lists only spaces the caller belongs to in their tenant. Each member is labeled human or bot and shows its scoped permissions."
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "name": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Creates a space in the caller's tenant."
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces/{id}/members",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "memberId": {
+              "type": "string",
+              "required": true
+            },
+            "memberType": {
+              "type": "string",
+              "required": true,
+              "description": "human or bot."
+            },
+            "permissions": {
+              "type": "array",
+              "required": false,
+              "description": "Omitted means least privilege."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Adds a human or bot with scoped permissions; only a caller allowed to manage the space may add members."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/bots/{id}/scope",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {
+              "type": "string",
+              "required": true,
+              "description": "tenant or system_wide. A bot with no stored scope is tenant."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Sets bot scope. system_wide is an explicit opt-in by an authorized user, is never the default and can be revoked."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vibe/activity",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "projectId": {
+              "type": "string",
+              "required": true
+            },
+            "botId": {
+              "type": "string",
+              "required": true
+            },
+            "message": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Posts an activity update to a Blasto Vibe project, attributed to the bot. Forwards to vibe.collaboration.v1."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vibe/marks",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "projectId": {
+              "type": "string",
+              "required": true
+            },
+            "botId": {
+              "type": "string",
+              "required": true
+            },
+            "targetId": {
+              "type": "string",
+              "required": true,
+              "description": "Item or milestone."
+            },
+            "mark": {
+              "type": "string",
+              "required": true,
+              "description": "Mark or tag to apply."
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Marks or tags an item or milestone in a Blasto Vibe project, attributed to the bot. Forwards to vibe.collaboration.v1."
+        },
+        {
+          "method": "GET",
+          "path": "/api/onboarding/status",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Guided setup and architecture walkthrough progress. Separate from the shipped /api/onboarding route."
+        },
+        {
+          "method": "GET",
+          "path": "/api/email/preferences",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. The caller's own email preferences, held by core.email.v1."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/email/preferences",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "preferences": {
+              "type": "object",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "api_version": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            }
+          },
+          "notes": "Planned: not implemented as of commit b59a6f6. Updates the caller's own preferences; omitted values are unchanged. Email is sent through Cloudflare Email Sending by Blasto Core."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.jobs.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "work_type_routing",
+        "resolved_model_metadata",
+        "job_submission",
+        "job_status",
+        "state_snapshot"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/state"
+        },
+        {
+          "method": "POST",
+          "path": "/api/tasks/submit",
+          "required_request_fields": [
+            "prompt",
+            "title",
+            "kind",
+            "provider"
+          ],
+          "required_response_fields": [
+            "task_ids"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs/{id}",
+          "required_response_fields": [
+            "task_id",
+            "status"
+          ]
+        }
+      ],
+      "fallback_behavior": "Keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted."
+    },
+    {
+      "service": "core",
+      "interface": "core.voice.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "voice_presets",
+        "voice_overrides"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/voice-models"
+        }
+      ],
+      "fallback_behavior": "Use the client's built-in voice list and show which voice is in use."
+    },
+    {
+      "service": "core",
+      "interface": "core.workers.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "worker_telemetry",
+        "live_browser"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/nodes/{id}/telemetry"
+        },
+        {
+          "method": "GET",
+          "path": "/api/browser/session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/browser/session"
+        }
+      ],
+      "fallback_behavior": "Show telemetry and the live browser as unavailable; never imply a takeover or hand back succeeded."
+    },
+    {
+      "service": "core",
+      "interface": "core.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "system_learned_context",
+        "bidirectional_sync",
+        "context_pin",
+        "context_forget"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/{id}/pin"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/context/system/{id}"
+        }
+      ],
+      "fallback_behavior": "Show context as unsynced and retry pin and forget later; never report them as applied."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.workspace.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "health",
+        "chat",
+        "code"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "required_response_fields": [
+            "ok"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/chat",
+          "required_request_fields": [
+            "projectId",
+            "flow",
+            "model",
+            "message"
+          ],
+          "required_response_fields": [
+            "reply",
+            "model",
+            "family",
+            "speed"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/code",
+          "required_request_fields": [
+            "projectId",
+            "flow",
+            "model",
+            "message"
+          ],
+          "required_response_fields": [
+            "reply",
+            "model",
+            "family",
+            "speed"
+          ]
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable and keep the user's draft."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.vcs.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "vcs_github",
+        "vcs_bitbucket",
+        "vcs_origin",
+        "pipelines",
+        "pulls"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines",
+          "required_response_fields": [
+            "pipelines"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls",
+          "required_response_fields": [
+            "pulls"
+          ]
+        }
+      ],
+      "fallback_behavior": "Show source control as unavailable, not as an empty list, and disable rerun, comment and merge."
+    },
+    {
+      "service": "core",
+      "interface": "core.tenants.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "per_user_tenant_isolation",
+        "opt_in_system_wide_bot_scope",
+        "shared_human_bot_spaces"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/tenants/me"
+        },
+        {
+          "method": "GET",
+          "path": "/api/spaces"
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces"
+        }
+      ],
+      "fallback_behavior": "Deny access that cannot be verified and keep bots tenant-scoped; never widen scope or report a space change as saved."
+    },
+    {
+      "service": "core",
+      "interface": "core.email.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "cloudflare_send_email",
+        "email_preferences"
+      ],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/email/send"
+        },
+        {
+          "method": "GET",
+          "path": "/api/email/preferences"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/email/preferences"
+        }
+      ],
+      "fallback_behavior": "Show email as unavailable; never report a message as sent or a preference as saved."
+    },
+    {
+      "service": "core",
+      "interface": "core.onboarding.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "guided_setup_wizard",
+        "architecture_walkthrough"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/onboarding/status"
+        }
+      ],
+      "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.collaboration.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "bot_activity_updates",
+        "bot_item_marking"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/projects/{id}/activity"
+        },
+        {
+          "method": "POST",
+          "path": "/api/projects/{id}/activity"
+        },
+        {
+          "method": "POST",
+          "path": "/api/projects/{id}/marks"
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable; never report an activity update or mark as posted."
+    }
+  ]
+}

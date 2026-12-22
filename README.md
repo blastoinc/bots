@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL and save **Settings** with the Agent Foreman URL, admin token, and optional project. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. The first successful POST or PUT creates Chief of Staff, Engineer, and #general. GETs never write, and deleted starters stay deleted.
+Open the local URL and save **Settings** with the Agent Foreman URL, admin token, and optional project. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
 
 Open a DM and use **Bot inspector** to edit the bot and its files. In a room, mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
 

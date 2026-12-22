@@ -372,7 +372,14 @@ async function vibe(){
   $('modal').querySelector('.primary').textContent='Post activity'
 }
 async function load(id=current?.id){
-  state=await api('state')
+  try { state=await api('state') }
+  catch(error){
+    applyLanguage(document.documentElement.lang)
+    $('nav').innerHTML='<button id="recover">'+t('systemRecovery')+'</button><div id="recoveryPanel" class="stack"></div>'
+    $('recover').onclick=()=>recoveryPanel($('recoveryPanel'))
+    await recoveryPanel($('recoveryPanel'))
+    throw error
+  }
   applyLanguage(state.settings.locale)
   sidebar()
   badges(state.unread)
@@ -1442,6 +1449,37 @@ async function walkthrough(update){
   emailTest(()=>walkthrough())
 }
 const categories={human_needed:'Human input and Planning Worksheets',bot_activity:'Bot milestones',worker_health:'Worker health and rollout alerts'}
+async function recoveryPanel(root,notice=''){
+  try{
+    const [h,{snapshots}]=await Promise.all([api('migrations/status'),api('recovery/snapshots')])
+    const w=h.watchdog
+    const status={current:t('migrationCurrent'),pending:t('migrationPending'),blocked:t('migrationBlocked')}
+    const labels={'Before migration':t('beforeMigration'),'Before rollback':t('beforeRollback'),'Manual snapshot':t('manualSnapshot')}
+    root.innerHTML='<strong>'+t('systemRecovery')+'</strong>'+
+      '<div>'+t('schemaStatus',{version:h.schema_version,status:status[h.migration_status]})+'</div>'+
+      '<small>'+(h.safe_mode?t('safeOn'):t('safeOff'))+' · '+
+      t('watchdog',{count:w.crashes,limit:w.threshold,minutes:w.window_ms/60000})+'</small>'+
+      '<label>'+t('snapshotCount',{count:snapshots.length})+'<select>'+
+      snapshots.map(x=>'<option value="'+esc(x.id)+'" '+(x.is_last_known_good?'selected':'')+'>'+
+        (x.is_last_known_good?t('lastGood')+' · ':'')+esc(Object.hasOwn(labels,x.label)?labels[x.label]:x.label)+' · v'+x.schema_version+' · '+
+        esc(formatDateTime(x.created_at))+'</option>').join('')+'</select></label>'+
+      '<div class="row" style="flex-wrap:wrap"><button type="button" data-action="recovery/snapshots">'+t('createSnapshot')+'</button>'+
+      '<button type="button" data-action="migrations/run">'+t('runMigrations')+'</button>'+
+      '<button type="button" data-action="recovery/rollback" '+(snapshots.length?'':'disabled')+'>'+t('rollback')+'</button></div>'+
+      '<small role="status">'+esc(notice)+'</small>'
+    root.querySelectorAll('button').forEach(button=>button.onclick=async()=>{
+      const path=button.dataset.action
+      const rollback=path==='recovery/rollback'
+      if(rollback&&!confirm(t('confirmRollback')))return
+      root.querySelectorAll('button').forEach(b=>b.disabled=true)
+      try{
+        await api(path,'POST',rollback?{snapshot_id:root.querySelector('select').value}:{})
+        if(rollback||h.safe_mode&&path==='migrations/run')return location.reload()
+        await recoveryPanel(root,path==='migrations/run'?t('migrationsDone'):t('snapshotCreated'))
+      }catch(error){await recoveryPanel(root,error.message)}
+    })
+  }catch(error){root.textContent=error.message}
+}
 async function settings(){
   const [mail,prefs]=await Promise.all([api('email/status'),api('notifications/email/preferences')])
   const controls='<hr><h3>Cloudflare Email Sending</h3><small id="mailState">'+
@@ -1453,7 +1491,8 @@ async function settings(){
     '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
     input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
   const s=state.settings
-  editor(t('settings'),'<button type="button" id="openVault">'+t('vault')+'</button>'+input(t('url'),'core_url',s.core_url,'url',s.url_locked?'disabled':'')+
+  editor(t('settings'),'<div id="recoveryPanel" class="stack">'+t('checkingSystem')+'</div>'+
+    '<button type="button" id="openVault">'+t('vault')+'</button>'+input(t('url'),'core_url',s.core_url,'url',s.url_locked?'disabled':'')+
     input(t('token')+(s.has_token?t('stored'):'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input(t('vibeUrl'),'vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
     input(t('vibeToken')+(s.has_vibe_token?t('configuredToken'):''),'vibe_token','','text',s.vibe_token_locked?'disabled':'placeholder="VIBE_API_TOKEN"')+
@@ -1490,6 +1529,7 @@ async function settings(){
       $('verify').disabled=$('resend').disabled=true
     }
   }
+  recoveryPanel($('recoveryPanel'))
   licensePanel()
   $('storage').onclick=storage
   $('restart').onclick=async()=>{

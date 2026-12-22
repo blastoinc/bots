@@ -1,3 +1,4 @@
+import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
@@ -28,6 +29,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 export { API_VERSION }
 const capabilities = {
   ...contract.capabilities,
+  ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
   ...Object.fromEntries(planningCapabilities.map(key => [key, true])),
   ...collaborationCapabilities,
@@ -99,6 +101,8 @@ function errorText(e: unknown, token = "") {
 }
 
 export class App {
+  private active = 0
+  private maintenance = false
   private browsers = new Map<string, Browsers>()
   private setups = new Set<string>()
 
@@ -106,12 +110,38 @@ export class App {
     private db: SyncKvStorage,
     private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
+    private engine?: MigrationEngine,
   ) {}
 
   async fetch(req: Request) {
     try {
       const context = identity(req, this.db)
-      return this.workspace(context).fetch(req)
+      const path = new URL(req.url).pathname
+      const read = req.method === "GET"
+      const t = translator(requestLanguage(req, workspaceStorage(this.db, context.prefix)))
+      const busy = () => json({ ...apiInfo, error: t("systemBusy") }, { status: 409 })
+      if (this.engine && /^\/api\/(migrations|recovery)\//.test(path)) {
+        if (context.prefix) return json({ error: t("forbidden") }, { status: 403 })
+        if (read) return this.engine.fetch(req)
+        if (this.active || this.maintenance) return busy()
+        this.maintenance = true
+        try {
+          return await this.engine.fetch(req)
+        } finally {
+          this.maintenance = false
+        }
+      }
+      if (read && path === "/api/health" && this.engine && !context.prefix)
+        return json({ ...this.engine.status(), ...metadata, service: "bots" })
+      if (!read && this.maintenance) return busy()
+      if (!read && this.engine?.safeMode)
+        return json({ ...apiInfo, error: t("safeModeError") }, { status: 503 })
+      this.active++
+      try {
+        return await this.workspace(context).fetch(req)
+      } finally {
+        this.active--
+      }
     } catch (e) {
       return json({ error: errorText(e) }, { status: 400 })
     }
@@ -131,6 +161,16 @@ export class App {
 
   // One HTTP request per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
+    if (this.maintenance || this.engine?.safeMode) return this.schedule(Date.now() + 60_000)
+    this.active++
+    try {
+      return await this.processAlarm()
+    } finally {
+      this.active--
+    }
+  }
+
+  private async processAlarm() {
     const pending = () =>
       Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
     const work = pending()
@@ -1058,7 +1098,13 @@ class Workspace {
     const key = workKey(thread, parent?.id)
     const scope = { parent_id: parent?.id }
     const turn = turns[0]
-    const team = this.db.get<Team>("team")!
+    const team = this.db.get<Team>("team")
+    if (!team) {
+      // A rollback may predate setup. Defer this turn without starving other workspaces.
+      work.due = Date.now() + 60_000
+      this.db.put(key, work)
+      return async () => {}
+    }
     const s = this.settings(team.settings)
     const vibe = new VibeBridgeClient(this.db, s)
     const bot = team.bots.find((b) => b.id === turn.bot)

@@ -50,7 +50,8 @@
         "Store bot icons separately from team Durable Object records; the record holds only a reference.",
         "Worker memory and isolate globals are disposable caches; never the only copy of state.",
         "The cloudflare-worker runtime has no durable local filesystem.",
-        "Durable and blob backends are chosen independently."
+        "Durable and blob backends are chosen independently.",
+        "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces."
       ]
     },
     "auth": {
@@ -210,7 +211,7 @@
               "type": "boolean"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. No sign-in; returns no workspace data."
+          "notes": "Planned: anonymous health check without workspace data. Authenticated health currently includes service and capabilities, plus migration status for the owner in the default workspace."
         },
         {
           "method": "GET",
@@ -501,7 +502,9 @@
         "vcs_github",
         "vcs_bitbucket",
         "vcs_origin",
-        "vibe_bridge"
+        "vibe_bridge",
+        "versioned_migrations",
+        "crash_recovery_rollback"
       ],
       "envelope": {
         "success_fields": [
@@ -707,6 +710,150 @@
             }
           },
           "notes": "Planned: not implemented as of commit b59a6f6. Forwards to vibe.workspace.v1. Response is flat JSON; never wrap it in the envelope."
+        },
+        {
+          "method": "GET",
+          "path": "/api/migrations/status",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "api_version": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "schema_version": {
+              "type": "number"
+            },
+            "safe_mode": {
+              "type": "boolean"
+            },
+            "migration_status": {
+              "type": "string"
+            },
+            "recovery_status": {
+              "type": "string"
+            },
+            "watchdog": {
+              "type": "object"
+            },
+            "applied": {
+              "type": "array"
+            },
+            "pending": {
+              "type": "array"
+            },
+            "last_known_good_snapshot": {
+              "type": "string|null"
+            }
+          },
+          "notes": "Installation owner in the default workspace only. Flat JSON. Reports migration and recovery state."
+        },
+        {
+          "method": "POST",
+          "path": "/api/migrations/run",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "dry_run": {
+              "type": "boolean",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "api_version": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "dry_run": {
+              "type": "boolean"
+            },
+            "versions": {
+              "type": "array"
+            }
+          },
+          "notes": "Installation owner in the default workspace only. Flat JSON. Applies pending migrations unless dry_run is true. A successful real run clears safe mode."
+        },
+        {
+          "method": "GET",
+          "path": "/api/recovery/snapshots",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "api_version": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "snapshots": {
+              "type": "array"
+            }
+          },
+          "notes": "Installation owner in the default workspace only. Flat JSON. Lists snapshot metadata only."
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/snapshots",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "label": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "api_version": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "snapshot_id": {
+              "type": "string"
+            }
+          },
+          "notes": "Installation owner in the default workspace only. Flat JSON. Creates a configuration snapshot. The default label is Manual snapshot."
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/rollback",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "snapshot_id": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {
+            "api_version": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "snapshot_id": {
+              "type": "string"
+            }
+          },
+          "notes": "Installation owner in the default workspace only. Flat JSON. Restores the selected or last known good configuration and logical schema version."
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/crash-report",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "api_version": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "watchdog": {
+              "type": "object"
+            }
+          },
+          "notes": "Installation owner in the default workspace only. Flat JSON. Records a boot crash and triggers recovery at the watchdog threshold."
         }
       ]
     },

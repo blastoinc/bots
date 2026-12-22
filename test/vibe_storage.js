@@ -48,6 +48,7 @@ test("version and capabilities are additive for legacy teams", async () => {
       vcs_api_version: 1, vcs_providers: ["github", "bitbucket", "origin"],
       vibe_bridge: true, bidirectional_context_sync: true, chat_project_actions: true,
       storage: true, snapshots: true, fleet_health: true, worker_recovery: true,
+      versioned_migrations: true, crash_recovery_rollback: true,
       storage_backends: {
         runtime: ["durable_object", "r2", "s3", "azure_blob", "gcs"],
         database: ["durable_object", "d1", "hyperdrive"],

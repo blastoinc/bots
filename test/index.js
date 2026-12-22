@@ -784,6 +784,30 @@ test("queued turns keep private credentials and context across reloads", async t
 })
 import "./vibe_storage.js"
 
+test("setup fails closed without an invite service secret", async () => {
+  let calls = 0
+  const { request, db } = auth(async () => { calls++ }, { BLASTO_INVITE_CODES: undefined })
+  const res = await request("/api/setup", "POST", invited)
+  assert.equal(res.status, 503)
+  assert.equal((await res.json()).error, "INVITE_SERVICE_UNAVAILABLE")
+  assert.equal(calls, 0)
+  assert.equal(db.get("owner"), undefined)
+})
+
+test("setup masks Admin authentication failures and preserves rate limits", async () => {
+  for (const status of [401, 503, 429]) {
+    const error = status === 429 ? "RATE_LIMITED" : status === 401 ? "INVITE_SERVICE_UNAUTHORIZED" : "INVITE_SERVICE_UNAVAILABLE"
+    const { request, db } = auth(async () => Response.json({ ok: false, error },
+      { status, headers: { "Retry-After": "30" } }),
+      { BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "test-secret" })
+    const res = await request("/api/setup", "POST", invited)
+    assert.equal(res.status, status === 429 ? 429 : 503)
+    assert.equal((await res.json()).error, status === 429 ? "RATE_LIMITED" : "INVITE_SERVICE_UNAVAILABLE")
+    if (status === 429) assert.equal(res.headers.get("Retry-After"), "30")
+    assert.equal(db.get("owner"), undefined)
+  }
+})
+
 test("only a redeemed invite creates the owner, login needs no code", async () => {
   const local = auth()
   for (const [invite_code, status, error] of [[undefined, 400, "INVITE_REQUIRED"], ["bad", 404, "INVITE_INVALID"]]) {
@@ -795,11 +819,16 @@ test("only a redeemed invite creates the owner, login needs no code", async () =
   const calls = []
   const { request, db } = auth(async (url, init) => {
     calls.push([url, init.redirect, JSON.parse(init.body)])
+    const headers = new Headers(init.headers)
+    assert.equal(headers.get("X-Blasto-Service-Secret"), "test-secret")
+    assert.equal(headers.has("Origin"), false)
+    assert.equal(headers.has("Sec-Fetch-Mode"), false)
     if (calls.length === 1) return Response.json({ ok: false, error: "INVITE_EXPIRED", message: "Expired" }, { status: 410 })
     return Response.json({ ok: true, api_version: "1", data: { redeemed: calls.length === 3 } })
-  }, { BLASTO_INVITE_CODES: undefined, ADMIN_API_URL: "https://admin.test/" })
+  }, { BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "test-secret", ADMIN_API_URL: "https://admin.test/" })
   assert.match(await (await request("/")).text(), /name="invite_code" required/)
-  const setup = () => request("/api/setup", "POST", { ...owner, inviteCode: " test " })
+  const setup = () => request("/api/setup", "POST", { ...owner, inviteCode: " test " },
+    { Origin: "https://local", "Sec-Fetch-Mode": "cors" })
   const expired = await setup()
   assert.equal(expired.status, 410)
   assert.equal((await expired.json()).error, "INVITE_EXPIRED")

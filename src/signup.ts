@@ -4,9 +4,12 @@ import { translator } from "./i18n/messages.ts"
 
 const api_version = "1"
 
+let warnedOffline = false
+
 export interface SignupConfig {
   ADMIN_API_URL?: string
   BLASTO_ADMIN_URL?: string
+  BLASTO_INVITE_SERVICE_SECRET?: string
   BLASTO_INVITE_CODES?: string
 }
 
@@ -18,6 +21,10 @@ const cors = {
 const clean = (value: unknown) => typeof value === "string" ? value.trim() : ""
 
 export function signup(env: SignupConfig, http: typeof fetch, locale: Language) {
+  if (env.BLASTO_INVITE_CODES !== undefined && !warnedOffline) {
+    warnedOffline = true
+    console.warn("BLASTO_INVITE_CODES offline/CI override is active. Signup bypasses Blasto Admin redemption.")
+  }
   const t = translator(locale)
   const failure = (status: number, error: string, message: string, headers = {}) =>
     Response.json({ ok: false, api_version, error, message, locale },
@@ -25,18 +32,29 @@ export function signup(env: SignupConfig, http: typeof fetch, locale: Language) 
 
   async function submit(path: "invites/redeem" | "waitlist", payload: object) {
     const headers = path === "waitlist" ? cors : {}
+    const unavailable = () => failure(503, "INVITE_SERVICE_UNAVAILABLE", t("signupUnavailable"))
+    const requestHeaders = new Headers({ "Content-Type": "application/json", "Accept-Language": locale })
+    if (path === "invites/redeem") {
+      const secret = clean(env.BLASTO_INVITE_SERVICE_SECRET)
+      if (!secret) return unavailable()
+      requestHeaders.set("X-Blasto-Service-Secret", secret)
+    }
     const base = env.ADMIN_API_URL || env.BLASTO_ADMIN_URL || "https://admin.blasto.dev"
     try {
       const res = await http(base.replace(/\/+$/, "") + "/api/v1/" + path, {
         method: "POST", redirect: "manual", body: JSON.stringify(payload),
-        headers: { "Content-Type": "application/json", "Accept-Language": locale },
+        headers: requestHeaders,
       })
+      if (path === "invites/redeem" && (res.status === 401 || res.status === 503)) return unavailable()
       const result = await res.json<{
         ok: boolean, error?: string, message?: string,
         data?: { redeemed?: boolean, request?: { id: string, status: string } }
       }>()
-      if (res.status >= 400 && result.ok === false && typeof result.error === "string")
-        return failure(res.status, result.error, result.message || t("signupUnavailable"), headers)
+      if (res.status >= 400 && result.ok === false && typeof result.error === "string") {
+        const retry = res.status === 429 && res.headers.get("Retry-After")
+        return failure(res.status, result.error, result.message || t("signupUnavailable"),
+          retry ? { ...headers, "Retry-After": retry } : headers)
+      }
       if (res.status === 200 && result.ok === true) {
         if (path === "invites/redeem" && result.data?.redeemed === true) return
         const entry = result.data?.request

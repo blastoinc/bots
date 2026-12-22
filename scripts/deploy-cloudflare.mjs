@@ -14,6 +14,7 @@ function run(cmd, args, cwd, input = "", allowFailure = false) {
 }
 const wrangler = (cwd, ...args) => run("npx", ["wrangler", ...args], cwd).stdout
 
+// Provision BLASTO_INVITE_SERVICE_SECRET separately on Bots and Admin before owner setup.
 function secrets(cwd) {
   const result = run("npx", ["wrangler", "secret", "list", "--format", "json"], cwd, "", true)
   if (!result.status) return JSON.parse(result.stdout).map(s => s.name)

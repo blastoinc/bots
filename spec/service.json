@@ -71,7 +71,7 @@
       "invariants": [
     {
       "id": "invite-only-signup",
-      "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Only offline tests may substitute BLASTO_INVITE_CODES. Existing authentication and credential changes never require an invite.",
+      "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
       "severity": "must"
     },
         "Every endpoint declared with auth other than none authorizes the caller on the server.",
@@ -236,7 +236,7 @@
             }
           },
           "response_fields": {},
-          "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup."
+          "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup. Missing credentials or Admin 401 or 503 return 503 INVITE_SERVICE_UNAVAILABLE. Preserve 429 RATE_LIMITED and Retry-After."
         },
         {
           "method": "POST",

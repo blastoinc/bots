@@ -274,6 +274,8 @@ POST that same body to `/api/storage/test` for offline validation, or send `{}` 
 
 Enter your invite code when creating the first owner or [request waitlist access](https://blasto.dev/#waitlist). Existing owners sign in and recover passwords as usual.
 
-`POST /api/setup` accepts `invite_code` or `inviteCode` with the owner credentials. Bots redeems the code through Blasto Admin before saving the owner. Each successful redemption consumes one use, so avoid automatic retries. Set `ADMIN_API_URL` or `BLASTO_ADMIN_URL` to override the default origin `https://admin.blasto.dev`. For offline tests only, `BLASTO_INVITE_CODES` replaces redemption with a comma-separated list of reusable codes. Leave it unset in production.
+Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
+
+`POST /api/setup` accepts `invite_code` or `inviteCode` with the owner credentials. Bots redeems the code through Blasto Admin before saving the owner. Each successful redemption consumes one use, so avoid automatic retries. Set `ADMIN_API_URL` or `BLASTO_ADMIN_URL` to override the default origin `https://admin.blasto.dev`. The offline override accepts a comma-separated list of reusable codes.
 
 Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name and email. Optional fields are `company`, `use_case`, `language` and `source`. A pending request does not grant access.

@@ -50,7 +50,26 @@ the installation.
 
 ## Storage and delivery
 
-SQLite uses `SQLITE_PATH` and supports migration snapshots. PostgreSQL uses
+Hyperdrive and D1 exist only on Cloudflare. On your own server connect to
+MySQL directly. It is the recommended database for self-hosting too:
+
+```sh
+STORAGE_BACKEND=mysql
+DATABASE_URL=mysql://user:password@db.example.com:3306/bots
+SQLITE_PATH=bots.sqlite
+```
+
+Use MySQL 8 with a dedicated database whose user can create tables, read and
+write. TLS with certificate and hostname checks is on by default. It is off
+for localhost, 127.0.0.1 and ::1, or with `?ssl=false` on a trusted private
+network. For a private CA set `NODE_EXTRA_CA_CERTS`. SQLite keeps a local
+working copy at `SQLITE_PATH`, and every change is then committed to MySQL.
+To move an existing SQLite installation, keep its file and set the two
+variables. Its data is copied on the first start. With an empty SQLite file
+Bots restores from MySQL. See [how data is saved](../README.md#how-data-is-saved)
+for outages and ownership. Leave `DATABASE_PROVIDER` unset on Node.
+
+SQLite alone uses `SQLITE_PATH` and supports migration snapshots. PostgreSQL uses
 `STORAGE_BACKEND=postgres`, a dedicated `DATABASE_URL` with TLS and the
 `psql` client on PATH (included in Docker). Grant table creation and CRUD.
 Each synchronous KV operation starts a client process. Use this option for

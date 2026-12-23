@@ -153,7 +153,7 @@ test("storage providers can be configured independently and tested offline", asy
   }
   const before = await api(path)
   for (const invalid of [
-    { database: { provider: "d1", binding: "DB" } },
+    { database: { provider: "d1", database_id: "db-id" } },
     { database: { provider: "hyperdrive", binding: "bad binding", hyperdrive_id: "id" } },
     { database: { provider: "unknown" } },
     { object_storage: { provider: "r2", binding: "R2", endpoint: "https://host/?key=private" } },

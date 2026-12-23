@@ -2,6 +2,7 @@ import { trustDialog, trustScript } from "./trust_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
+import { labels } from "./database.ts"
 import { catalogs, translator } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { INTL_LOCALES } from "./i18n/locale-format.ts"
@@ -1417,24 +1418,32 @@ function createInVibe(id,project){
     })
 }
 async function storage(){
-  const {config}=await api('storage/config')
+  const {config,database_status:status}=await api('storage/config')
   const schema=${JSON.stringify(fields)}
   const sections=Object.keys(schema)
+  const names={hyperdrive:t('databaseRecommended',{name:t('databaseHyperdrive')}),d1:t('databaseD1'),durable_object:t('databaseBuiltIn'),mysql:t('databaseDirect')}
+  const providers={database:status?.pinned?[status.active]:['hyperdrive','d1','durable_object'],object_storage:Object.keys(schema.object_storage)}
+  const bindings={hyperdrive:'HYPERDRIVE',d1:'DB'}
+  const editable=sections.filter(k=>k!=='database'||!status?.pinned)
   function read(){
-    return Object.fromEntries(sections.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
+    return Object.fromEntries(editable.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
       [...$(k+'Fields').querySelectorAll('input')].filter(el=>el.value).map(el=>[el.name,el.value]))}]))
   }
-  editor(t('storageSetup'),'<small>Use binding and environment variable names only. Saving does not migrate data.</small>'+
-    sections.map(k=>'<label>'+(k==='database'?'Database':'Object storage')+'<select id="'+k+'">'+
-      Object.keys(schema[k]).map(p=>'<option>'+p+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
+  editor(t('storageSetup'),'<small>'+t('storageNote')+'</small>'+
+    '<small>'+(!status?t('databaseOwner'):t('databaseActive',{name:t(${JSON.stringify(labels)}[status.active])})+' · '+
+      (status.error?esc(status.error):status.active==='durable_object'?t('databaseAdvice'):t('databasePending',{count:status.pending_writes}))+
+      (status.pinned?' '+t('databasePinned'):''))+'</small>'+
+    sections.map(k=>'<label>'+(k==='database'?t('databaseLabel'):t('objectStorageLabel'))+'<select id="'+k+'"'+(editable.includes(k)?'':' disabled')+'>'+
+      providers[k].map(p=>'<option value="'+p+'">'+(k==='database'?names[p]:p)+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
     '<button type="button" id="validate">Test configuration</button><small id="checks"></small>',async()=>{
-      await api('storage/config','PUT',read())
+      const {database_status:saved}=await api('storage/config','PUT',read())
+      if(saved&&!saved.pinned&&saved.active!==$('database').value)throw Error(t('databaseWaiting'))
     })
-  for(const k of sections){
+  for(const k of editable){
     $(k).value=config[k].provider
     $(k).onchange=()=>{
       $('checks').textContent=''
-      $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k][name])).join('')
+      $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k].provider===$(k).value?config[k][name]:name==='binding'?bindings[$(k).value]:'')).join('')
     }
     $(k).onchange()
   }

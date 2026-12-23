@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 4,
+  "revision": 5,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -44,7 +44,8 @@
         "hyperdrive",
         "durable_objects",
         "sqlite",
-        "postgres"
+        "postgres",
+        "mysql"
       ],
       "blob_backends": [
         "r2",
@@ -59,6 +60,7 @@
         "Worker memory and isolate globals are disposable caches; never the only copy of state.",
         "The cloudflare-worker runtime has no durable local filesystem.",
         "Durable and blob backends are chosen independently.",
+        "With D1, Hyperdrive or direct MySQL, the Durable Object or local SQLite file is the working copy for synchronous reads. Record each change in the durable outbox before committing it to the database.",
         "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces."
       ]
     },
@@ -99,6 +101,11 @@
     }
   },
   "invariants": [
+    {
+      "id": "database-setup-choice",
+      "rule": "Setup offers hyperdrive (MySQL, binding HYPERDRIVE) and d1 (binding DB) as the standard database choices and recommends hyperdrive because it is more reliable. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node connects to MySQL with STORAGE_BACKEND=mysql and DATABASE_URL. Saved provider metadata never switches the database on upgrade. One installation owns a database at a time, and every write checks that ownership. An empty pinned installation restores before serving and otherwise returns HTTP 503 with code DATABASE_UNAVAILABLE. Never log connection strings or driver messages.",
+      "severity": "must"
+    },
     {
       "id": "invite-only-signup",
       "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
@@ -1742,7 +1749,7 @@
               "type": "object"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. data names the selected durable and blob backends; never credentials."
+          "notes": "Flat JSON with config (database and object_storage) and, for the installation owner when a database can be selected, database_status with active, recommended, choices, available, pinned, pending_writes and error. PUT or POST accepts the same optional sections. d1 and hyperdrive need only binding; database_id and hyperdrive_id are optional. Saving a database with a deployed binding switches to it. The data field is Planned; never return credentials."
         }
       ]
     },

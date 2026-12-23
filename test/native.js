@@ -159,9 +159,9 @@ test("local cookie exception requires both the flag and loopback", async t => {
   t.mock.method(globalThis, "fetch", async () => checkin())
   for (const host of ["localhost", "app.localhost", "127.0.0.1", "[::1]", "localhost.example"]) {
     for (const enabled of [true, false]) {
-      const service = runtime({}, memory(), { ...env, BLASTO_LOCAL_MODE: String(enabled) }, async () => {})
+      const service = runtime({}, memory(), { ...env, BLASTO_LOCAL_MODE: String(enabled), BLASTO_INVITE_CODES: "TEST" }, async () => {})
       const res = await service.fetch(new Request("http://" + host + "/api/setup", {
-        method: "POST", body: JSON.stringify({ username: "owner", password: "test password" }),
+        method: "POST", body: JSON.stringify({ username: "owner", password: "test password", invite_code: "TEST" }),
       }))
       assert.equal(res.status, 200)
       assert.equal(res.headers.get("set-cookie").includes("Secure"), !enabled || host === "localhost.example")

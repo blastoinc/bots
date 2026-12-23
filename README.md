@@ -2,9 +2,11 @@
 
 For Node, Docker, local HTTP and required license provisioning, see [Self-hosting](docs/self-hosting.md).
 
+Not technical? See [Install without technical knowledge](docs/SETUP.md#install-without-technical-knowledge). You need to know at most your domain, and you never paste keys. The rest of this page is for administrators and developers.
+
 Start with the [setup walkthrough and architecture guide](docs/SETUP.md) for deployment, mobile pairing and Cloudflare Email Sending.
 
-A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. No UI build or runtime dependencies.
+A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. Its data can live in MySQL through Hyperdrive, in D1 or in the Durable Object itself. No UI build. The MySQL driver is the only runtime dependency.
 
 **Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
 
@@ -36,11 +38,6 @@ npm run deploy:cloudflare
 
 **Open the printed Blasto Bots URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
-The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to connect Blasto Core. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
-
-```sh
-npm run deploy:cloudflare -- --dry-run
-
 The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to supply the Blasto Core URL and token. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 
 ```sh
@@ -48,11 +45,13 @@ npm run deploy:cloudflare -- --dry-run
 npm run deploy:cloudflare -- --core-path ../core
 ```
 
+On first deployment the script asks for a database and recommends Hyperdrive with MySQL. See [Choose a database](#choose-a-database).
+
 The dry run only prints the plan. The script saves generated backend credentials in an ignored local JSON file (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
 
 ## Setup chat
 
-After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
+After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The first question offers **Hyperdrive with MySQL (recommended)**, **D1** and **Built-in storage** unless the deployment already sets the database. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
 
 1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Pinned Worker credentials take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
 2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
@@ -260,15 +259,50 @@ Give each entry a stable `event_id` or `id` for deduplication. Omit entries to p
 
 The remote bridge expects JSON under the configured URL. It uses GET and POST on `/api/projects` (returning `{projects}` and `{project}`), PATCH on `/api/projects/:id` (returning `{project}`), POST on `/api/projects/:id/actions` (returning `{project}`, `{task}` or `{artifact}`), and GET and POST on `/api/projects/:id/context` (returning `{entries}` in chronological order and `{entry}`). The service should deduplicate concurrent writes by event ID.
 
+## Choose a database
+
+Every installation offers the same two standard choices. **Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is supported and fine for many cases.** Built-in Durable Object storage still works, and existing installations keep it until you switch.
+
+| Choice | `DATABASE_PROVIDER` | Worker binding | Needs |
+| --- | --- | --- | --- |
+| Hyperdrive with MySQL (recommended) | `hyperdrive` | `HYPERDRIVE` | A MySQL 8 database that Cloudflare can reach |
+| D1 | `d1` | `DB` | Nothing else |
+| Built-in storage | `durable_object` | None | Nothing else |
+
+The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) is meant to offer the first two choices and do the rest, so users never handle a database address or key. To do it by hand, create the database, add its binding to `wrangler.jsonc` and deploy with one command:
+
+```sh
+DATABASE_URL='mysql://user:password@host:3306/bots' npm run deploy:cloudflare -- --database hyperdrive
+npm run deploy:cloudflare -- --database d1
+```
+
+You can also pass `--mysql-url`. The script asks for the URL without echoing it if you leave it out. Commit the binding that it adds to `wrangler.jsonc`. To create the resources yourself, run `npx wrangler hyperdrive create blasto-bots --connection-string="..." --caching-disabled` or `npx wrangler d1 create blasto-bots` and fill in the commented examples. Keep Hyperdrive caching disabled and use a dedicated MySQL database whose user can create tables, read and write.
+
+There are three places to choose:
+
+- **At deployment**, with `--database` or the `DATABASE_PROVIDER` variable. This fixes the choice, so Setup skips the question.
+- **In #setup**, as the first question. The binding must already be deployed.
+- **Later**, in **Settings → Setup / Storage**. Saving a provider with a deployed binding switches to it and copies the current data.
+
+To run MySQL without Hyperdrive on your own server, see [Self-hosting](docs/self-hosting.md#storage-and-delivery).
+
+### How data is saved
+
+The app reads from a local working copy (the Durable Object, or SQLite on Node). Each change is recorded there with a durable queue entry, then committed to the selected database in a transaction, normally right after the request. If the database is unreachable, Bots keeps working, retries about every 30 seconds and shows the number of waiting changes in **Setup / Storage**. A change that is still waiting exists only in the working copy.
+
+An empty installation with `DATABASE_PROVIDER` set restores everything from the database before it serves requests. Until it can connect it returns `503 DATABASE_UNAVAILABLE`. One installation owns a database at a time. After a restore the previous installation can no longer write to it. Use a separate database for each installation. Direct edits to the tables are not read back.
+
+The database holds the same records as the Durable Object, including saved tokens and password hashes, so restrict access to it. Migration history and recovery snapshots stay local. Files in R2 or other object storage are not copied.
+
 ## Independent storage setup
 
-Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Blasto Core and Vibe. This configures provider metadata only. Existing chat and workspace data stay in the Durable Object. Saving does not provision resources, migrate data or switch runtime reads and writes.
+Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Blasto Core and Vibe. Saving a database whose binding is deployed switches to it, as described above. Without the binding, only the settings are saved. Settings saved by earlier versions do not switch anything until you save them again. Object storage settings remain metadata. Saving never provisions resources.
 
 | Provider | Required fields | Optional fields |
 | --- | --- | --- |
 | Database · `durable_object` (default) | None | |
-| `d1` | `binding`, `database_id` | |
-| `hyperdrive` | `binding`, `hyperdrive_id` | `connection_env` |
+| `d1` | `binding` | `database_id` |
+| `hyperdrive` | `binding` | `hyperdrive_id`, `connection_env` |
 | Object storage · `r2` (default) | `binding` (defaults to `BUCKET` in initial settings) | `bucket`, `endpoint`, `prefix` |
 | `s3` | `bucket`, `region`, `access_key_env`, `secret_key_env` | `endpoint`, `prefix` |
 | `azure_blob` | `account`, `container`, `credential_env` | `endpoint`, `prefix` |
@@ -277,10 +311,10 @@ Open **Settings → Setup / Storage**. Choose each provider independently, test 
 
 Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2. Keep credentials in Worker secrets. Enter only their variable names, including for Azure SAS or shared keys and GCS HMAC or service account credentials. Omit credentials and query strings from endpoints.
 
-Read `GET /api/storage/config` for the current `config`. PUT or POST to the same path replaces just the supplied sections. For example, to change the database and keep object storage unchanged, send
+Read `GET /api/storage/config` for the current `config` and `database_status` (`active`, `recommended`, `choices`, `available`, `pinned`, `pending_writes` and `error`). PUT or POST to the same path replaces just the supplied sections. For example, to change the database and keep object storage unchanged, send
 
 ```json
-{"database":{"provider":"d1","binding":"DB","database_id":"your-database-id"}}
+{"database":{"provider":"hyperdrive","binding":"HYPERDRIVE"}}
 ```
 
 POST that same body to `/api/storage/test` for offline validation, or send `{}` to check saved settings. Inspect `ok` and the per-field `checks`. The test makes no writes and requires no cloud credentials.

@@ -16,6 +16,8 @@
   // Optional VIBE_URL and secret VIBE_API_TOKEN connect a remote Vibe service.
   // "d1_databases": [{ "binding": "DB", "database_name": "bots", "database_id": "<database-id>" }],
   // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
+  // Optional Service Binding for license calls when Blasto Admin runs on the same Cloudflare account.
+  // "services": [{ "binding": "ADMIN", "service": "blasto-admin" }],
   "compatibility_date": "2026-05-01",
   "durable_objects": { "bindings": [{ "name": "BOTS", "class_name": "BotsDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotsDO"] }]

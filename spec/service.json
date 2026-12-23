@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 4,
+  "revision": 5,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -100,6 +100,11 @@
   },
   "invariants": [
     {
+      "id": "core-scheduled-tasks",
+      "rule": "Follow spec/schedules.blasto.json. Only Blasto Core schedules and dispatches tasks. Delegate the authenticated user on schedule and scheduled job requests only. Require owner, workspace, bot and source checks. Use the existing authorized alarm queue for result reads and workspace-scoped run IDs to prevent duplicate chat messages.",
+      "severity": "must"
+    },
+    {
       "id": "invite-only-signup",
       "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
       "severity": "must"
@@ -191,6 +196,35 @@
     }
   ],
   "provides": [
+    {
+      "id": "bots.schedules.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["schedules", "schedules_api_version"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "code", "error"],
+        "content_type": "application/json"
+      },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true, "min_supported_version": "v1" },
+      "endpoints": [
+        {"method": "GET", "path": "/api/schedules", "auth": "bearer_or_session", "notes": "Return schedules filtered by optional bot_id, conversation_id and status."},
+        {"method": "GET", "path": "/api/bots/{botId}/schedules", "auth": "bearer_or_session", "notes": "Return schedules for the bot with optional conversation_id and status filters."},
+        {"method": "POST", "path": "/api/bots/{botId}/schedules", "auth": "bearer_or_session", "notes": "Create from Input and return 201 with schedule."},
+        {"method": "PATCH", "path": "/api/bots/{botId}/schedules/{scheduleId}", "auth": "bearer_or_session", "notes": "Update supplied fields and return schedule."},
+        {"method": "DELETE", "path": "/api/bots/{botId}/schedules/{scheduleId}", "auth": "bearer_or_session", "notes": "Return deleted and id. Stop result polling."},
+        {"method": "POST", "path": "/api/bots/{botId}/schedules/{scheduleId}/pause", "auth": "bearer_or_session", "notes": "Pause and return schedule."},
+        {"method": "POST", "path": "/api/bots/{botId}/schedules/{scheduleId}/resume", "auth": "bearer_or_session", "notes": "Resume and return schedule."},
+        {"method": "POST", "path": "/api/bots/{botId}/schedules/{scheduleId}/run", "auth": "bearer_or_session", "notes": "Request one execution and return schedule and run."},
+        {"method": "GET", "path": "/api/bots/{botId}/schedules/{scheduleId}/runs", "auth": "bearer_or_session", "notes": "Return runs in Core history order."},
+        {"method": "PATCH", "path": "/api/schedules/{scheduleId}", "auth": "bearer_or_session", "notes": "Update supplied fields and return schedule."},
+        {"method": "DELETE", "path": "/api/schedules/{scheduleId}", "auth": "bearer_or_session", "notes": "Return deleted and id. Stop result polling."},
+        {"method": "POST", "path": "/api/schedules/{scheduleId}/pause", "auth": "bearer_or_session", "notes": "Pause and return schedule."},
+        {"method": "POST", "path": "/api/schedules/{scheduleId}/resume", "auth": "bearer_or_session", "notes": "Resume and return schedule."},
+        {"method": "POST", "path": "/api/schedules/{scheduleId}/run", "auth": "bearer_or_session", "notes": "Request one execution and return schedule and run."},
+        {"method": "GET", "path": "/api/schedules/{scheduleId}/runs", "auth": "bearer_or_session", "notes": "Return runs in Core history order."}
+      ]
+    },
     {
       "id": "bots.trust.v1",
       "api_version": "v1",
@@ -2199,6 +2233,24 @@
     }
   ],
   "consumes": [
+    {
+      "service": "core",
+      "interface": "core.schedules.v1",
+      "api_version": "v1",
+      "required_capabilities": ["schedules", "schedules_api_version"],
+      "required_endpoints": [
+        {"method": "GET", "path": "/api/v1/schedules"},
+        {"method": "POST", "path": "/api/v1/schedules"},
+        {"method": "GET", "path": "/api/v1/schedules/{id}"},
+        {"method": "PATCH", "path": "/api/v1/schedules/{id}"},
+        {"method": "DELETE", "path": "/api/v1/schedules/{id}"},
+        {"method": "POST", "path": "/api/v1/schedules/{id}/pause"},
+        {"method": "POST", "path": "/api/v1/schedules/{id}/resume"},
+        {"method": "POST", "path": "/api/v1/schedules/{id}/run"},
+        {"method": "GET", "path": "/api/v1/schedules/{id}/runs"}
+      ],
+      "fallback_behavior": "Require schedules true and schedules_api_version v1. Report localized unavailability without a local scheduler or a substitute job. Poll submitted jobs through core.jobs.v1."
+    },
     {
       "service": "core",
       "interface": "core.trust.v1",

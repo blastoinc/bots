@@ -1,5 +1,6 @@
 import { actionContext, discover, invokeConnector, previewJob, redactJob, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
+import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
 import { help } from "./help.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
@@ -13,14 +14,14 @@ import {
   type Bot, type Room, type Message, type TurnOptions,
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
-import { defaults, type Settings, callCore, answer } from "./core-connection.ts"
+import { defaults, type Settings, type Result, callCore, answer } from "./core-connection.ts"
 import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
-import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
+import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound, type Schedule } from "./core-client.ts"
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
@@ -32,6 +33,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 export { API_VERSION }
 const capabilities = {
   invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
+  schedules: true, schedules_api_version: "v1",
   in_app_docs: true,
   help_assistant: true,
   ...contract.capabilities,
@@ -79,6 +81,9 @@ interface Turn {
   pending?: PendingJob
   redact?: boolean
 }
+const seenKey = (id: string) => "schedule-runs/" + id
+const pollKey = (id: string) => "work/schedules/" + id
+
 interface Work extends TurnOptions {
   guard?: ActionContext
   context?: Context
@@ -116,6 +121,12 @@ function redact(text: string, token = "") {
 }
 function errorText(e: unknown, token = "") {
   return redact(e instanceof Error ? e.message : en.failed, token)
+}
+
+function jobQuestion(result: Result, token: string): HumanQuestion | undefined {
+  if (result.status !== "needs_human" || !result.human_question) return
+  const raw = typeof result.human_question === "string" ? { question: result.human_question } : result.human_question
+  return JSON.parse(JSON.stringify({ input_type: "text", ...raw }, (_, v) => typeof v === "string" ? redact(v, token) : v))
 }
 
 export class App {
@@ -190,11 +201,12 @@ export class App {
 
   private async processAlarm() {
     const pending = () =>
-      Array.from(this.db.list<Work>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
+      Array.from(this.db.list<Work | SchedulePoll>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
     const work = pending()
     if (!work) return
     if (work.due > Date.now()) return this.schedule(work.due)
-    const notify = await this.workspace(work.context ?? { user: "default", workspace: "default", prefix: "" }).run(work)
+    const workspace = this.workspace(work.context ?? { user: "default", workspace: "default", prefix: "" })
+    const notify = "scheduleId" in work ? await workspace.pollSchedule(work) : await workspace.run(work)
     const next = pending()
     if (next) await this.schedule(next.due)
     // Schedule before waiting for a potentially slow webhook.
@@ -239,8 +251,8 @@ class Workspace {
   }
 
   private busy() {
-    return Array.from(this.db.list<Work>({ prefix: "work/" }))
-      .some(([, work]) => (work.context?.prefix ?? "") === this.context.prefix)
+    return Array.from(this.db.list<Work | SchedulePoll>({ prefix: "work/" }))
+      .some(([, work]) => !("scheduleId" in work) && (work.context?.prefix ?? "") === this.context.prefix)
   }
 
   private get coreUrl() { return this.env.CORE_URL || this.env.FOREMAN_URL }
@@ -356,6 +368,84 @@ class Workspace {
       this.db.put("unread", { ...counts, [key]: (counts[key] ?? 0) + 1 })
     }
     return msg
+  }
+
+  private conversation(id: string, bot: Bot, rooms: Room[]) {
+    const target = destination(id, bot, rooms)
+    if (target?.parent && !this.messages(target.thread).some(m => m.id === target.parent && m.sender_type !== "system")) return
+    return target
+  }
+
+  private schedules(team: Team) {
+    // The current gate signs in one installation owner. A tenant header cannot impersonate another owner.
+    const owner = this.shared.get<{ user_id?: string, username: string }>("owner")
+    if (owner && (owner.user_id ?? owner.username) !== this.context.user)
+      throw new ApiError(403, "forbidden", en.forbidden)
+    return schedules(this.settings(team.settings), this.context, team.bots,
+      (id, bot) => !!this.conversation(id, bot, team.rooms),
+      async (schedule, deleted) => {
+        const key = pollKey(schedule.id)
+        if (deleted || !schedule.source.conversation_id) {
+          this.db.delete(key)
+          if (deleted) this.db.delete(seenKey(schedule.id))
+          return
+        }
+        const poll: SchedulePoll = {
+          context: this.context, scheduleId: schedule.id, bot: schedule.source.bot_id, project: schedule.project,
+          due: Date.now(), revision: uuid(),
+        }
+        this.db.put(key, poll)
+        await this.schedule(poll.due)
+      })
+  }
+
+  // Only look for results of jobs already submitted by Core. Never compute a trigger or dispatch here.
+  async pollSchedule(poll: SchedulePoll) {
+    const key = pollKey(poll.scheduleId)
+    const current = () => this.db.get<SchedulePoll>(key)?.revision === poll.revision
+    const team = this.team()
+    const settings = this.settings(team.settings)
+    const bot = team.bots.find(b => b.id === poll.bot && b.owner_user_id === this.context.user)
+    const posted: Message[] = []
+    const done = async () => {}
+    if (!bot || (settings.core_project && settings.core_project !== poll.project)) {
+      this.db.delete(key)
+      return done
+    }
+    const seen = seenKey(poll.scheduleId)
+    try {
+      const batch = await pollResults(settings, poll, this.db.get<string[]>(seen) ?? [])
+      if (!current() || !this.unchanged(team)) return done
+      const target = batch && this.conversation(batch.conversation, bot, team.rooms)
+      if (!batch || !target) {
+        this.db.delete(key)
+        return done
+      }
+      // No awaits between checking the revision, posting and advancing the delivery cursor.
+      for (const job of batch.results) {
+        const question = jobQuestion(job, settings.core_token)
+        const text = question?.question ?? (["completed", "review"].includes(job.status ?? "") ? job.report : undefined)
+        const extra = { parent_id: target.parent, schedule_id: poll.scheduleId, schedule_run_id: job.schedule_run_id,
+          schedule_name: batch.name }
+        if (text?.trim()) {
+          posted.push(this.add(target.thread, redact(text, settings.core_token), "bot", bot.name, 0, undefined, {
+            ...extra, bot_id: bot.id, meta: botModel(bot, job.model || batch.model), human_question: question,
+          }))
+        } else this.add(target.thread, en.scheduleRunFailed, "system", "System", 0, undefined, extra)
+      }
+      this.db.put(seen, batch.seen)
+      this.db.put(key, { ...poll, revision: uuid(), due: Date.now() + batch.delay, cursor: batch.cursor, synced: batch.synced })
+    } catch {
+      // Leave unconfirmed jobs eligible for the next read. Never retry a submission.
+      if (current()) this.db.put(key, { ...poll, due: Date.now() + 60000 })
+    }
+    return async () => {
+      if (!posted.length) return
+      const vibe = new VibeBridgeClient(this.db, settings)
+      for (const message of posted) await vibe.record(message)
+      const notice = posted.some(m => m.human_question) ? "human_needed" : "bot_activity"
+      await Promise.all([this.push(team, posted), notify(this.db, this.env, notice)])
+    }
   }
 
   private async planning(req: Request, url: URL) {
@@ -647,6 +737,17 @@ class Workspace {
     const url = new URL(req.url)
     if (/^\/api\/(context\/system|worksheets)(\/|$)/.test(url.pathname)) return this.planning(req, url)
     const { pathname, searchParams } = url
+    const schedule = pathname.match(scheduleRoute)
+    if (schedule) {
+      try {
+        const result = await this.schedules(this.team()).route(req, lang, schedule)
+        return json({ ok: true, api_version: "v1", ...result }, {
+          status: req.method === "POST" && !schedule[2] ? 201 : 200, headers: { "Cache-Control": "no-store" },
+        })
+      } catch (e) {
+        return scheduleError(e, lang)
+      }
+    }
     const versioned = pathname.match(
       /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
     )
@@ -991,6 +1092,23 @@ class Workspace {
           }))
           return result({ previews })
         }
+        if (d.answer === undefined && targets.length === 1) {
+          try {
+            const request = chatSchedule(text, d.timezone)
+            if (request) {
+              const conversation_id = parent ? id + "/" + parent.id : id
+              const schedule = await this.schedules(team).create(targets[0].id, {
+                trigger: request.trigger, task: { prompt: request.prompt, ...(model !== "auto" && { model }) }, conversation_id,
+              }, guard.surface)
+              const msg = this.add(id, text, "user", "You", 0, undefined, { parent_id: parent?.id })
+              const confirmation = t("scheduleCreated", { name: schedule.name, when: describeTrigger(schedule.trigger, lang) })
+              this.add(id, confirmation, "system", "System", 0, undefined, { parent_id: parent?.id, schedule_id: schedule.id })
+              return json(msg)
+            }
+          } catch (e) {
+            return scheduleError(e, lang)
+          }
+        }
         const msg = this.add(id, text, "user", "You", 0, undefined, {
           parent_id: parent?.id,
           meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
@@ -1200,7 +1318,7 @@ class Workspace {
         const raw = await callCore(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
         const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob(s, raw) : raw
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
-        const question = result.status === "needs_human" ? result.human_question : undefined
+        const question = jobQuestion(result, s.core_token)
         const report = question ? null : answer(result)
         if (question || report !== null) {
           notice = question || result.status === "review" || /planning worksheet.*awaiting input/i.test(report ?? "") ? "human_needed" : "bot_activity"
@@ -1223,11 +1341,8 @@ class Workspace {
             if (warning) this.add(thread, warning, "system", "System", 0, undefined, scope)
           }
           if (question) {
-            const raw = typeof question === "string" ? { question } : question
-            const clean: HumanQuestion = JSON.parse(JSON.stringify(raw, (_, v) =>
-              typeof v === "string" ? redact(v, s.core_token) : v))
-            extra.human_question = { input_type: "text", ...clean }
-            await reply(clean.question, turn.hop)
+            extra.human_question = question
+            await reply(question.question, turn.hop)
           }
           if (visible) await reply(visible, turn.hop)
           for (const send of sends) {

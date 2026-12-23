@@ -12,17 +12,26 @@ export interface Context {
 }
 
 const identifier = (v: unknown): v is string => typeof v === "string" && /^[\w.@+-]{1,128}$/.test(v)
+function installationOwner(db: SyncKvStorage) {
+  const owner = db.get<{ user_id?: string; username: string }>("owner")
+  const account = owner?.user_id ?? owner?.username
+  return identifier(account) ? account : "default"
+}
+
 export function identity(req: Request, db: SyncKvStorage): Context {
   // The gate authenticates one installation owner. Keep that account's
   // original storage keys across username changes and upgrades.
-  const owner = db.get<{ user_id?: string; username: string }>("owner")
-  const account = owner?.user_id ?? owner?.username
-  const principal = identifier(account) ? account : "default"
+  const principal = installationOwner(db)
   const user = req.headers.get("X-Blasto-User-Id") ?? principal
   const workspace = req.headers.get("X-Blasto-Workspace-Id") ?? "default"
   if (!identifier(user) || !identifier(workspace)) throw Error("Invalid workspace or user")
   const prefix = user === principal && workspace === "default" ? "" : "tenant/" + user + "/" + workspace + "/"
   return { user, workspace, prefix }
+}
+
+// The installation owner stays Core's default account in every workspace.
+export function coreUser(db: SyncKvStorage, { user, prefix }: Context) {
+  return prefix && user !== installationOwner(db) ? user : undefined
 }
 
 const roles = ["viewer", "collaborator", "editor", "admin"] as const

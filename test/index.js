@@ -198,7 +198,7 @@ test("research payload includes identity, files, history, teammates and routing"
   bot.files.push({ name: "context.md", content: "detail" })
   const body = payload(bot, bots, [{ text: "hello" }])
   assert.equal(body.kind, "research")
-  assert.equal(body.provider, "p")
+  assert.deepEqual([body.difficulty, body.provider, body.model], ["high", "p", "M1"])
   for (const part of [
     bot.name,
     bot.role,
@@ -207,8 +207,6 @@ test("research payload includes identity, files, history, teammates and routing"
     other.role,
     "context.md",
     "detail",
-    "high",
-    "M1",
     "hello",
     "message_bot",
   ])
@@ -531,7 +529,7 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   await assert.rejects(api("onboarding", "POST", { action: "sync" }), /provider first/)
   assert.deepEqual(await read(), required)
   assert.equal(required.complete, false)
-  assert.equal(calls.length, 1)
+  assert.equal(calls.filter(c => c.path !== "/api/config").length, 1)
 })
 
 test("Setup maps multiple providers to Blasto Core options and keeps existing CLI settings", async t => {
@@ -946,4 +944,169 @@ test("public waitlist validates before proxying both CORS routes", async () => {
   }
   assert.deepEqual(calls, Array(2).fill(["https://admin.blasto.dev/api/v1/waitlist", "manual",
     { name: "Ana", email: "a@example.com", language: "es", source: "bots" }]))
+})
+
+const routed = (routing, options) => {
+  const [bot] = starters().bots
+  bot.routing = routing
+  const { kind, title, prompt, ...rest } = JSON.parse(JSON.stringify(payload(bot, [bot], [], options)))
+  assert.doesNotMatch(prompt, /Routing hints/)
+  return rest
+}
+
+test("Core receives top-level routing fields and chooses only when nothing is pinned", () => {
+  const auto = { difficulty: "auto" }, high = { difficulty: "high" }
+  for (const [routing, options, expected] of [
+    [auto, undefined, { difficulty: "auto", auto_model_selection: true }],
+    // Bots saved by older apps use empty strings, and older messages send model auto.
+    [{ ...high, provider: "", model: "" }, { model: "auto" }, { ...high, auto_model_selection: true }],
+    [{ ...high, provider: "auto", model: "auto" }, {}, { ...high, auto_model_selection: true }],
+    [{ ...high, smart_routing: false }, {}, { ...high, auto_model_selection: false }],
+    [{ ...high, smart_routing: false }, { smart_routing: true }, { ...high, auto_model_selection: true }],
+    [auto, { smart_routing: false }, { ...auto, auto_model_selection: false }],
+    [{ ...high, provider: "claude", model: "opus" }, {}, { ...high, provider: "claude", model: "opus" }],
+    [{ ...high, provider: "claude", model: "opus" }, { smart_routing: true }, { ...high, provider: "claude", model: "opus" }],
+    [{ ...high, provider: "claude" }, {}, { ...high, provider: "claude" }],
+    [{ ...high, provider: "claude", smart_routing: true }, {}, { ...high, provider: "claude", auto_model_selection: true }],
+    [{ ...high, provider: "claude" }, { model: "claude-opus-5-6" }, { ...high, provider: "claude", model: "claude-opus-5-6" }],
+    [{ ...high, provider: "claude" }, { model: "gpt-5" }, { ...high, model: "gpt-5" }],
+    [{ ...high, provider: "claude", model: "opus" }, { provider: "codex" }, { ...high, provider: "codex" }],
+    [auto, { model: "gpt-5", provider: "codex", smart_routing: false },
+      { ...auto, provider: "codex", model: "gpt-5", auto_model_selection: false }],
+  ]) assert.deepEqual(routed(routing, options), expected, JSON.stringify([routing, options]))
+})
+
+const served = [
+  { provider: "claude", type: "claude", connected: true, default_model: null, models: [
+    { model: "haiku", tiers: ["low"], family: "Claude", speed: "fast", allowed: true },
+    { model: "shared/opus", tiers: ["high"], family: "Claude", speed: "deep", allowed: true }] },
+  { provider: "router", type: "openrouter", connected: true, default_model: "shared/opus", models: [
+    { model: "shared/opus", tiers: [], family: "Claude", speed: "deep", allowed: true },
+    { model: "billable", tiers: [], family: "Other", speed: "standard", allowed: false }] },
+  { provider: "codex", type: "codex", connected: false, default_model: null, models: [
+    { model: "gpt-6-luna", tiers: ["low"], family: "Codex / OpenAI", speed: "fast", allowed: true }] },
+]
+function routingCore(t, config, bindings = env) {
+  let now = 1000
+  t.mock.method(Date, "now", () => now)
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ path: url.pathname, headers: init.headers, body: init.body && JSON.parse(init.body) })
+    if (url.pathname === "/api/config") return config()
+    if (init.method === "POST") return Response.json({ task_ids: ["job"] })
+    if (url.pathname === "/api/jobs/job") return Response.json({ status: "completed", report: "Done" })
+    return new Response(null, { status: 404 })
+  })
+  return { ...setup(bindings), calls, wait: (ms) => { now += ms },
+    tasks: () => calls.filter(c => c.path === "/api/tasks/submit") }
+}
+
+test("state exposes Core's live models and providers in both catalog shapes", async t => {
+  let model_catalog = { auto_model_selection: false, providers: served }
+  const { api, calls, writes, wait } = routingCore(t, () => Response.json({ config: { secret: "private-value" }, model_catalog }))
+  const state = await api()
+  assert.equal(state.capabilities.smart_routing, true)
+  assert.deepEqual(state.providers.map(p => [p.provider, p.type, p.connected, p.default_model]),
+    [["claude", "claude", true, null], ["router", "openrouter", true, "shared/opus"], ["codex", "codex", false, null]])
+  assert.deepEqual(state.core_models[1], { model: "shared/opus", name: "opus", provider: "claude", family: "Claude",
+    speed: "deep", tiers: ["high"], connected: true, allowed: true })
+  assert.equal(state.core_models.length, 5)
+  // Older apps need unique names, auto first, and only models Core can run.
+  assert.deepEqual(state.models.map(m => m.model), ["auto", "haiku", "shared/opus"])
+  for (const m of state.models) assert.ok(m.name && m.family && m.speed && Array.isArray(m.tiers) && "provider" in m)
+  assert.doesNotMatch(JSON.stringify(state), /private-value/)
+  assert.equal("core_user_id" in state.settings, false)
+
+  model_catalog = served
+  await api()
+  assert.equal(calls.length, 1)
+  wait(30000)
+  assert.deepEqual(await api(), state)
+  assert.equal(calls.length, 2)
+  assert.equal(writes(), 0)
+})
+
+test("state keeps its suggestions when Core is offline, older or malformed", async t => {
+  const replies = [
+    () => { throw Error("offline") }, () => new Response(null, { status: 503 }), () => new Response("<html>"),
+    () => Response.json(null), () => Response.json({ config: { providers: { codex: {} } } }),
+    () => Response.json({ model_catalog: { providers: "x" } }),
+  ]
+  const { api, wait } = routingCore(t, () => replies.shift()())
+  while (replies.length) {
+    const state = await api()
+    assert.deepEqual([state.providers, state.core_models], [[], []])
+    assert.equal(state.models[0].model, "auto")
+    assert.ok(state.models.some(m => m.model === "claude-opus-5-6" && m.connected === null))
+    wait(30000)
+  }
+  const partial = { provider: "x", models: [null, { model: "bad\nname" }, { model: "ok", speed: "warp" }] }
+  replies.push(() => Response.json({ model_catalog: [null, {}, partial, { provider: "y", connected: true }] }))
+  const state = await api()
+  assert.deepEqual(state.core_models.map(m => [m.model, m.speed, m.connected]), [["ok", "standard", false]])
+  assert.equal(state.providers.length, 2)
+})
+
+test("messages and bots accept provider and smart_routing while older requests still work", async t => {
+  const { api, step, tasks, client, calls, wait } = routingCore(t, () => Response.json({ model_catalog: { providers: served } }))
+  const path = "threads/chief/messages"
+  const send = async data => {
+    await api(path, "POST", { text: "Hi", ...data })
+    await step()
+    wait(2500)
+    await step()
+    const { kind, title, prompt, ...rest } = tasks().at(-1).body
+    return rest
+  }
+  const auto = { difficulty: "auto" }
+  assert.deepEqual(await send({}), { ...auto, auto_model_selection: true })
+  assert.equal(tasks()[0].headers["X-Blasto-Surface"], "bots")
+  assert.deepEqual(await send({ model_override: "gpt-5" }), { ...auto, model: "gpt-5" })
+  assert.deepEqual(await send({ smart_routing: false }), { ...auto, auto_model_selection: false })
+  assert.deepEqual(await send({ provider: "router", model: "shared/opus" }), { ...auto, provider: "router", model: "shared/opus" })
+
+  // Once the catalog is known, a bare model gets a provider that serves it, preferring the bot's own.
+  await api()
+  assert.deepEqual(await send({ model: "shared/opus" }), { ...auto, provider: "claude", model: "shared/opus" })
+  assert.deepEqual(await send({ model: "gpt-6-luna" }), { ...auto, model: "gpt-6-luna" })
+  const legacy = await api("bots/chief", "PUT", { routing: { difficulty: "low", provider: "router", model: "" } })
+  assert.deepEqual(legacy.routing, { difficulty: "low", provider: "router", model: "" })
+  assert.deepEqual(await send({ model: "shared/opus" }), { difficulty: "low", provider: "router", model: "shared/opus" })
+
+  const saved = await api("bots/chief", "PUT", { routing: { provider: "", smart_routing: false } })
+  assert.equal(saved.routing.smart_routing, false)
+  assert.equal((await api("bots/chief", "PUT", { routing: { difficulty: "high" } })).routing.smart_routing, false)
+  assert.equal("smart_routing" in (await api("bots/chief", "PUT", { routing: { smart_routing: null } })).routing, false)
+
+  const owner = client("default")
+  for (const bad of [{ provider: "a b" }, { provider: 1 }, { smart_routing: "yes" }])
+    await owner(path, "POST", { text: "Hi", ...bad }, 400)
+  await owner("bots/chief", "PUT", { routing: { smart_routing: "yes" } }, 400)
+  assert.ok(calls.every(c => !("X-Blasto-User-Id" in c.headers)))
+})
+
+test("tenant workspaces select their own Core user while the owner sends none", async t => {
+  const { api, client, db, calls, step, wait } = routingCore(t, () => Response.json({ model_catalog: { providers: served } }))
+  db.put("owner", { username: "chris" })
+  const path = "threads/chief/messages"
+  const turn = async (request) => {
+    calls.length = 0
+    await request("settings", "PUT", { foreman_url: "https://core.test", foreman_token: "service-token" })
+    await request("state")
+    await request(path, "POST", { text: "Hi" })
+    // The alarm has no request, so the user comes from the saved work.
+    await step()
+    wait(2500)
+    await step()
+    assert.deepEqual([...new Set(calls.map(c => c.path))].sort(),
+      ["/api/capabilities", "/api/config", "/api/jobs/job", "/api/tasks/submit"])
+    return [...new Set(calls.map(c => c.headers["X-Blasto-User-Id"]))]
+  }
+  assert.deepEqual(await turn(client("ada")), ["ada"])
+  assert.deepEqual(await turn(client("ada", "team")), ["ada"])
+  assert.deepEqual(await turn(client("chris", "team")), [undefined])
+  calls.length = 0
+  await api()
+  assert.deepEqual(calls.map(c => c.headers["X-Blasto-User-Id"]), [undefined])
+  assert.equal("core_user_id" in db.get("tenant/ada/default/team").settings, false)
 })

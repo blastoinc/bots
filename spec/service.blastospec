@@ -143,7 +143,7 @@
     },
     {
       "id": "trust-guardrails",
-      "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential without identity overrides. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
+      "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential. Never forward identity overrides from a request body or query. Bots itself adds X-Blasto-User-Id to every Core request, including leases, submission and polling, when the resolved workspace user is not the installation owner, so leases and jobs share one Core user. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
       "severity": "must"
     },
     {
@@ -335,6 +335,7 @@
         "waitlist",
         "in_app_docs",
         "help_assistant",
+        "smart_routing",
         "attachments",
         "context_budget"
       ],
@@ -548,6 +549,31 @@
         },
         {
           "method": "GET",
+          "path": "/api/state",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "models": { "type": "array", "description": "Picker list, auto first, one entry per model name. Falls back to suggestions when Core reports no catalog. Entries have model, name, family, speed, provider (null when unknown), tiers, connected (null when Core has not reported it) and allowed." },
+            "core_models": { "type": "array", "description": "Every model of every Core provider, same entry fields. A name repeats when several providers serve it. Empty when Core is offline or older." },
+            "providers": { "type": "array", "description": "Core providers with provider, type, connected and default_model. Empty when Core is offline or older." }
+          },
+          "notes": "Implemented. Flat response with further workspace fields. Reads Core GET /api/config with a 3 second limit and a 30 second in-memory cache per workspace. Never returns Core config or credentials."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/bots/{id}",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "routing": { "type": "object", "required": false, "description": "difficulty (auto, low, medium, high), provider, model and smart_routing, all optional and merged with saved values. smart_routing null restores the default." }
+          },
+          "response_fields": {
+            "id": { "type": "string" },
+            "routing": { "type": "object", "description": "smart_routing is present only when set." },
+            "active_model": { "type": "object" }
+          },
+          "notes": "Implemented. Flat response. POST /api/bots accepts the same routing object."
+        },
+        {
+          "method": "GET",
           "path": "/api/bots",
           "auth": "bearer_or_session",
           "response_fields": {
@@ -696,9 +722,9 @@
         },
         {
           "method": "POST", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
-          "request_fields": {"text": {"type": "string", "required": false}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."}, "parent_id": {"type": "string", "required": false}, "model": {"type": "string", "required": false}, "dry_run": {"type": "boolean", "required": false}},
-          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
-          "notes": "Flat message JSON. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage."
+          "request_fields": {"text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."}, "parent_id": {"type": "string", "required": false}, "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing."}, "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."}, "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."}, "dry_run": {"type": "boolean", "required": false}},
+          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "meta": {"type": "object"}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Flat message JSON. Also accepts answer, mode and voice_model. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage."
         },
         {
           "method": "GET", "path": "/api/threads/{id}/context", "auth": "bearer_or_session",
@@ -2366,7 +2392,7 @@
           ]
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model and auto_model_selection with X-Blasto-Surface bots. Optionally read model_catalog from GET /api/config and use built-in suggestions when it is missing. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",

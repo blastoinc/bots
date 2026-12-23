@@ -108,11 +108,20 @@ test("memories are chosen by priority and relevance, not a fixed count", () => {
 test("plain turns keep the earlier job body and prompt format", () => {
   const { bots } = starters()
   const body = payload(bots[0], bots, [message("hello")])
-  assert.deepEqual(Object.keys(body).filter(key => body[key] !== undefined).sort(), ["kind", "prompt", "title"])
+  assert.deepEqual(Object.keys(body).filter(key => body[key] !== undefined).sort(), ["auto_model_selection", "difficulty", "kind", "prompt", "title"])
   assert.match(body.prompt, /\{"type":"user","from":"You","text":"hello"\}/)
   const small = payload({ ...bots[0], files: [{ id: "f", name: "a.md", content: "short" }] }, bots, [message("hello")])
   assert.match(small.prompt, /## a\.md\nshort/)
   assert.equal(small.attachments, undefined)
+})
+
+test("the budget is sized for the model the job names", () => {
+  const { bots } = starters()
+  const bot = { ...bots[0], routing: { difficulty: "high", provider: "claude", model: "opus" } }
+  for (const options of [{}, { model: "gpt-5" }, { provider: "codex" }, { model: "auto" }]) {
+    const { body, context_usage } = chatTurn(bot, bots, [message("hello")], options)
+    assert.equal(context_usage.model, body.model ?? "auto")
+  }
 })
 
 test("context usage is read-only on GET, stored after a turn and absent before the first one", async () => {

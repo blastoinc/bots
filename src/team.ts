@@ -4,7 +4,7 @@ import type { Context } from "./vibe.ts"
 import type { AttachmentRef } from "./attachments.ts"
 import type { Entry } from "./system-context.ts"
 import { buildContext, headings, type ContextFile } from "./context-budget.ts"
-import { botModel, compatible, type ModelInfo } from "./models.ts"
+import { compatible, describe, type ModelInfo } from "./models.ts"
 
 export interface Bot {
   visibility_scope?: "workspace" | "system_wide"
@@ -16,7 +16,7 @@ export interface Bot {
   role: string
   system_instructions: string
   files: { id: string; name: string; content: string; object?: Pointer }[]
-  routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string }
+  routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string; smart_routing?: boolean }
   pinned?: boolean
 }
 // Shown as "Groups" in the UI.
@@ -68,6 +68,8 @@ export interface TurnContext {
 }
 export interface TurnOptions {
   model?: string
+  provider?: string
+  smart_routing?: boolean
   voice?: string
   parent?: Message
 }
@@ -118,16 +120,33 @@ export function handoff(bots: Bot[], from: Bot, to: string, hop: number, limit: 
   return target
 }
 
+const picked = (value?: string) => {
+  const name = value?.trim()
+  return name && name !== "auto" ? name : undefined
+}
+
+// Core selects the model unless the message or the bot names a provider or model.
+function route({ routing }: Bot, options: TurnOptions) {
+  const override = picked(options.model)
+  const chosen = picked(options.provider)
+  const own = picked(routing.provider)
+  const model = override ?? (chosen && chosen !== own ? undefined : picked(routing.model))
+  const provider = chosen ?? (override && !compatible(own ?? "", override) ? undefined : own)
+  const smart = options.smart_routing ?? routing.smart_routing ?? (model || provider ? undefined : true)
+  return {
+    difficulty: routing.difficulty, provider, model,
+    // An explicit model already wins, so only an opt-out matters alongside it.
+    ...(smart !== undefined && !(smart && model) && { auto_model_selection: smart }),
+  }
+}
+
 const byteLength = (text: string) => new TextEncoder().encode(text).length
 
 /** Builds the job for one bot turn. The shared context budget decides what fits. */
 export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context,
                          context: Partial<TurnContext> = {}, notes = "") {
   const { workspace_id = bot.workspace_id ?? "default", entries, attachments = [] } = context
-  const { difficulty } = bot.routing
-  const override = options.model && options.model !== "auto" ? options.model : undefined
-  const model = override ?? bot.routing.model
-  const provider = override && !compatible(bot.routing.provider ?? "", override) ? undefined : bot.routing.provider
+  const routing = route(bot, options)
   const files = bot.files.map((f): { file: ContextFile; job: JobFile } => {
     const id = f.id ?? f.name, size_bytes = byteLength(f.content)
     return {
@@ -138,12 +157,11 @@ export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: Tur
   })
   const all = [...files, ...attachments]
   const { prompt, context_usage, files_included, files_complete } = buildContext({
-    model: botModel(bot, override),
+    model: describe(routing.model ?? "auto", routing.difficulty),
     head: [
       { text: "You are " + bot.name + ". Role: " + bot.role, share: 0.02 },
       { text: bot.system_instructions, share: 0.22 },
       ...(notes ? [{ text: notes, share: 0.05 }] : []),
-      "Routing hints: difficulty=" + difficulty + (model ? ", model=" + model : ""),
     ],
     tail: [
       "Teammates:",
@@ -170,8 +188,7 @@ export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: Tur
     kind: "research",
     title: bot.name + " · Chat",
     prompt,
-    provider: provider || undefined,
-    ...(override && { model_override: override, routing: { model: override } }),
+    ...routing,
     ...(options.voice && { mode: "voice", voice_model: options.voice }),
     ...(jobFiles.length > 0 && { workspace_id, attachments: jobFiles }),
   }

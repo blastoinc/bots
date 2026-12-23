@@ -35,9 +35,14 @@ async function instance(t, env = {}, data = {}) {
   const { kv: local, close } = await storage({ SQLITE_PATH: ":memory:" })
   for (const [key, value] of Object.entries(data)) local.put(key, value)
   const wakes = []
-  const open = () => new Database(local, env, async at => { wakes.push(at) })
+  const opened = []
+  const open = () => {
+    const database = new Database(local, env, async at => { wakes.push(at) })
+    opened.push(database)
+    return database
+  }
   const database = open()
-  t.after(async () => { await database.flush(); close() })
+  t.after(async () => { await Promise.all(opened.map(x => x.flush())); close() })
   return { local, env, wakes, open, database }
 }
 const owned = { owner: { username: "owner" }, team: { bots: [], rooms: [], settings: {} } }

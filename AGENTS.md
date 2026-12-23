@@ -84,4 +84,4 @@ Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Bla
 
 ## Core safety
 
-In protected deployments, open-source [core-safety](https://github.com/blastoinc/core-safety) screens bot chats, room messages and connector prompts at the Blasto Core front door or through the core-safety SDK or proxy. It blocks serious public safety harms (S1-S7). Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.

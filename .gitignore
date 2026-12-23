@@ -10,3 +10,5 @@ dist/
 !.env.example
 bots.sqlite*
 objects/
+
+docs/blastospec-drift.md

@@ -35,14 +35,23 @@ export class ForemanError extends Error {
 }
 
 export async function foreman<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
+  const res = await coreRequest(s, path, body, timeout, method)
+  if (res.status === 204) return {} as T
+  return res.json<T>()
+}
+
+export async function coreRequest(s: Settings, path: string, body: unknown, timeout: number, method: string,
+                                  query?: URLSearchParams, surface?: string) {
   if (!s.foreman_url) throw Error(en.offline)
   const url = new URL(s.foreman_url)
   url.pathname = url.pathname.replace(/\/$/, "") + path
   if (s.foreman_project) url.searchParams.set("project", s.foreman_project)
+  if (query) for (const [key, value] of query) url.searchParams.set(key, value)
   const res = await fetch(url, {
     method,
     redirect: "manual",
-    headers: { Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json" },
+    headers: { Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json",
+      ...(surface && { "X-Blasto-Surface": surface }) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   })
@@ -52,8 +61,7 @@ export async function foreman<T = Result>(s: Settings, path: string, body?: unkn
       : translator("en")("http", { status: res.status })
     throw new ForemanError(message, res.status, await res.json().catch(() => null))
   }
-  if (res.status === 204) return {} as T
-  return res.json<T>()
+  return res
 }
 
 export function answer(job: Result) {

@@ -8,6 +8,14 @@ A small shared bot workspace with DMs, rooms, editable Markdown instructions, te
 
 **Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
 
+## Trust & Guardrails
+
+Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. The sidebar shows the controls advertised by `GET /api/capabilities` under `capabilities.trust_guardrails` v1. Older installations keep their existing chat flow. Issuing a scoped lease requires the Core owner role.
+
+Use **Dry run** to inspect a draft before sending it. Review pending requests, check daily and monthly usage, and search or export the immutable audit log. **Undo** is available for reversible entries with a Core undo hook. A zero cap freezes the scope. For token or spend caps, configure the corresponding provider-enforced `BLASTO_AI_MAX_TOKENS` and `BLASTO_AI_MAX_SPEND_USD` bounds on Core.
+
+Use **Pause bot** or **Pause all in tenant** to stop work. For a tripped breaker, reset every open rule for that bot, then resume each applicable stop with a reason. Stopped jobs, revoked leases and cancelled approvals stay inactive.
+
 ## System Context and Planning Worksheets
 
 Open **System Context** in the sidebar to search, edit, pin or forget shared entries. Automatic learning starts enabled. Turn it off under **Learning and peer settings** to stop saving new chat preferences and worksheet decisions. Manual additions still work. Forgetting hides an entry from future context blocks and keeps an inactive record for sync. Existing chat transcripts remain unchanged.
@@ -32,6 +40,12 @@ The script checks your Cloudflare login and existing Worker secrets. Follow the 
 
 ```sh
 npm run deploy:cloudflare -- --dry-run
+
+The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to supply the Blasto Core URL and token. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
+
+```sh
+npm run deploy:cloudflare -- --dry-run
+npm run deploy:cloudflare -- --core-path ../core
 ```
 
 The dry run only prints the plan. The script saves generated backend credentials in an ignored local JSON file (mode 600) and prints the path. Back up the token securely. Repeat runs preserve existing Worker secrets and may only report that the backend URL is preserved, since Wrangler cannot read secret values. Pass `--overwrite` to replace the wiring explicitly. New credentials generated with that flag use a timestamped filename.
@@ -270,3 +284,13 @@ Read `GET /api/storage/config` for the current `config`. PUT or POST to the same
 ```
 
 POST that same body to `/api/storage/test` for offline validation, or send `{}` to check saved settings. Inspect `ok` and the per-field `checks`. The test makes no writes and requires no cloud credentials.
+
+## Invite-only owner setup
+
+Enter your invite code when creating the first owner or [request waitlist access](https://blasto.dev/#waitlist). Existing owners sign in and recover passwords as usual.
+
+Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
+
+`POST /api/setup` accepts `invite_code` or `inviteCode` with the owner credentials. Bots redeems the code through Blasto Admin before saving the owner. Each successful redemption consumes one use, so avoid automatic retries. Set `ADMIN_API_URL` or `BLASTO_ADMIN_URL` to override the default origin `https://admin.blasto.dev`. The offline override accepts a comma-separated list of reusable codes.
+
+Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name and email. Optional fields are `company`, `use_case`, `language` and `source`. A pending request does not grant access.

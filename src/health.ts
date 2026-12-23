@@ -1,3 +1,4 @@
+import { discover, previewRoute, trustFailure, type ActionContext } from "./trust.ts"
 import { foreman, type Settings } from "./foreman.ts"
 import { backends, type StorageConfig } from "./storage.ts"
 
@@ -83,13 +84,19 @@ export function core(settings: Settings) {
         return normalizeFleet(null)
       }
     },
-    async recover(worker_id: string): Promise<Recovery> {
+    async recover(worker_id: string, context: ActionContext = { surface: "web" }, dryRun = false, approval_id?: string): Promise<Recovery | Record<string, unknown>> {
       if (!/^[\w-][\w.-]*$/.test(worker_id)) throw Error("Invalid worker ID")
+      const path = "/api/workers/" + encodeURIComponent(worker_id) + "/recover"
+      if (dryRun) return previewRoute(settings, "workers.recover", path, {}, context)
       try {
-        const result = await call("/api/workers/" + encodeURIComponent(worker_id) + "/recover", {})
+        const guard = await discover(settings) ? { ...context, risk_tier: "high_risk", approval_id } : {}
+        const result = await call(path, guard)
         if (result.ok === true || result.status === "recovering")
           return { ok: true, worker_id, status: "recovering" }
-      } catch {}
+      } catch (e) {
+        const failure = trustFailure(e)
+        if (failure) throw failure
+      }
       return { ok: false, worker_id, status: "offline" }
     },
     async configureStorage(config: StorageConfig): Promise<{ ok: boolean }> {

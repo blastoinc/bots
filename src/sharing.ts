@@ -1,3 +1,5 @@
+import { actionContext, guardDownstream } from "./trust.ts"
+import type { Settings } from "./foreman.ts"
 import { API_VERSION as api_version } from "./core-client.ts"
 import type { Bot } from "./team.ts"
 import { validUrl } from "./onboarding.ts"
@@ -81,7 +83,7 @@ function role(value: any): Role {
 }
 
 export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot[], vibeUrl: string | undefined,
-  req: Request, [, route, id, sub, target]: RegExpMatchArray, d: Record<string, any>) {
+  req: Request, [, route, id, sub, target]: RegExpMatchArray, d: Record<string, any>, settings: Settings) {
   const get = req.method === "GET", post = req.method === "POST", remove = req.method === "DELETE"
   const { user, workspace } = context
   const owner = { owner_user_id: user, workspace_id: workspace }
@@ -90,6 +92,11 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const list = <T>(prefix: string, limit?: number) => Array.from(db.list<T>({ prefix, reverse: true, limit }), ([, value]) => value)
   const project = (key: string) => db.get<Project>("project/" + key)
   const access = (p?: Project) => p && (owns(p) ? "admin" : p.shares.find(s => s.user_id === user)?.role)
+
+  function guardMessage(bot_id: string, payload: object) {
+    return guardDownstream(settings, "message.send", { workspace_id: workspace, ...payload },
+      { ...d, bot_id, task_id: d.task_id ?? crypto.randomUUID() }, actionContext(req, d))
+  }
 
   if (route === "projects") {
     if (get && id === "shared" && !sub) {
@@ -141,12 +148,16 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
     if (!bot) return missing()
     const base = textIfSet(d.vibe_url) ?? vibeUrl
     if (base && !validUrl(base)) throw Error("Invalid Blasto Vibe URL")
-    const entry = {
-      id: crypto.randomUUID(), project_id: sub, workspace_id: workspace, created_at: now,
+    const activity = {
+      project_id: sub, workspace_id: workspace,
       author: { kind: "bot", id: bot.id, name: bot.name, bot_id: bot.id },
       kind: text(d.kind ?? "activity"), message: text(d.message), tags: strings(d.tags),
       marked: d.marked === true, mark_label: textIfSet(d.mark_label), target_ref: textIfSet(d.target_ref),
     }
+    const preview = await guardMessage(bot.id, { ...activity, destination: base })
+    if (preview) return json(preview)
+    if (JSON.stringify(project(sub)) !== JSON.stringify(p)) return forbidden()
+    const entry = { ...activity, id: crypto.randomUUID(), created_at: now }
     if (!p) db.put("project/" + sub, { ...owner, id: sub, shares: [] })
     append(db, "activity/", entry)
     let forwarded = false
@@ -244,8 +255,14 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const author = actor
     ? { id: actor.id, kind: "bot", bot_id: actor.id, display_name: actor.name }
     : { id: user, kind: "human", display_name: human(s)?.display_name ?? user }
-  const message = { id: crypto.randomUUID(), space_id: id, author, content: text(d.content),
-    mentions: strings(d.mentions), created_at: now }
+  const postBody = { space_id: id, author, content: text(d.content), mentions: strings(d.mentions) }
+  if (actor) {
+    const preview = await guardMessage(actor.id, postBody)
+    if (preview) return json(preview)
+    // Membership may have changed while Core evaluated the message.
+    if (JSON.stringify(db.get("space/" + id)) !== JSON.stringify(s)) return forbidden()
+  } else if (d.dry_run) return missing()
+  const message = { ...postBody, id: crypto.randomUUID(), created_at: now }
   append(db, prefix, message)
   save()
   return json({ message })

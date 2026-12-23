@@ -1,3 +1,5 @@
+import { actionContext, discover, invokeConnector, previewJob, redactJob, submitJob, trustFailure, trustFeatures,
+  trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { help } from "./help.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
@@ -29,6 +31,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 
 export { API_VERSION }
 const capabilities = {
+  invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
   in_app_docs: true,
   help_assistant: true,
   ...contract.capabilities,
@@ -72,8 +75,12 @@ interface Turn {
   hop: number
   job?: string
   deadline?: number
+  dispatching?: boolean
+  pending?: PendingJob
+  redact?: boolean
 }
 interface Work extends TurnOptions {
+  guard?: ActionContext
   context?: Context
   thread: string
   turns: Turn[]
@@ -162,7 +169,7 @@ export class App {
     return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
   }
 
-  // One HTTP request per alarm. Persist the job ID between polls and across evictions.
+  // Process one turn per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
     if (this.maintenance || this.engine?.safeMode) return this.schedule(Date.now() + 60_000)
     this.active++
@@ -230,13 +237,14 @@ class Workspace {
 
   settings(saved: Settings) {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
+    const pinned = !this.env.FOREMAN_URL && !this.env.FOREMAN_API_TOKEN && this.env.CORE_URL && this.env.CORE_API_TOKEN
     return {
       ...defaults,
       ...saved,
       vibe_url: this.env.VIBE_URL || saved.vibe_url || "",
       vibe_token: this.env.VIBE_API_TOKEN || token || "",
-      foreman_url: this.env.FOREMAN_URL || saved.foreman_url,
-      foreman_token: this.env.FOREMAN_API_TOKEN || saved.foreman_token,
+      foreman_url: pinned ? this.env.CORE_URL! : this.env.FOREMAN_URL || saved.foreman_url,
+      foreman_token: pinned ? this.env.CORE_API_TOKEN! : this.env.FOREMAN_API_TOKEN || saved.foreman_token,
       push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
     }
   }
@@ -514,7 +522,8 @@ class Workspace {
     const d = await req.json<Record<string, unknown>>().catch(() => null)
     check(d && typeof d === "object" && !Array.isArray(d))
     if (route === "POST /api/health/recover") {
-      const result = await client.recover(field(d.worker_id, true))
+      const result = await client.recover(field(d.worker_id, true), actionContext(req, d), d.dry_run === true,
+        d.approval_id === undefined ? undefined : field(d.approval_id, true))
       return result.ok ? json(result) : fail("Worker recovery unavailable", 503)
     }
     if (route === "POST /api/storage/objects") {
@@ -569,7 +578,8 @@ class Workspace {
         const remote = await core?.capabilities().catch(() => null)
         // Cores without discovery still count as connected when their state route answers.
         const connected = !!remote || (!!core && (await foreman(s, "/api/state").then(() => true, () => false)))
-        return reply({ service: "bots", capabilities, core_connected: connected, core: remote ?? null })
+        const trust_guardrails = trustFeatures(remote)
+        return reply({ service: "bots", capabilities: { ...capabilities, trust_guardrails }, core_connected: connected, core: remote ?? null })
       }
 
       const bots = team?.bots ?? starters().bots
@@ -596,12 +606,16 @@ class Workspace {
         case "POST control":
           return reply({ session: await browsers.control(core, id, parseController(d.controller)) })
         case "POST action":
-          return reply(await browsers.act(core, id, parseController(d.actor ?? "ai"), parseAction(d)))
+          return reply(await browsers.act(core, id, parseController(d.actor ?? "ai"), parseAction(d),
+            core && !id.startsWith("local-") && await discover(s)
+              ? { ...actionContext(req, d), risk_tier: "high_risk", approval_id: d.approval_id } : undefined))
         case "GET stream":
           return reply(await browsers.stream(core, id))
       }
       throw notFound()
     } catch (e) {
+      const failure = trustFailure(e)
+      if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.foreman_token, true)
       const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
       const error = { code, message: errorText(e, s.foreman_token) }
       return json({ ok: false, api_version: API_VERSION, error }, { status })
@@ -633,7 +647,18 @@ class Workspace {
         const team = this.team()
         return await this.resilience(req, pathname, team)
       }
-      if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db)
+      const connector = pathname.match(/^\/api\/connectors\/custom\/([^/]+)\/invoke$/)
+      if (pathname.startsWith("/api/trust/") || pathname.startsWith("/api/vcs/") || connector) {
+        const team = this.db.get<Team>("team")
+        const settings = this.settings(team?.settings ?? defaults)
+        if (connector && method === "POST") {
+          const d = await req.json<Raw>()
+          check((team?.bots ?? starters().bots).some(b => b.id === d?.bot_id), en.invalid)
+          return json(await invokeConnector(settings, connector[1], d, actionContext(req, d)), { headers: { "Cache-Control": "no-store" } })
+        }
+        if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db, settings, team?.bots ?? starters().bots)
+        return await trustRoute(req, settings, lang)
+      }
       const match = pathname.match(
         /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|core|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
@@ -671,10 +696,10 @@ class Workspace {
       const team = this.team()
       const { bots, rooms, settings } = team
       const { user, workspace } = this.context
+      const s = this.settings(settings)
       if (route === "projects" || route === "spaces" ||
           (route === "vibe" && (id === "activity" || (id === "projects" && fileId === "activity"))))
-        return await collaborate(this.shared, this.context, bots, this.env.VIBE_URL, req, match, d)
-      const s = this.settings(settings)
+        return await collaborate(this.shared, this.context, bots, this.env.VIBE_URL, req, match, d, s)
       const vibe = new VibeBridgeClient(this.db, s)
       const result = (data: object) => json({ ok: true, api_version: API_VERSION, ...data })
       if (route === "storage" && !sub) {
@@ -781,8 +806,8 @@ class Workspace {
               vibe_token_locked: !!this.env.VIBE_API_TOKEN,
               has_token: !!foreman_token,
               has_push_webhook: !!push_webhook_url,
-              url_locked: !!this.env.FOREMAN_URL,
-              token_locked: !!this.env.FOREMAN_API_TOKEN,
+              url_locked: !!(this.env.CORE_URL && this.env.CORE_API_TOKEN || this.env.FOREMAN_URL),
+              token_locked: !!(this.env.CORE_URL && this.env.CORE_API_TOKEN || this.env.FOREMAN_API_TOKEN),
             },
           })
         }
@@ -942,6 +967,17 @@ class Workspace {
         const model = modelName(d.model ?? d.model_override)
         const requested = modelName(d.voice_model)
         const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
+        const guard = actionContext(req, d, "worker")
+        if (d.dry_run === true) {
+          const history = this.messages(id, parent ? 78 : 79, parent?.id)
+          history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString() })
+          const prompt = formatSystemContextPrompt(context(this.db).entries, text)
+          const previews = await Promise.all(targets.map(async target => {
+            const body = payload(await this.hydrate(target), bots, history, { model, voice, parent }, vibe.linked(id), prompt)
+            return { ...await previewJob(s, target.id, body, guard), bot_id: target.id }
+          }))
+          return result({ previews })
+        }
         const msg = this.add(id, text, "user", "You", 0, undefined, {
           parent_id: parent?.id,
           meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
@@ -956,6 +992,7 @@ class Workspace {
           }
         }
         const work: Work = {
+          guard,
           context: this.context,
           thread: id,
           turns: targets.map((b) => ({ bot: b.id, hop: 0 })),
@@ -1094,6 +1131,8 @@ class Workspace {
       this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
+      const failure = trustFailure(e)
+      if (failure) return trustResponse(failure, lang, this.settings(this.db.get<Team>("team")?.settings ?? defaults).foreman_token)
       return json({ ok: false, api_version: API_VERSION, error: localize(errorText(e), lang) }, { status: 400 })
     }
   }
@@ -1120,16 +1159,33 @@ class Workspace {
       if (!turn.job) {
         const history = this.messages(thread, parent ? 79 : 80, parent?.id)
         const prompt = formatSystemContextPrompt(context(this.db).entries, history.at(-1)?.text)
-        const body = payload(await this.hydrate(bot), team.bots, history, work, vibe.linked(thread), prompt)
-        const result = await foreman(s, s.foreman_submit_path, body)
-        const job = result.task_ids?.[0]
-        check(typeof job === "string" && /^[\w.-]+$/.test(job), en.noTask)
-        turn.job = job
-        turn.deadline = Date.now() + s.poll_timeout_s * 1000
+        const body = turn.pending?.body ?? payload(await this.hydrate(bot), team.bots, history, work, vibe.linked(thread), prompt)
+        // An alarm can be redelivered after Core accepted the job but before we saved its ID.
+        check(!turn.dispatching, en.trust_uncertain)
+        const submission = await submitJob(s, bot.id, body, () => {
+          turn.dispatching = true
+          this.db.put(key, work)
+        }, turn.pending, work.guard)
+        delete turn.dispatching
+        if (submission.pending) {
+          if (!turn.pending) {
+            notice = "human_needed"
+            this.add(thread, en.trust_approval_required, "system", "System", turn.hop, undefined, scope)
+          }
+          turn.pending = submission.pending
+        } else {
+          const job = submission.result.task_ids?.[0]
+          check(typeof job === "string" && job && job !== "." && job !== "..", en.noTask)
+          delete turn.pending
+          turn.redact = submission.redact
+          turn.job = job
+          turn.deadline = Date.now() + s.poll_timeout_s * 1000
+        }
       } else {
         const remaining = turn.deadline! - Date.now()
         check(remaining > 0, en.timedOut)
-        const result = await foreman(s, "/api/jobs/" + turn.job, undefined, Math.min(remaining, 15000))
+        const raw = await foreman(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
+        const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob(s, raw) : raw
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         const question = result.status === "needs_human" ? result.human_question : undefined
         const report = question ? null : answer(result)
@@ -1174,10 +1230,11 @@ class Workspace {
     } catch (e) {
       notice ??= "worker_health"
       turns.shift()
-      this.add(thread, errorText(e, s.foreman_token), "system", "System", turn.hop, undefined, scope)
+      this.add(thread, errorText(trustFailure(e) ?? e, s.foreman_token), "system", "System", turn.hop, undefined, scope)
     }
     if (turns.length) {
-      work.due = turns[0] === turn ? Math.min(Date.now() + 2000, turn.deadline!) : Date.now()
+      work.due = Date.now()
+      if (turns[0] === turn) work.due = turn.pending ? work.due + 10000 : Math.min(work.due + 2000, turn.deadline!)
       this.db.put(key, work)
     } else this.db.delete(key)
     return async () => {

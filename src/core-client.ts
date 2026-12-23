@@ -57,7 +57,7 @@ export interface NewSession {
 }
 export interface CoreCapabilities {
   api_version: string | null
-  capabilities: Record<string, boolean>
+  capabilities: Record<string, unknown>
 }
 export type Raw = Record<string, any>
 
@@ -112,6 +112,7 @@ export function coreClient(s: Settings) {
   // Accepts enveloped { ok, api_version, data } and flat responses.
   async function call(path: string, body?: object, method?: string): Promise<Raw> {
     const raw = await foreman<Raw | null>(s, path, body, 15000, method).catch((e) => {
+      if (e instanceof ForemanError && (e.body as Raw | null)?.api_version === "v1") throw e
       throw coreError(e)
     })
     if (raw?.ok === false)
@@ -144,8 +145,8 @@ export function coreClient(s: Settings) {
     },
     setController: async (id: string, controller: Controller) =>
       one(await call(root + "/" + id + "/control", { controller })),
-    async act(id: string, actor: Controller, input: BrowserAction): Promise<ActionResult> {
-      const raw = await call(root + "/" + id + "/action", { actor, ...input })
+    async act(id: string, actor: Controller, input: BrowserAction, guard?: Raw): Promise<ActionResult> {
+      const raw = await call(root + "/" + id + "/action", { actor, ...input, ...guard })
       const result = raw.result ?? null
       return {
         session: raw.session ? session(raw.session) : await getSession(id),

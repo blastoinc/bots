@@ -4,13 +4,13 @@ import { parseArgs } from "node:util"
 export function options(args, env = {}) {
   const { values } = parseArgs({ args, options: {
     "dry-run": { type: "boolean" }, overwrite: { type: "boolean" },
-    "foreman-path": { type: "string" }, "foreman-url": { type: "string" }, "foreman-token": { type: "string" },
+    "core-path": { type: "string" }, "foreman-path": { type: "string" }, "foreman-url": { type: "string" }, "foreman-token": { type: "string" },
   } })
   const url = values["foreman-url"] || env.FOREMAN_URL
   const token = values["foreman-token"] || env.FOREMAN_API_TOKEN
-  if (!!url !== !!token) throw Error("Provide both FOREMAN_URL and FOREMAN_API_TOKEN.")
+  if (!!url !== !!token) throw Error("Provide both the Blasto Core URL and token.")
   if (url && !/^https:\/\//i.test(url)) throw Error("Use an HTTPS Blasto Core URL.")
-  return { url, token, path: values["foreman-path"], dry: values["dry-run"], overwrite: values.overwrite }
+  return { url, token, path: values["core-path"] || values["foreman-path"], dry: values["dry-run"], overwrite: values.overwrite }
 }
 
 export const generateToken = () => randomBytes(32).toString("hex")

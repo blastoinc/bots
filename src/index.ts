@@ -1,10 +1,11 @@
+import type { SignupConfig } from "./signup.ts"
 import { DurableObject } from "cloudflare:workers"
 import { App, type Config } from "./app.ts"
 import { MigrationEngine } from "./migrations.ts"
 import { runtime } from "./runtime.ts"
 import type { LicenseConfig } from "./licensing.ts"
 
-interface Env extends Config, LicenseConfig {
+interface Env extends Config, LicenseConfig, SignupConfig {
   BOTS: DurableObjectNamespace<BotsDO>
 }
 

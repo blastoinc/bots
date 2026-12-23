@@ -29,7 +29,7 @@ Flutter bots-mobile ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blas
 Flutter vibe-mobile ↔ Blasto Vibe (vibe.blasto.dev)
 ```
 
-Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database you choose. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is fine for many cases. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names and up to 80 messages. Choose a trusted backend.
+Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database you choose. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is fine for many cases. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names, recent messages and a summary of older ones. Choose a trusted backend.
 
 Blasto Vibe is a companion service. Configure its connection to the intended Core project and Bots workspace in the companion deployment where supported. The walkthrough checks the supplied Core and Vibe URLs for valid configuration. This Worker has no shared identity, automatic conversation sync or Vibe provisioning protocol.
 

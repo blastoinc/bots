@@ -45,7 +45,8 @@ the installation.
   storage at `/data`, a private secret store and a TLS reverse proxy preserving
   Host. Set `PUBLIC_URL` to the external HTTPS origin. Probe `GET /healthz`
   for process liveness. SIGTERM and SIGINT drain requests and alarm work.
-  Native requests are buffered with a 32 MiB limit.
+  Native requests are buffered with a 36 MiB limit, enough for a 25 MB file
+  sent as base64. Allow the same size in the reverse proxy.
 - For a private local install set `BLASTO_LOCAL_MODE=true` and open
   http://127.0.0.1:8080. Only localhost, its subdomains, 127.0.0.1 and
   [::1] allow HTTP cookies and loopback CORS. Keep the listener private.

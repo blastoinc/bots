@@ -30,6 +30,8 @@ When a bot asks a question, use its reply controls or send a normal chat message
 
 ## Deploy to Cloudflare
 
+This section is for Blasto maintainers working from a checkout. Customers install the compiled packages with the [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) or the [licensed Docker image](docs/self-hosting.md#run-one-instance).
+
 Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run:
 
 ```sh
@@ -81,7 +83,7 @@ Protected API requests without valid credentials return JSON with HTTP 401. Brow
 
 ## Local development
 
-Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm install -g wrangler@4` if needed.
+For Blasto maintainers. Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm install -g wrangler@4` if needed.
 
 ```sh
 npm ci
@@ -105,7 +107,7 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 
 ## Configuration and deployment
 
-For a manual deployment, run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
+For a manual deployment from a checkout, maintainers run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
 Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
@@ -269,7 +271,7 @@ Every installation offers the same two standard choices. **Hyperdrive with MySQL
 | D1 | `d1` | `DB` | Nothing else |
 | Built-in storage | `durable_object` | None | Nothing else |
 
-The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) is meant to offer the first two choices and do the rest, so users never handle a database address or key. To do it by hand, create the database, add its binding to `wrangler.jsonc` and deploy with one command:
+The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) is meant to offer the first two choices and do the rest, so users never handle a database address or key. Maintainers can do it by hand from a checkout. Create the database, add its binding to `wrangler.jsonc` and deploy with one command:
 
 ```sh
 DATABASE_URL='mysql://user:password@host:3306/bots' npm run deploy:cloudflare -- --database hyperdrive

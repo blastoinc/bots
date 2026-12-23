@@ -13,7 +13,7 @@ When the installer asks where to keep your data, choose one of these:
 
 If you are unsure, keep the recommended choice. You can switch later. Afterwards, open your Bots address, enter your invite code and create the owner account. Setup does not ask about the database again. It does ask which AI provider and model your bots should use, but never for that provider's key.
 
-The installer is still in development. Until it is available, ask the person who manages your hosting to follow the manual steps below. They are also the reference for [what the installer sets](#what-the-installer-sets).
+The installer is still in development. Until it is available, ask the person who manages your hosting to run the licensed Docker image as described in [Self-hosting](self-hosting.md#run-one-instance). See also [what the installer sets](#what-the-installer-sets).
 
 ## 1. Understand what runs where
 
@@ -35,6 +35,8 @@ Blasto Vibe is a companion service. Configure its connection to the intended Cor
 
 ## 2. Try a local workspace
 
+This section is for Blasto maintainers. Customers use the [Blasto stack installer](#install-without-technical-knowledge) or the [licensed Docker image](self-hosting.md#run-one-instance) and need no checkout.
+
 Install Node 22 and Wrangler 4. From the root of the `blastoinc/bots` checkout run
 
 ```sh
@@ -46,7 +48,7 @@ Before starting Wrangler, remove the two placeholder backend variables from the 
 
 ## 3. Deploy the Worker and database
 
-This section is for administrators who deploy by hand.
+The commands in this section are for Blasto maintainers who deploy from a checkout. Customers use the compiled packages. Step 4 applies to every installation.
 
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
@@ -79,7 +81,7 @@ Open **#setup**. If the deployment does not set a database, choose one first. Hy
 
 Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. Send a short DM to confirm a real model can answer.
 
-The deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
+For maintainers, the deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
 
 ## 5. Enable Cloudflare Email Sending
 

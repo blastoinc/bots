@@ -3,29 +3,26 @@
 ## Provision the installation
 
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use
-deployment secrets for the same license settings. Set `BLASTO_LICENSE_KEY`
-and `LICENSE_ED25519_PUBLIC_KEY` (raw 32-byte public key in base64url).
-Obtain the key and signed `LICENSE_MANIFEST` from Blasto Inc. Keep the
-signing key outside the installation. A missing or invalid authorization
-locks Setup too. Keep access private until the first owner has signed in.
+deployment secrets for the same license settings. Set `BLASTO_LICENSE_KEY` to the
+HMAC-SHA256 license key issued by Blasto Admin. Set `LICENSE_ED25519_PUBLIC_KEY`
+to Admin's Ed25519 public key encoded as base64url SPKI DER. Optionally set
+`LICENSE_TENANT_ID` to restrict the installation to one tenant. Missing or
+invalid authorization locks Setup too. Keep access private until the first
+owner has signed in.
 
-The manifest format is unpadded base64url JSON, a dot and the base64url
-Ed25519 signature over the encoded JSON segment. The signed fields are
-`product` ("bots"), `license_sha256` (lowercase hex digest of the UTF-8
-license key), `status` ("active") and `expires_at` (UTC timestamp).
-Replace a provisioned manifest when it expires.
-
-Bots posts the key as `license_key`, product and a fresh nonce to
-`ADMIN_PUBLIC_URL` (default https://admin.blasto.dev) at
-`/api/licenses/verify`. A v1 response must confirm active, valid status
-alongside the provisioned manifest. Admin can alternatively return a fresh
-`manifest` signed with the matching nonce in its payload. Confirm signing
-support and set `LICENSE_RENEW_URL` to your HTTPS renewal portal before rollout. The default opens Blasto Admin.
+Bots posts `license_key` and the optional `tenant_id` to
+`/api/v1/licenses/checkin` on `ADMIN_PUBLIC_URL` (default https://admin.blasto.dev).
+Admin returns `signed` with a base64url JSON payload and a base64url Ed25519
+signature separated by a dot. Bots verifies the signature over the encoded
+payload text. The signed products must include `bots` or `*`. A null
+`expires_at` permits a non-expiring license. Set `LICENSE_RENEW_URL` to
+override the signed HTTPS renewal link. The fallback opens Blasto Admin.
 
 Requests and scheduled work check approval before execution. Idle installations
 check hourly. Network failures and 5xx responses allow previously approved
 installations up to `LICENSE_OFFLINE_GRACE_HOURS` (default 72, zero disables)
-within both expiration dates. A denial clears approval. API requests receive
+after the last approval, capped by license expiry and the signed
+`nextCheckInAt` plus `offlineGraceHours`. A denial clears approval. API requests receive
 402 with `LICENSE_SUSPENDED`, `suspended_unpaid` and `renewUrl`. Renew and
 reload. Queued work retries within a minute. Jobs already accepted by an
 external Blasto Core instance remain under its control. No customer records

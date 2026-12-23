@@ -18,7 +18,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       const lang = requestLanguage(req, db)
       let renewUrl = "https://admin.blasto.dev/"
       try {
-        const target = new URL(env.LICENSE_RENEW_URL || license.admin)
+        const target = new URL(env.LICENSE_RENEW_URL || license.renewUrl || license.admin)
         if (target.protocol === "https:" && !target.username && !target.password) renewUrl = target.href
       } catch { /* invalid configuration */ }
       const headers = { "Cache-Control": "no-store" }

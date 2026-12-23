@@ -98,7 +98,7 @@
   "invariants": [
     {
       "id": "installation-license",
-      "rule": "All runtimes require Ed25519 authorization and Admin approval. Only prior approval permits grace (default 72 hours, capped by expiry). Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
+      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). HTTP 402 clears approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
       "severity": "must"
     },
     {

@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { register, isBuiltin } from "node:module"
-import { generateKeyPairSync, sign, createHash } from "node:crypto"
+import { generateKeyPairSync, sign } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
@@ -74,26 +74,65 @@ test("SMTP handles multiline greeting and DATA", async t => {
 })
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-const pub = publicKey.export({ format: "jwk" }).x
-function manifest(status = "active", nonce) {
-  const body = Buffer.from(JSON.stringify({ product: "bots", status, nonce,
-    license_sha256: createHash("sha256").update("key").digest("hex"),
-    expires_at: new Date(Date.now() + 7 * 86400000).toISOString() })).toString("base64url")
-  return body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
+const pub = publicKey.export({ format: "der", type: "spki" }).toString("base64url")
+const date = offset => new Date(Date.now() + offset).toISOString()
+function manifest(fields = {}) {
+  const claims = {
+    issuedAt: date(-1000), nextCheckInAt: date(86400000), expires_at: date(7 * 86400000),
+    license_id: "lic", tenant_id: "tenant", plan: "pro", entitlements: { products: ["bots"] },
+    access: "active", state: "active", offlineGraceHours: 72, renewUrl: "https://admin.blasto.dev/renew",
+    ...fields,
+  }
+  const body = Buffer.from(JSON.stringify(claims)).toString("base64url")
+  const signed = body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
+  return { ...claims, signed }
 }
-const env = { BLASTO_LOCAL_MODE: "true", BLASTO_LICENSE_KEY: "key", LICENSE_ED25519_PUBLIC_KEY: pub,
-  LICENSE_MANIFEST: manifest() }
+function checkin(state = "active") {
+  const ok = state === "active"
+  return Response.json({ ok, api_version: "1", ...(!ok && { code: "LICENSE_SUSPENDED" }),
+    ...manifest({ state, access: ok ? "active" : "suspended_unpaid" }) }, { status: ok ? 200 : 402 })
+}
+const env = { BLASTO_LOCAL_MODE: "true", BLASTO_LICENSE_KEY: "key", LICENSE_ED25519_PUBLIC_KEY: pub }
 function memory() {
   const db = new Map()
   db.put = db.set
   return db
 }
+test("Admin check-in verifies signed claims and tenant before granting access", async t => {
+  let data = manifest()
+  let request
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    request = [url, init.method, JSON.parse(init.body)]
+    return Response.json({ ok: true, api_version: "1", ...data })
+  })
+  const service = runtime({}, memory(), { ...env, LICENSE_TENANT_ID: "tenant" }, async () => {})
+  const page = () => service.fetch(new Request("http://localhost/"))
+  assert.equal((await page()).status, 200)
+  assert.deepEqual(request, ["https://admin.blasto.dev/api/v1/licenses/checkin", "POST",
+    { license_key: "key", tenant_id: "tenant" }])
+  data = manifest({ expires_at: null, entitlements: { products: ["*"] } })
+  assert.equal((await page()).status, 200)
+  data = manifest({ nextCheckInAt: date(-1000), state: "grace" })
+  assert.equal((await page()).status, 200)
+  for (const fields of [
+    { expires_at: date(-1000) }, { issuedAt: date(60000) }, { state: "revoked" },
+    { nextCheckInAt: date(-72 * 3600000) }, { tenant_id: "other" },
+    { entitlements: { products: ["core"] } }, { access: "suspended_unpaid" },
+  ]) {
+    data = manifest(fields)
+    assert.equal((await page()).status, 402)
+  }
+  data = manifest()
+  data.signed = data.signed.replace(/\.(.)/, (_, c) => c === "A" ? ".B" : ".A")
+  assert.equal((await page()).status, 402)
+})
+
 test("signed approval, bounded grace, denial, paused work and renewal", async t => {
-  assert.equal(await verifyManifest("A" + manifest(), pub), null)
+  assert.equal(await verifyManifest("A" + manifest().signed, pub), null)
   let status = "active"
-  t.mock.method(globalThis, "fetch", async (_, init) => {
+  t.mock.method(globalThis, "fetch", async () => {
     if (status === "offline") throw Error()
-    return Response.json({ manifest: manifest(status, JSON.parse(init.body).nonce) })
+    return checkin(status)
   })
   const db = memory()
   db.put("team", "preserved")
@@ -105,7 +144,7 @@ test("signed approval, bounded grace, denial, paused work and renewal", async t 
   assert.equal((await page()).status, 200)
   db.get("license/installation").at -= 72 * 3600000
   assert.equal((await page()).status, 402)
-  for (status of ["unpaid", "revoked", "expired"]) {
+  for (status of ["suspended_unpaid", "revoked", "expired"]) {
     await service.alarm()
     assert.equal(runs, 0)
     assert.equal((await page()).status, 402)
@@ -117,7 +156,7 @@ test("signed approval, bounded grace, denial, paused work and renewal", async t 
 })
 
 test("local cookie exception requires both the flag and loopback", async t => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ valid: true, status: "active" }))
+  t.mock.method(globalThis, "fetch", async () => checkin())
   for (const host of ["localhost", "app.localhost", "127.0.0.1", "[::1]", "localhost.example"]) {
     for (const enabled of [true, false]) {
       const service = runtime({}, memory(), { ...env, BLASTO_LOCAL_MODE: String(enabled) }, async () => {})
@@ -146,7 +185,7 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
   let status = "active"
   t.mock.method(globalThis, "fetch", async () => {
     if (status === "offline") throw Error()
-    return Response.json({ valid: status === "active", status })
+    return checkin(status)
   })
   const service = runtime({}, memory(), env, async () => {})
   const request = (origin, method = "GET") => service.fetch(new Request("http://localhost/", {
@@ -156,7 +195,10 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
   assert.equal((await request(origin, "OPTIONS")).headers.get("Access-Control-Allow-Origin"), origin)
   assert.equal((await request("https://localhost.example", "OPTIONS")).status, 403)
   assert.equal((await request(origin)).status, 200)
-  status = "unpaid"
+  status = "suspended_unpaid"
+  const denial = await service.fetch(new Request("http://localhost/api/setup"))
+  assert.equal(denial.status, 402)
+  assert.equal((await denial.json()).renewUrl, "https://admin.blasto.dev/renew")
   const locked = await request(origin)
   assert.equal(locked.status, 402)
   assert.match(await locked.text(), /Renueve su licencia/)

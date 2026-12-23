@@ -1,4 +1,5 @@
 import { App, type Config } from "./app.ts"
+import { Database } from "./database.ts"
 import { MigrationEngine } from "./migrations.ts"
 import { runtime, cookieValues } from "./runtime.ts"
 import { builtin, storage, type Settings } from "./adapters/storage.ts"
@@ -23,18 +24,24 @@ interface Outgoing {
 }
 
 export async function start(env: Settings) {
+  if (env.DATABASE_PROVIDER)
+    throw Error("DATABASE_PROVIDER selects a Worker binding. On Node, set STORAGE_BACKEND=mysql and DATABASE_URL")
   const { createServer } = await builtin("http")
   const process = (await builtin("process")).default
   const config: Config & LicenseConfig = {
     ...env, ...await objects(env), EMAIL: email(env),
   }
   const store = await storage(env)
-  const db = store.kv
-  const engine = store.migrations && new MigrationEngine(store.migrations)
-  await engine?.boot()
+  const database = store.mysql && new Database(store.kv, {}, async at => {
+    const next = store.kv.get<number>("native/alarm")
+    if (next === undefined || next > at) await schedule(at)
+  }, store.mysql)
+  const db = database?.kv ?? store.kv
+  const engine = store.migrations && new MigrationEngine({ ...store.migrations, kv: db })
   let timer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<void> | undefined
   let stopping = false
+  await engine?.boot()
   async function schedule(at: number): Promise<void> {
     db.put("native/alarm", at)
     if (timer !== undefined) clearTimeout(timer)
@@ -48,8 +55,8 @@ export async function start(env: Settings) {
       })
     }, Math.max(0, Math.min(2147483647, at - Date.now())))
   }
-  const app = new App(db, config, schedule, engine)
-  const service = runtime(app, db, config, schedule)
+  const app = new App(db, config, schedule, engine, database)
+  const service = runtime(app, db, config, schedule, database)
   await schedule(db.get<number>("native/alarm") ?? Date.now())
   const server = createServer(async (incoming: Incoming, outgoing: Outgoing) => {
     try {
@@ -108,7 +115,7 @@ export async function start(env: Settings) {
     if (stopping) return
     stopping = true
     if (timer !== undefined) clearTimeout(timer)
-    server.close(async () => { await running; store.close() })
+    server.close(async () => { await running; await database?.flush(); store.close() })
   }
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)

@@ -24,8 +24,8 @@ jobs:
       - run: npx tsc --noEmit
       - name: Unit tests including i18n parity, locale-aware dates, D1 and MySQL
         run: npm test
-      - name: Worker bundle (dry run, nothing is deployed)
-        run: npx --yes wrangler@4 deploy --dry-run
+      - name: Compiled-only packages (Worker dry run, nothing is deployed)
+        run: node scripts/verify-compiled.mjs
       - name: D1 and Hyperdrive bindings in the Workers runtime
         run: node --test test/worker/run.mjs
       - name: Docker image with MySQL

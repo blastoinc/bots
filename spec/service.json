@@ -117,6 +117,11 @@
       "severity": "must"
     },
     {
+      "id": "compiled-only-distribution",
+      "rule": "Customer packages (Cloudflare Worker and Docker image) contain only bundled, minified output, never raw source, TypeScript or source maps. CI enforces this with scripts/verify-compiled.mjs.",
+      "severity": "must"
+    },
+    {
       "id": "trust-guardrails",
       "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential without identity overrides. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
       "severity": "must"

@@ -54,6 +54,10 @@ Keep BlastoSpec v5 discovery flags `invite_only_signup` and `waitlist_enabled` s
 
 Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual.
 
+## Core sign-in
+
+`src/core-sso.ts` replaces the local owner account only when `CORE_SSO_URL` is set. Leave standalone sign-in unchanged. Confirm access with Core introspection at sign-in and at most every 15 seconds, and refuse requests while Core is unavailable. Set `X-Blasto-User-Id` in the gate for everyone except Core owners and API key holders. Never accept local owner credentials while Core sign-in is on. Never log tokens, passwords or `CORE_SSO_CLIENT_SECRET`.
+
 ## Core safety
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.

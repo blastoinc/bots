@@ -298,9 +298,9 @@ window.onunhandledrejection=e=>{
   errorTimer=setTimeout(()=>out.textContent='',5000)
 }
 $('logout').onclick=async()=>{
-  await api('logout','POST')
+  const {logout_url}=await api('logout','POST')
   helpCenter.identify(null)
-  location.replace('/')
+  location.replace(logout_url||'/')
 }
 async function api(path,method='GET',data){
   // The browser sets the multipart boundary for uploads.
@@ -1340,7 +1340,12 @@ async function security(){
   $('security').classList.add('selected')
   $('log').innerHTML='<div class="stack" style="max-width:480px"></div>'
   const root=$('log').firstChild
+  if(s.sso_enabled){
+    root.innerHTML='<p>'+t('ssoManaged')+'</p>'
+    if(!s.installation_owner)return
+  }
   function section(name,title,fields,enabled){
+    if(s.sso_enabled)return
     const form=document.createElement('form')
     form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">'+t('save')+'</button>'+
       (enabled?'<button type="button">'+t('disable')+'</button>':'')+'<small></small></div><hr>'
@@ -1854,6 +1859,31 @@ document.getElementById('login').onsubmit=async e=>{
     const data=await res.json()
     document.getElementById('notice').textContent=data.message||data.error
   }
+}
+</script></html>`
+}
+
+/** Sign-in through Blasto Core. message explains a refusal and leave is where to switch accounts. */
+export function ssoPage(lang: Language, message = "", leave = "") {
+  const t = translator(lang)
+  return `<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
+<style>
+:root{color-scheme:light dark}
+body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
+select,.primary{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
+.primary{background:#ad4828;color:white;text-decoration:none}
+</style>
+${switcher(lang)}
+<h1>Blasto Bots</h1>
+<h2>${t("login")}</h2>
+${message && `<p role="alert">${message}</p>`}
+<a class="primary" href="/api/auth/sso/login">${t("ssoSignIn")}</a>
+${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}
+<script>
+document.getElementById('language').onchange=e=>{
+  document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
+  location.replace('/')
 }
 </script></html>`
 }

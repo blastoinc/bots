@@ -1,7 +1,12 @@
 import { signup, type SignupConfig } from "./signup.ts"
-import { requestLanguage } from "./i18n/languages.ts"
-import { translator } from "./i18n/messages.ts"
+import { requestLanguage, type Language } from "./i18n/languages.ts"
+import { translator, type Key } from "./i18n/messages.ts"
 import { api_version } from "./system-context.ts"
+import {
+  canWrite, handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
+  sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, validateSession, type SsoConfig,
+} from "./core-sso.ts"
+import { principal } from "./sharing.ts"
 import { address, send, type EmailConfig } from "./email.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
@@ -18,10 +23,10 @@ interface Owner {
 }
 const encoder = new TextEncoder()
 const hex = (data: ArrayBuffer) => Array.from(new Uint8Array(data), b => b.toString(16).padStart(2, "0")).join("")
-const random = (size = 32) => hex(crypto.getRandomValues(new Uint8Array(size)).buffer)
-const digest = async (value: string) => hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)))
+export const random = (size = 32) => hex(crypto.getRandomValues(new Uint8Array(size)).buffer)
+export const digest = async (value: string) => hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)))
 
-function equal(a: string, b: string) {
+export function equal(a: string, b: string) {
   let diff = a.length ^ b.length
   for (let i = 0; i < b.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return diff === 0
@@ -35,8 +40,8 @@ async function derive(password: string, { salt, iterations }: Pick<Owner, "salt"
 const sessionName = "__Host-team"
 const stateName = "__Host-github"
 const lifetime = 30 * 86400
-function cookie(name: string, value = "", age = 0) {
-  return name + "=" + value + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=" + age
+export function cookie(name: string, value = "", age = 0, secure = true) {
+  return name + "=" + value + "; HttpOnly;" + (secure ? " Secure;" : "") + " SameSite=Lax; Path=/; Max-Age=" + age
 }
 async function sign(owner: Owner, value: string) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(owner.signingKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
@@ -54,7 +59,7 @@ async function validSession(db: SyncKvStorage, owner: Owner, token: string) {
     && equal(signature, await sign(owner, id + "." + expires)) && !db.get<Revoked>("revoked")?.[id]
 }
 
-const noStore = { "Cache-Control": "no-store" }
+export const noStore = { "Cache-Control": "no-store" }
 const fail = (error: string, status = 400) => Response.json({ error }, { status, headers: noStore })
 const ok = (data: object = {}, setCookie?: string) => Response.json(data, {
   headers: setCookie ? { ...noStore, "Set-Cookie": setCookie } : noStore,
@@ -140,15 +145,81 @@ async function saveOwner(admin: ReturnType<typeof signup>, t: ReturnType<typeof 
   return ok({}, await session(next))
 }
 
-export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | undefined> {
+async function newKey(db: SyncKvStorage) {
+  const key = random()
+  db.put("apiKey", await digest(key))
+  return ok({ key })
+}
+
+type Denied = (code: "forbidden" | "unauthorized", status: number, message?: Key) => Response
+
+/** Replaces the local owner account while CORE_SSO_URL is set. Returns the request to serve for other Core users. */
+async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env: SsoConfig, lang: Language,
+  read: (name: string) => string, denied: Denied): Promise<Response | Request | undefined> {
+  const { origin, pathname: path } = new URL(req.url)
+  const t = translator(lang)
+  const { method } = req
+  const get = method === "GET", post = method === "POST"
+  if (get && path === ssoPath + "login") return startLogin(req, env)
+  if (get && path === ssoPath + "callback") return handleCallback(req, db, env, http)
+  if (post && path === ssoPath + "backchannel-logout") return handleBackchannelLogout(req, db, env, http)
+  if (post && path === "/api/login") {
+    const d = await req.json<Record<string, unknown> | null>().catch(() => null)
+    const token = await passwordLogin(d?.username, d?.password, db, env, http)
+    return ok({ ok: true, token }, sessionCookie(origin, token))
+  }
+  if (post && /^\/api\/(setup|auth\/(forgot-password|reset-password|verify-email\/\w+))$/.test(path))
+    return fail(t("ssoManaged"), 409)
+
+  const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
+  const token = bearer ?? read(coreSessionName(origin))
+  if (post && path === "/api/logout")
+    return ok(await revokeAndLogout(db, token, env, origin, http), sessionCookie(origin))
+  // Paired apps keep the installation API key.
+  const keyHash = db.get<string>("apiKey")
+  const apiKey = !!keyHash && !!bearer && equal(await digest(bearer), keyHash)
+  const session = apiKey || !token ? null : await validateSession(db, token, env, http)
+  const user = session && publicUser(session)
+  if (get && path === "/api/auth/session") return ok({
+    authenticated: apiKey || !!user, setup_required: false, sso_enabled: true, sso_login_url: ssoPath + "login",
+    ...(user && { user }),
+  })
+  if (get && path === "/") return apiKey || session ? page(html(lang), lang) : signInPage(req, db, env)
+  if (!apiKey && !session) return denied("unauthorized", 401)
+
+  const installation_owner = apiKey || session?.core_role === "owner"
+  if (get && path === "/api/security")
+    return ok({ sso_enabled: true, installation_owner, ...user, ...(installation_owner && { apiKey: !!keyHash }) })
+  if (path.startsWith("/api/security/")) {
+    if (!installation_owner) return denied("forbidden", 403)
+    if (path !== "/api/security/apiKey") return fail(t("ssoManaged"), 409)
+    if (post) return newKey(db)
+    if (method !== "DELETE") return fail(t("method"), 405)
+    db.delete("apiKey")
+    return ok()
+  }
+  if (session && !["GET", "HEAD"].includes(method) && path !== "/api/help/ask" && !canWrite(session))
+    return denied("forbidden", 403, "ssoReadOnly")
+  if (installation_owner || !session) return
+  // Everyone else works in their own tenant, whatever user ID the client sent. Core IDs never contain a plus sign.
+  const headers = new Headers(req.headers)
+  headers.set("X-Blasto-User-Id", (session.sub === principal(db) ? "core+" : "") + session.sub)
+  return new Request(req, { headers })
+}
+
+const page = (body: string, language: Language) => new Response(body, {
+  headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
+})
+
+export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig & SsoConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | Request | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
   const t = translator(lang)
   const method = req.method
-  const denied = (code: "forbidden" | "unauthorized", status: number) =>
+  const denied: Denied = (code, status, message = code) =>
     /^\/api\/(context\/system|worksheets)(\/|$)/.test(path)
-      ? Response.json({ ok: false, api_version, error: { code, message: t(code) } }, { status, headers: noStore })
-      : fail(t(code), status)
+      ? Response.json({ ok: false, api_version, error: { code, message: t(message) } }, { status, headers: noStore })
+      : fail(t(message), status)
   const get = method === "GET"
   const post = method === "POST"
   const admin = signup(env, http, lang)
@@ -156,6 +227,14 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     return admin.waitlist(req)
   if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
+  if (env.CORE_SSO_URL) {
+    try {
+      return await coreGate(req, db, http, env, lang, read, denied)
+    } catch (error) {
+      if (!(error instanceof SsoError)) throw error
+      return get && (path === "/" || path === ssoPath + "login") ? signInPage(req, db, env, error) : fail(t(error.key), error.status)
+    }
+  }
   const owner = db.get<Owner>("owner")
   const github = db.get<Github>("github")
   const access = db.get<Access>("access")
@@ -218,10 +297,10 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     || (access && jwt && await verifyAccess(access, jwt, http)))
   if (get && path === "/") {
     const language = authorized ? lang : requestLanguage(req, db, true)
-    return new Response(authorized ? html(language) : loginPage(!owner, !!github, language), {
-      headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
-    })
+    return page(authorized ? html(language) : loginPage(!owner, !!github, language), language)
   }
+  if (get && path === "/api/auth/session")
+    return ok({ authenticated: !!authorized, setup_required: !owner, sso_enabled: false, sso_login_url: null })
   if (!authorized || !owner) return denied("unauthorized", 401)
   if (post && path === "/api/auth/verify-email/request") {
     if (!owner.email) return fail(t("saveEmail"))
@@ -251,11 +330,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     db.delete(provider)
     return ok()
   }
-  if (post && provider === "apiKey") {
-    const key = random()
-    db.put(provider, await digest(key))
-    return ok({ key })
-  }
+  if (post && provider === "apiKey") return newKey(db)
   if (method !== "PUT") return fail(t("method"), 405)
   const d = await body()
   if (provider === "github") {

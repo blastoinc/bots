@@ -108,12 +108,38 @@ Mark mobile pairing in **Setup Walkthrough** after checking the device. Older cl
 
 Local sessions expire after 30 days. GitHub and Cloudflare Access can also authenticate the owner as described in the [README](../README.md). If locked out, select **Forgot Password**, enter the verified address, then paste the code into **Reset Password** with a new password. A successful reset invalidates local sessions. Rotate a compromised API key separately and review external identity sessions.
 
+### Sign in with Blasto Core
+
+One Core account can open Blasto Bots and every other Blasto app. Register a client for the app `bots` in Core with these addresses:
+
+- Redirect: `https://BOTS_HOST/api/auth/sso/callback`
+- After sign-out: `https://BOTS_HOST/`
+- Back-channel logout: `https://BOTS_HOST/api/auth/sso/backchannel-logout`
+
+Then configure Blasto Bots:
+
+| Setting | Value |
+| --- | --- |
+| `CORE_SSO_URL` | HTTPS address of Core, equal to its token issuer. Setting it turns Core sign-in on. |
+| `CORE_SSO_CLIENT_ID` | Client ID in Core. Default `bots`. |
+| `CORE_SSO_CLIENT_SECRET` | Client secret. On Workers store it with `npx wrangler secret put CORE_SSO_CLIENT_SECRET`. |
+| `CORE` | Optional Worker service binding to Core for server calls. |
+
+- **Access.** Core owners act as the installation owner and see its existing workspace. Everyone else with a Blasto Bots role has a separate workspace. A viewer can read and use Help. Changes need the permission `bots:chat`, `bots:manage` or `bots:admin`.
+- **Timing.** A changed role or ended session takes effect within 15 seconds. Sign-out in Core reaches Blasto Bots immediately, and **Sign out** here ends the Core session too. If Core is unavailable, requests return 503 and sessions resume when it is back.
+- **Local credentials.** Owner password, GitHub and Cloudflare Access sign-in are off. The API key for paired apps keeps full installation access, whatever the Core role of the person using it. Revoke it under **Security** if you do not need it.
+- **Older apps.** `POST /api/login` accepts a Core username and password. Accounts that need two-factor authentication must sign in from a browser.
+- **Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. If there was never one, the first visitor with a valid invite code creates it.
+
 ## API quick reference
 
 Use JSON with the same origin for browser writes. Unless marked public, these operations require owner authentication.
 
 | Method and path | Body or result |
 | --- | --- |
+| GET /api/auth/session | Public sign-in status, `sso_enabled` and `sso_login_url` |
+| GET /api/auth/sso/login | Public, redirects to Blasto Core |
+| POST /api/auth/sso/backchannel-logout | Signed `logout_token` from Blasto Core |
 | GET /api/setup/walkthrough | Six steps, `api_version`, `capabilities`, email check and progress |
 | POST /api/setup/walkthrough/progress | Optional booleans `dismissed` and `mobile` |
 | POST /api/auth/forgot-password | Public `email`, generic success, five requests per workspace per 15 minutes |

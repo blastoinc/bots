@@ -10,6 +10,11 @@ CORE_API_TOKEN="replace-with-your-blasto-core-token"
 # Optional companion service addresses
 # VIBE_URL="https://vibe.blasto.dev"
 
+# Optional Blasto Core sign-in. Replaces the local owner account while CORE_SSO_URL is set.
+# CORE_SSO_URL="https://core.example.com"
+# CORE_SSO_CLIENT_ID="bots"
+# CORE_SSO_CLIENT_SECRET=""
+
 # Optional database. Leave unset to choose in Setup: hyperdrive (recommended) | d1 | durable_object
 # DATABASE_PROVIDER="hyperdrive"
 # Local MySQL for the HYPERDRIVE binding

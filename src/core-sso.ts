@@ -1,0 +1,298 @@
+// Optional sign-in through Blasto Core. Active only when CORE_SSO_URL is set.
+import { cookie, digest, equal, noStore, random } from "./auth.ts"
+import { requestLanguage } from "./i18n/languages.ts"
+import { translator, type Key } from "./i18n/messages.ts"
+import { decode, parse } from "./providers.ts"
+import { ssoPage } from "./ui.ts"
+
+export interface SsoConfig {
+  CORE_SSO_URL?: string
+  CORE_SSO_CLIENT_ID?: string
+  CORE_SSO_CLIENT_SECRET?: string
+  CORE?: Fetcher
+}
+export interface CoreUser {
+  sub: string
+  username: string | null
+  email: string | null
+  core_role: string | null
+  role: string | null
+  permissions: string[]
+}
+interface Session extends CoreUser {
+  core_sid: string
+  until: number
+  checked_at: number
+}
+type Data = Record<string, unknown>
+type Jwk = JsonWebKey & { kid?: string }
+
+/** Carries a catalog key, so the gate can localize it. */
+export class SsoError extends Error {
+  constructor(public key: Key, public status: number) { super(key) }
+}
+
+export const ssoPath = "/api/auth/sso/"
+export const sessionPrefix = "sso_session:"
+const revokedPrefix = "revoked_sid:"
+const logoutEvent = "http://schemas.openid.net/event/backchannel-logout"
+const lifetime = 30 * 86400
+const recheckAfter = 15000
+
+const text = (value: unknown) => typeof value === "string" && value && value.length <= 256 ? value : null
+const clientId = (env: SsoConfig) => env.CORE_SSO_CLIENT_ID || "bots"
+const secure = (origin: string) => origin.startsWith("https:")
+export const sessionName = (origin: string) => secure(origin) ? "__Host-team" : "blasto_bots"
+export const sessionCookie = (origin: string, token = "") =>
+  cookie(sessionName(origin), token, token ? lifetime : 0, secure(origin))
+const stateName = (origin: string) => secure(origin) ? "__Host-blasto-sso-state" : "blasto_sso_state"
+const stateCookie = (origin: string, value = "") => cookie(stateName(origin), value, value ? 300 : 0, secure(origin))
+
+function coreUrl(env: SsoConfig) {
+  try {
+    const url = new URL(env.CORE_SSO_URL!.trim())
+    if (url.protocol === "https:" || /^http:\/\/(?:127\.0\.0\.1|([a-z0-9-]+\.)*localhost)(?::|$)/.test(url.origin))
+      return (url.origin + url.pathname).replace(/\/+$/, "")
+  } catch { /* A bad setting must not fall back to local sign-in. */ }
+  throw new SsoError("ssoUnavailable", 503)
+}
+const logoutUrl = (env: SsoConfig, origin: string) =>
+  coreUrl(env) + "/logout?post_logout_redirect_uri=" + encodeURIComponent(origin + "/")
+
+/** Passing fields makes an authenticated form POST. */
+async function call(env: SsoConfig, http: typeof fetch, path: string, fields?: Record<string, string>) {
+  const url = coreUrl(env) + path
+  const init: RequestInit<RequestInitCfProperties> = { redirect: "manual", signal: AbortSignal.timeout(8000) }
+  if (fields) {
+    const body = new URLSearchParams({ client_id: clientId(env), ...fields })
+    if (env.CORE_SSO_CLIENT_SECRET) body.set("client_secret", env.CORE_SSO_CLIENT_SECRET)
+    init.method = "POST"
+    init.body = body
+  }
+  try {
+    const response = await (env.CORE ? env.CORE.fetch(new Request(url, init)) : http(url, init))
+    const data: Data = await response.json<Data | null>().catch(() => null) ?? {}
+    return { ok: response.ok, status: response.status, data }
+  } catch {
+    throw new SsoError("ssoUnavailable", 503)
+  }
+}
+
+let jwks: { url: string; keys: Jwk[]; at: number } | undefined
+async function signingKey(env: SsoConfig, http: typeof fetch, kid: unknown) {
+  const url = coreUrl(env)
+  const find = () => jwks?.url === url ? jwks.keys.find(key => key.kid === kid && key.kty === "RSA") : undefined
+  const age = jwks?.url === url ? Date.now() - jwks.at : Infinity
+  // An unknown key may be new. The pause keeps forged tokens from flooding Core.
+  if (age > 600000 || (!find() && age > 10000)) {
+    const { ok, data } = await call(env, http, "/.well-known/jwks.json")
+    if (!ok || !Array.isArray(data.keys)) throw new SsoError("ssoUnavailable", 503)
+    jwks = { url, keys: data.keys, at: Date.now() }
+  }
+  return find()
+}
+
+async function verifyToken(env: SsoConfig, http: typeof fetch, value: unknown, typ: "JWT" | "logout+jwt"): Promise<Data> {
+  const invalid = () => new SsoError("ssoFailed", 400)
+  try {
+    const parts = String(value).split(".")
+    const header: Data = parse(parts[0]), claims: Data = parse(parts[1])
+    const now = Date.now() / 1000
+    if (parts.length !== 3 || header.alg !== "RS256" || header.typ !== typ || "crit" in header
+      || claims.iss !== coreUrl(env) || ![claims.aud].flat().includes(clientId(env))
+      || typeof claims.exp !== "number" || claims.exp <= now - 30
+      || typeof claims.iat !== "number" || claims.iat > now + 30) throw invalid()
+    const jwk = await signingKey(env, http, header.kid)
+    if (!jwk) throw invalid()
+    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }
+    const key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"])
+    if (!await crypto.subtle.verify(algorithm, key, decode(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1])))
+      throw invalid()
+    return claims
+  } catch (error) {
+    throw error instanceof SsoError ? error : invalid()
+  }
+}
+
+/** Who a Core session ID or access token belongs to, or null once it has ended. */
+async function introspect(env: SsoConfig, http: typeof fetch, token: string) {
+  const { ok, data } = await call(env, http, "/introspect", { token, app: "bots" })
+  if (!ok || typeof data.active !== "boolean") throw new SsoError("ssoUnavailable", 503)
+  const sub = text(data.sub)
+  // The subject becomes a tenant ID.
+  if (!data.active || !sub || !/^[\w.@-]{1,120}$/.test(sub)) return null
+  const user: CoreUser = {
+    sub, username: text(data.username), email: text(data.email),
+    core_role: text(data.core_role), role: text(data.app_role),
+    permissions: Array.isArray(data.permissions) ? data.permissions.filter(p => typeof p === "string") : [],
+  }
+  return { user, sid: text(data.sid), exp: typeof data.exp === "number" ? data.exp * 1000 : 0 }
+}
+const allowed = ({ core_role, role, permissions }: CoreUser) =>
+  core_role === "owner" || (!!role && role !== "none") || permissions.some(p => p.startsWith("bots:"))
+export const canWrite = ({ core_role, permissions }: CoreUser) =>
+  core_role === "owner" || permissions.some(p => ["bots:chat", "bots:manage", "bots:admin"].includes(p))
+export const publicUser = ({ sub, username, email, role, permissions }: CoreUser) =>
+  ({ sub, username, email, role, permissions })
+
+const revoked = (db: SyncKvStorage, sid: string) => db.get(revokedPrefix + sid) !== undefined
+
+/** Saves a local session, unless Core ended its session while Bots was waiting. */
+async function save(db: SyncKvStorage, token: string, core_sid: string, user: CoreUser, until: number) {
+  const key = sessionPrefix + await digest(token)
+  if (revoked(db, core_sid)) return null
+  const now = Date.now()
+  for (const prefix of [sessionPrefix, revokedPrefix])
+    for (const [old, value] of Array.from(db.list<{ until: number }>({ prefix }))) if (value.until <= now) db.delete(old)
+  const session: Session = { core_sid, ...user, until, checked_at: now }
+  db.put(key, session)
+  return session
+}
+function endSessions(db: SyncKvStorage, sid: string) {
+  for (const [key, session] of Array.from(db.list<Session>({ prefix: sessionPrefix })))
+    if (session.core_sid === sid) db.delete(key)
+}
+
+async function exchange(env: SsoConfig, http: typeof fetch, fields: Record<string, string>, refused: Key) {
+  const { ok, status, data } = await call(env, http, "/token", fields)
+  if (ok) return data
+  if (status === 429) throw new SsoError("retryLater", 429)
+  if (data.error === "mfa_required") throw new SsoError("ssoMfa", 403)
+  if (status === 403 || data.error === "access_denied") throw new SsoError("ssoDenied", 403)
+  if (status >= 500 || ["invalid_client", "unauthorized_client", "unsupported_grant_type"].includes(String(data.error)))
+    throw new SsoError("ssoUnavailable", 503)
+  throw new SsoError(refused, 401)
+}
+/** Starts a local session tied to the Core session behind these tokens. */
+async function signIn(tokens: Data, db: SyncKvStorage, env: SsoConfig, http: typeof fetch, nonce?: string) {
+  const claims = await verifyToken(env, http, tokens.id_token, "JWT")
+  const sid = text(claims.sid)
+  if (!sid || (nonce !== undefined && claims.nonce !== nonce)) throw new SsoError("ssoFailed", 400)
+  const found = await introspect(env, http, sid)
+  if (!found || !allowed(found.user)) throw new SsoError("ssoDenied", 403)
+  if (found.user.sub !== claims.sub) throw new SsoError("ssoFailed", 400)
+  const token = random()
+  if (!await save(db, token, sid, found.user, Date.now() + lifetime * 1000)) throw new SsoError("ssoFailed", 401)
+  return token
+}
+
+export async function startLogin(request: Request, env: SsoConfig) {
+  const { origin } = new URL(request.url)
+  const state = random(), nonce = random(), verifier = random()
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
+  const params = new URLSearchParams({
+    response_type: "code", client_id: clientId(env), redirect_uri: origin + ssoPath + "callback",
+    scope: "openid profile email", state, nonce, code_challenge_method: "S256",
+    code_challenge: btoa(String.fromCharCode(...new Uint8Array(hash)))
+      .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""),
+  })
+  return new Response(null, { status: 302, headers: {
+    ...noStore, Location: coreUrl(env) + "/authorize?" + params,
+    "Set-Cookie": stateCookie(origin, [state, nonce, verifier].join(".")),
+  } })
+}
+
+export async function handleCallback(request: Request, db: SyncKvStorage, env: SsoConfig, http = fetch) {
+  const { origin, searchParams } = new URL(request.url)
+  let response: Response
+  try {
+    const saved = request.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(stateName(origin) + "="))
+    const [state, nonce, verifier] = saved?.slice(stateName(origin).length + 1).split(".") ?? []
+    if (!state || !nonce || !verifier || !equal(searchParams.get("state") ?? "", state)) throw new SsoError("ssoExpired", 400)
+    const error = searchParams.get("error"), code = searchParams.get("code")
+    if (error) throw new SsoError(error === "access_denied" ? "ssoDenied" : "ssoFailed", 403)
+    if (!code) throw new SsoError("ssoFailed", 400)
+    const tokens = await exchange(env, http, {
+      grant_type: "authorization_code", code, redirect_uri: origin + ssoPath + "callback", code_verifier: verifier,
+    }, "ssoFailed")
+    const token = await signIn(tokens, db, env, http, nonce)
+    response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } })
+    response.headers.append("Set-Cookie", sessionCookie(origin, token))
+  } catch (error) {
+    if (!(error instanceof SsoError)) throw error
+    response = signInPage(request, db, env, error)
+  }
+  response.headers.append("Set-Cookie", stateCookie(origin))
+  return response
+}
+
+/** The sign-in page, with the reason when Core refused. */
+export function signInPage(request: Request, db: SyncKvStorage, env: SsoConfig, error?: SsoError) {
+  const language = requestLanguage(request, db, true)
+  // Core would sign the same account in again, so offer to leave it.
+  const leave = error?.key === "ssoDenied" ? logoutUrl(env, new URL(request.url).origin) : undefined
+  return new Response(ssoPage(language, error && translator(language)(error.key), leave), {
+    status: error?.status ?? 200,
+    headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
+  })
+}
+
+/** Keeps username and password sign-in working for older apps. */
+export async function passwordLogin(username: unknown, password: unknown, db: SyncKvStorage, env: SsoConfig, http = fetch) {
+  if (!text(username) || typeof password !== "string" || !password || password.length > 1024)
+    throw new SsoError("incorrect", 401)
+  const tokens = await exchange(env, http, {
+    grant_type: "password", username: String(username).trim(), password, scope: "openid profile email",
+  }, "incorrect")
+  return signIn(tokens, db, env, http)
+}
+
+// Only a token that claims this Core as its issuer is worth asking Core about.
+function fromCore(token: string, env: SsoConfig) {
+  try {
+    return token.split(".").length === 3 && parse(token.split(".")[1]).iss === coreUrl(env)
+  } catch (error) {
+    if (error instanceof SsoError) throw error
+    return false
+  }
+}
+
+/** Accepts a local session token or a Core access token. Confirms it with Core at most every 15 seconds. */
+export async function validateSession(db: SyncKvStorage, token: string, env: SsoConfig, http = fetch): Promise<Session | null> {
+  const key = sessionPrefix + await digest(token)
+  const session = db.get<Session>(key)
+  if (!session) {
+    if (!fromCore(token, env)) return null
+    const found = await introspect(env, http, token)
+    if (!found?.sid || found.exp <= Date.now() || !allowed(found.user)) return null
+    return save(db, token, found.sid, found.user, found.exp)
+  }
+  const end = () => { db.delete(key); return null }
+  if (session.until <= Date.now() || revoked(db, session.core_sid)) return end()
+  if (Date.now() - session.checked_at < recheckAfter) return session
+  // An outage throws and keeps the session, so nobody gets in and nobody is signed out.
+  const found = await introspect(env, http, session.core_sid)
+  // Another request may have signed out in the meantime.
+  if (!db.get(key)) return null
+  if (!found || found.user.sub !== session.sub || !allowed(found.user) || revoked(db, session.core_sid)) return end()
+  const next: Session = { ...session, ...found.user, checked_at: Date.now() }
+  db.put(key, next)
+  return next
+}
+
+export async function handleBackchannelLogout(request: Request, db: SyncKvStorage, env: SsoConfig, http = fetch) {
+  const raw = await request.text()
+  let token: unknown
+  if (raw.length <= 65536) try {
+    token = request.headers.get("Content-Type")?.startsWith("application/json")
+      ? JSON.parse(raw)?.logout_token : new URLSearchParams(raw).get("logout_token")
+  } catch { /* Rejected below. */ }
+  const { sid: value, events, nonce } = await verifyToken(env, http, token, "logout+jwt")
+  const sid = text(value)
+  if (!sid || nonce !== undefined || !events || typeof events !== "object" || !(logoutEvent in events))
+    throw new SsoError("ssoFailed", 400)
+  // Every local session of this Core session has expired by then.
+  db.put(revokedPrefix + sid, { until: Date.now() + lifetime * 1000 })
+  endSessions(db, sid)
+  return Response.json({ ok: true }, { headers: noStore })
+}
+
+export async function revokeAndLogout(db: SyncKvStorage, token: string, env: SsoConfig, origin: string, http = fetch) {
+  const session = token ? db.get<Session>(sessionPrefix + await digest(token)) : undefined
+  if (session) {
+    endSessions(db, session.core_sid)
+    // Best effort. The browser also ends the Core session at logout_url.
+    await call(env, http, "/revoke", { token: session.core_sid }).catch(() => {})
+  }
+  return { ok: true, logout_url: logoutUrl(env, origin) }
+}

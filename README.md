@@ -70,6 +70,8 @@ For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wran
 
 ## Sign in and manage security
 
+With `CORE_SSO_URL` set, people sign in with Blasto Core and their Core role decides what they can do. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core). The rest of this section describes the local owner account.
+
 Open **Security** in the sidebar. All sign-in methods grant full owner access.
 
 - **Owner** changes the username or password after checking the current password. Credentials use salted PBKDF2-SHA256. Saving signs out other browser sessions. Signed session cookies expire after 30 days. **Sign out** revokes the current cookie.

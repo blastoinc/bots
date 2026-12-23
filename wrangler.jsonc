@@ -15,14 +15,17 @@
   //   { "binding": "BUCKET", "bucket_name": "bots" }
   // ],
   // Optional VIBE_URL and secret VIBE_API_TOKEN connect a remote Vibe service.
+  // Optional Blasto Core sign-in: set CORE_SSO_URL in "vars" and CORE_SSO_CLIENT_SECRET as a secret.
+  // The CORE service binding below keeps server calls to Core on Cloudflare. See docs/SETUP.md.
   // Database: npm run deploy:cloudflare -- --database hyperdrive (recommended) or --database d1 adds the binding here.
   // Hyperdrive needs a MySQL database. Create its configuration with --caching-disabled.
   // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
   // "d1_databases": [{ "binding": "DB", "database_name": "blasto-bots", "database_id": "<database-id>" }],
   // Set DATABASE_PROVIDER to hyperdrive, d1 or durable_object to choose at deployment instead of in Setup.
   // "vars": { "DATABASE_PROVIDER": "hyperdrive" },
-  // Optional Service Binding for license calls when Blasto Admin runs on the same Cloudflare account.
-  // "services": [{ "binding": "ADMIN", "service": "blasto-admin" }],
+  // Optional Service Bindings when Blasto Admin (license calls) or Blasto Core (sign-in) runs on the same Cloudflare account.
+  // Keep only the bindings you use, in one list.
+  // "services": [{ "binding": "ADMIN", "service": "blasto-admin" }, { "binding": "CORE", "service": "<core-worker-name>" }],
   "compatibility_date": "2026-05-01",
   // The MySQL driver uses Node APIs.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"],

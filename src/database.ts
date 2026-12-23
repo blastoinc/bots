@@ -102,7 +102,9 @@ export class Database {
   }
   private get fresh() {
     return !!this.local.get(restoringKey) ||
-      (this.local.get("owner") === undefined && this.local.get("team") === undefined)
+      (this.local.get("owner") === undefined && this.local.get("team") === undefined &&
+        // With Blasto Core sign-in there may be no local owner.
+        !Array.from(this.local.list({ prefix: "sso_session:", limit: 1 })).length)
   }
 
   get choice(): Choice { return this.state ?? standard("durable_object") }

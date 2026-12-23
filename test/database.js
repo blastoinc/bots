@@ -120,6 +120,8 @@ for (const { name, provider, binding, skip, create, offline } of targets) {
   })
 
   test(name + " outages keep accepted writes and block only an empty installation", { skip }, async t => {
+    // The refused connections below are deliberate. Keep them out of the CI log.
+    t.mock.method(console, "warn", () => {})
     const target = await setup(t)
     const a = await target.start(owned)
     await a.database.select(choice)

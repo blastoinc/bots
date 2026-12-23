@@ -34,8 +34,10 @@ Before starting Wrangler, remove the two placeholder backend variables from the 
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment. No separate database server is needed.
 3. Restrict access to the deployment during registration. Run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
-4. **Claim the owner immediately.** The first successful setup request wins. Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password.
+4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
+
+Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
 
 For optional object storage, provision a private R2, S3 or GCS bucket or an Azure Blob container in the service handling large artifacts. Give that service access only to its tenant's objects, configure its supported storage adapter and test a write and read with a disposable file. Use an R2 binding for a compatible Worker or the service's secret store for external provider credentials. This repository stores text files in SQLite. It has no external storage adapter, so adding a bucket alone leaves the database unchanged.
 
@@ -89,7 +91,7 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 
 ## Troubleshooting
 
-- **Missing code** — Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
-- **401 or wrong workspace** — Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
-- **Provider pending** — Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.
-- **Task stuck** — Check the backend job and worker logs, then review the poll timeout in Settings. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.
+- **Missing code** - Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
+- **401 or wrong workspace** - Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
+- **Provider pending** - Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.
+- **Task stuck** - Check the backend job and worker logs, then review the poll timeout in Settings. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.

@@ -766,7 +766,7 @@ async function watchBrowser(v){
 function drawBrowser(s){
   human=s.controller==='human'
   viewport=s.viewport
-  $('controlStatus').textContent=human?'You have control — AI paused':'AI controlling'
+  $('controlStatus').textContent=human?'You have control - AI paused':'AI controlling'
   $('control').textContent=human?'Hand back to AI':'Take control'
   if(document.activeElement!==$('address'))$('address').value=s.url
   $('frame').hidden=!s.frame
@@ -1263,7 +1263,7 @@ function choices(q,a={}){
   const value=a.value??q.default_value
   const options=q.options||[]
   const selected=v=>value===undefined?options.some(o=>o.value===v&&o.recommended):[].concat(value).includes(v)
-  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' — '+esc(o.description):'')
+  const label=o=>esc(o.label)+(o.recommended?' ★ Recommended':'')+(o.description?' - '+esc(o.description):'')
   let body=input('Answer','value',value)
   if(q.input_type==='select')body='<select name="value" aria-label="Answer"><option value="">Choose…</option>'+
     options.map(o=>'<option value="'+esc(o.value)+'" '+(selected(o.value)?'selected':'')+'>'+label(o)+'</option>').join('')+'</select>'
@@ -1590,13 +1590,21 @@ ${switcher(lang)}
 <h1>Blasto Bots</h1>
 <h2>${setup?t('createOwner'):t('login')}</h2>
 <form id="login" method="post">
+${setup?'<label>'+t('inviteCode')+'<input name="invite_code" required></label>':''}
 <label>${t("username")}<input name="username" autocomplete="username" required></label>
 ${setup?'<label>'+t('recovery')+'<input type="email" name="email" autocomplete="email"></label>':''}
 <label>${t("password")}${setup?t('minimum'):''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
 <button>${setup?t('create'):t('login')}</button>
 </form>
 ${github?`<a href="/auth/github/login">${t("github")}</a>`:''}
-${setup?'': `
+${setup?`
+<details><summary>${t("waitlistPrompt")}</summary>
+<form method="post" data-action="waitlist">
+<label>${t("name")}<input name="name" autocomplete="name" required></label>
+<label>${t("waitlistEmail")}<input name="email" type="email" autocomplete="email" required></label>
+<input type="hidden" name="language" value="${lang}">
+<button>${t("joinWaitlist")}</button>
+</form><a href="https://blasto.dev/#waitlist">blasto.dev/#waitlist</a></details>`: `
 <details><summary>${t("forgot")}</summary>
 <form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label><button>${t("requestCode")}</button></form></details>
 <details><summary>${t("reset")}</summary>
@@ -1613,9 +1621,11 @@ document.getElementById('language').onchange=e=>{
 for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
   e.preventDefault()
   const action=form.dataset.action
-  const res=await fetch('/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+  const res=await fetch(action==='waitlist'?'/api/v1/waitlist':'/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(Object.fromEntries(new FormData(form)))})
-  document.getElementById('notice').textContent=!res.ok?(await res.json()).error:
+  const data=await res.json()
+  document.getElementById('notice').textContent=!res.ok?(data.message||data.error):
+    action==='waitlist'?${JSON.stringify(t('waitlistPending'))}:
     action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
     action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))}
   if(res.ok)form.reset()
@@ -1625,7 +1635,10 @@ document.getElementById('login').onsubmit=async e=>{
   const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
   if(res.ok)location.reload()
-  else document.getElementById('notice').textContent=(await res.json()).error
+  else {
+    const data=await res.json()
+    document.getElementById('notice').textContent=data.message||data.error
+  }
 }
 </script></html>`
 }

@@ -14,6 +14,7 @@ function run(cmd, args, cwd, input = "", allowFailure = false) {
 }
 const wrangler = (cwd, ...args) => run("npx", ["wrangler", ...args], cwd).stdout
 
+// Provision BLASTO_INVITE_SERVICE_SECRET separately on Bots and Admin before owner setup.
 function secrets(cwd) {
   const result = run("npx", ["wrangler", "secret", "list", "--format", "json"], cwd, "", true)
   if (!result.status) return JSON.parse(result.stdout).map(s => s.name)
@@ -78,7 +79,7 @@ async function main() {
     } else url = "existing URL preserved (Cloudflare hides secret values)"
     console.log("Deploying Blasto Bots…")
     const team = deployedUrl(wrangler(".", ...args))
-    console.log("Blasto Bots:", team, "— open immediately to finish owner setup.")
+    console.log("Blasto Bots:", team, "- open immediately to finish owner setup.")
     console.log("Blasto Core:", url)
     console.log("Keep the Blasto Core admin token safe.", file || "")
   } finally { rmSync(temp, { recursive: true, force: true }) }

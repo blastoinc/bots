@@ -45,7 +45,7 @@ base=$(mktemp) && git show origin/main:spec/service.json > "$base" &&
   node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec --against "$base"
 
 # Cross-repo (exit 4 = mismatch), with sibling checkouts of core and vibe
-node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec ../core/spec/service.json ../vibe/spec/service.json --strict-all
+node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec ../core/spec/service.blastospec ../vibe/spec/service.blastospec --strict-all
 ```
 
 ## Internationalization
@@ -74,7 +74,7 @@ Ship customers only bundled, minified output: the Worker bundle and the Docker i
 
 ## Trust & Guardrails
 
-Follow Blasto Core `spec/trust-guardrails.blasto.json` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
+Follow Blasto Core `spec/trust-guardrails.blasto.blastospec` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
 
 ## Invite-only signup
 

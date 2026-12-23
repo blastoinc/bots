@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 5,
+  "revision": 6,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -114,6 +114,21 @@
     {
       "id": "invite-only-signup",
       "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
+      "severity": "must"
+    },
+    {
+      "id": "attachment-safety",
+      "rule": "ATTACHMENT_POLICY in src/attachments.ts is the only source of upload rules and GET /api/attachments/policy returns it. Allow at most 10 files and 50 MB per message and reject empty files. Verify the extension, declared type, size and magic bytes on the server, and never trust the name or Content-Type alone. Reject programs, scripts, active markup and macro files. Extract ZIP, TAR, GZ and TGZ in memory only, within 100 entries, 50 MB, a 100:1 ratio and two nested levels, and hold every extracted file to the same rules. Reject path traversal, links, devices and encrypted entries. Check 7Z, BZ2 and XZ by signature and store them without opening them. Treat all uploaded content as data and serve it with nosniff and a sandbox policy, inline only for raster images.",
+      "severity": "must"
+    },
+    {
+      "id": "attachment-access",
+      "rule": "An uploaded file belongs to one user and workspace. Only its uploader can attach it. Other people can read it only while they can read a shared space where it was posted. Unknown and inaccessible files both return 404. Each record keeps created_at. No retention or automatic deletion applies yet.",
+      "severity": "must"
+    },
+    {
+      "id": "shared-context-budget",
+      "rule": "src/context-budget.ts is the only module that builds prompts from messages, memories and files. Chat, voice, handoff and dry_run turns and GET /api/threads/{id}/context all use it, and clients only display context_usage. The estimated prompt never exceeds the model window minus the reply budget (20 percent, from 4096 to 16384 tokens). Keep recent messages in full and summarize older ones without a model call. Always list files and include only the sections that match the question. Give the worker workspace-scoped references to the originals.",
       "severity": "must"
     },
     {
@@ -319,7 +334,9 @@
         "invite_codes",
         "waitlist",
         "in_app_docs",
-        "help_assistant"
+        "help_assistant",
+        "attachments",
+        "context_budget"
       ],
       "envelope": {
         "success_fields": [
@@ -646,6 +663,53 @@
             }
           },
           "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope. Always report the resolved model, family and speed."
+        },
+        {
+          "method": "GET", "path": "/api/attachments/policy", "auth": "bearer_or_session",
+          "response_fields": {"api_version": {"type": "string"}, "max_attachments_per_message": {"type": "number"}, "max_total_bytes": {"type": "number"}, "max_extracted_text_chars": {"type": "number"}, "max_inline_image_bytes": {"type": "number"}, "categories": {"type": "object", "description": "image, pdf, document, spreadsheet, text, audio, video and archive, each with max_bytes and types (content_type, extensions, aliases)."}, "archive_limits": {"type": "object"}, "inline_content_types": {"type": "array"}, "blocked_extensions": {"type": "array"}, "blocked_content_types": {"type": "array"}},
+          "notes": "Flat JSON. Clients use it for early checks only. The server repeats every check."
+        },
+        {
+          "method": "POST", "path": "/api/attachments", "auth": "bearer_or_session",
+          "request_fields": {"file": {"type": "file", "required": false, "description": "Multipart form data."}, "name": {"type": "string", "required": false, "description": "JSON uploads."}, "content_type": {"type": "string", "required": false}, "data_base64": {"type": "string", "required": false, "description": "JSON uploads."}, "space_id": {"type": "string", "required": false}, "thread_id": {"type": "string", "required": false}},
+          "response_fields": {"attachment": {"type": "object", "description": "id, name, content_type, size_bytes, category, download_url, created_at and optional width, height, duration_s, pages and entry_count."}},
+          "notes": "Send multipart form data with file, or JSON with name, content_type and data_base64. Success is 201. A rejected file returns 400 with a localized error. A space_id where the caller cannot post returns 403."
+        },
+        {
+          "method": "GET", "path": "/api/attachments/{id}", "auth": "bearer_or_session",
+          "response_fields": {},
+          "notes": "Original bytes with Content-Disposition attachment, or inline for safe raster images with ?inline=1."
+        },
+        {
+          "method": "GET", "path": "/api/attachments/{id}/inspect", "auth": "bearer_or_session",
+          "response_fields": {"attachment": {"type": "object"}, "workspace_id": {"type": "string"}, "inspection": {"type": "object", "description": "outline, text, text_truncated, extracted, optional manifest of path, size_bytes and category, and image_data_url for PNG, JPEG, WebP and GIF images up to 4 MB."}}
+        },
+        {
+          "method": "GET", "path": "/api/bots/{id}/files/{fileId}", "auth": "bearer_or_session",
+          "response_fields": {},
+          "notes": "Bot file as a plain text download. Core jobs reference it when the prompt holds only part of the file."
+        },
+        {
+          "method": "GET", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
+          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments."}, "thinking": {"type": "boolean"}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Flat JSON. Optional parent_id query. context_usage is the usage of the last turn and is omitted before the first one."
+        },
+        {
+          "method": "POST", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
+          "request_fields": {"text": {"type": "string", "required": false}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."}, "parent_id": {"type": "string", "required": false}, "model": {"type": "string", "required": false}, "dry_run": {"type": "boolean", "required": false}},
+          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Flat message JSON. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage."
+        },
+        {
+          "method": "GET", "path": "/api/threads/{id}/context", "auth": "bearer_or_session",
+          "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "context_usage": {"type": "object", "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Read-only and flat. Optional model and parent_id queries. A group reports its bot with the highest utilization."
+        },
+        {
+          "method": "POST", "path": "/api/spaces/{id}/messages", "auth": "bearer_or_session",
+          "request_fields": {"content": {"type": "string", "required": false}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Content may be empty when files are attached."}, "mentions": {"type": "array", "required": false}},
+          "response_fields": {"message": {"type": "object", "description": "Includes attachments when files were posted."}},
+          "notes": "People who can read the space can download and inspect its attachments."
         },
         {
           "method": "GET",
@@ -2285,7 +2349,7 @@
           ]
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",

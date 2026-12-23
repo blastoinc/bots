@@ -107,11 +107,37 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 - **Pin** bots and groups to keep them at the top of the sidebar.
 - **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
 
+## Files and context
+
+Attach files with the paperclip or drop them on the composer, in chats and in Shared Spaces. A message can carry up to 10 files and 50 MB. `GET /api/attachments/policy` lists every allowed type and limit.
+
+| Files | Limit | What bots read |
+| --- | --- | --- |
+| Images (PNG, JPEG, WebP, GIF, BMP, AVIF, HEIC) | 10 MB | Dimensions. PNG, JPEG, WebP and GIF up to 4 MB are also sent as images |
+| PDF | 25 MB | Text where the PDF stores it readably. Scans and some embedded fonts have none |
+| Documents, presentations and EPUB | 15 MB | Text and headings |
+| Spreadsheets, CSV and TSV | 15 MB | Sheets and rows |
+| Text, data and source code | 5 MB | Text and outline |
+| Audio and video | 25 MB | Name, size and duration when available |
+| Archives | 25 MB | File list and text for ZIP, TAR, GZ and TGZ. 7Z, BZ2 and XZ are stored unopened |
+
+The server checks the content of each file, not only its name. Programs, scripts, web pages and macro files are blocked, also inside archives. Files stay private to the uploader's workspace unless they are posted in a Shared Space, where everyone who can read the space can download them. There is no automatic deletion yet.
+
+Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps recent messages in full, summarizes older ones from the last 200, and picks the memories and file sections that match the question. Jobs also carry references to the original files so the worker can open them in the same workspace. Select **Context** below the message box to see the estimated use.
+
+| Bots API | Request |
+| --- | --- |
+| POST `/api/attachments` | Multipart `file`, or JSON `name`, `content_type` and `data_base64`. Optional `space_id` or `thread_id` |
+| GET `/api/attachments/:id` | Download. Add `?inline=1` to show an image |
+| GET `/api/attachments/:id/inspect` | Outline, extracted text and archive contents |
+| POST `/api/threads/:id/messages` or `/api/spaces/:id/messages` | Add `attachment_ids`. Text is optional with files |
+| GET `/api/threads/:id/context` | Current `context_usage`. Optional `model` and `parent_id` |
+
 ## Configuration and deployment
 
 For a manual deployment from a checkout, maintainers run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
 ### Push notifications
 

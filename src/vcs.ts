@@ -1,3 +1,6 @@
+import type { Settings } from "./foreman.ts"
+import { actionContext, guardDownstream, type ActionContext } from "./trust.ts"
+
 export const providers = ["github", "bitbucket", "origin"] as const
 export type Provider = typeof providers[number]
 const products = ["core", "vibe", "bots", "blasto"]
@@ -44,7 +47,7 @@ export const detectProvider = (repo: string, provider?: string) => repository(re
 const strategies = new Map([["merge", "merge_commit"], ["squash", "squash"], ["rebase", "rebase_fast_forward"]])
 
 async function execute({ provider, repo }: Repository, env: VcsConfig, baseUrl: string,
-                       method: string, path: string, data: Data) {
+                       method: string, path: string, data: Data, settings: Settings, context: ActionContext) {
   const bb = provider === "bitbucket", origin = provider === "origin"
   const token = bb ? env.BITBUCKET_TOKEN : origin ? env.ORIGIN_TOKEN : env.GITHUB_TOKEN
   const root = bb ? "https://api.bitbucket.org/2.0/repositories/" :
@@ -57,6 +60,11 @@ async function execute({ provider, repo }: Repository, env: VcsConfig, baseUrl: 
   async function call(route: string, body?: Data, verb = method): Promise<any> {
     if (!token) throw Error("Configure " + provider.toUpperCase() + "_TOKEN")
     if (!root.startsWith("https://")) throw Error("Use HTTPS for the Origin API")
+    const action = verb === "GET" ? "connector.read" : path.endsWith("/merge") ? "github.merge"
+      : path.endsWith("/reviews") ? "vcs.review" : "connector.invoke"
+    const preview = await guardDownstream(settings, action, { provider, repo, method: verb, route, body: body ?? {} },
+      data, context)
+    if (preview) return preview
     const response = await fetch(root + repo + "/" + route, {
       method: verb, redirect: "manual", signal: AbortSignal.timeout(15000),
       headers: { Authorization: "Bearer " + token, Accept: "application/json",
@@ -157,7 +165,7 @@ async function execute({ provider, repo }: Repository, env: VcsConfig, baseUrl: 
   throw Error("Invalid VCS operation")
 }
 
-export async function vcsRequest(req: Request, env: VcsConfig, db: SyncKvStorage) {
+export async function vcsRequest(req: Request, env: VcsConfig, db: SyncKvStorage, settings: Settings, bots: { id: string }[]) {
   const url = new URL(req.url), path = url.pathname.slice("/api/vcs/".length)
   const method = req.method
   if (path === "providers" && method === "GET") return Response.json({ ...metadata, providers, products })
@@ -178,5 +186,6 @@ export async function vcsRequest(req: Request, env: VcsConfig, db: SyncKvStorage
   }
   const target = data.repo === undefined ? bindings[product] : repository(data.repo, data.provider, baseUrl)
   if (!target || (data.provider && data.provider !== target.provider)) throw Error("Choose a matching repository or binding")
-  return Response.json(await execute(target, env, baseUrl, method, path, data))
+  if (data.bot_id !== undefined && !bots.some(b => b.id === data.bot_id)) throw Error("Invalid request")
+  return Response.json(await execute(target, env, baseUrl, method, path, data, settings, actionContext(req, data)))
 }

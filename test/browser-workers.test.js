@@ -126,6 +126,7 @@ test("browser sessions proxy to core and keep its errors in the envelope", async
   const session = { id: "s1", bot_id: "chief", url: "https://core.test/", title: "Core", controller: "ai" }
   let failure
   const calls = core(t, ({ route, body }) => {
+    if (route === "GET /api/capabilities") return Response.json({ capabilities: {} })
     if (failure) return failure()
     if (route === "GET /api/browser/sessions") return Response.json({ ok: true, data: { sessions: [session] } })
     if (route === "POST /api/browser/sessions" || route === "GET /api/browser/sessions/s1") return Response.json({ session })

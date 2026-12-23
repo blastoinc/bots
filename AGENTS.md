@@ -8,7 +8,7 @@ TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all cod
 2. **Keep contracts backward compatible.** Preserve every `provides`/`consumes` entry. Add only optional or additive fields with sensible defaults. Never remove or break an endpoint or response shape: un-updated Flutter apps must keep working.
 3. **Update the spec in the same PR** as any API, contract, capability, storage-rule or invariant change, then validate it (below). Endpoints noted `Planned:` do not exist yet; update the note when you ship one.
 4. **Keep mobile in sync.** When features or APIs change, `blastoinc/vibe-app` and `blastoinc/bots-app` must match `blastoinc/vibe` and `blastoinc/bots`.
-5. **Brand as Blasto:** Blasto, Blasto Core, Blasto Vibe, Blasto Bots, Blasto Inc, `blastoinc`, `blasto.dev`. Never personal GitHub handles or legacy foreman branding in user-facing surfaces, UIs, docs, specs or agent guides. Existing code identifiers (`foreman_*`, `FOREMAN_*`) are compatibility surface: do not rename them unasked.
+5. **Brand as Blasto:** Blasto, Blasto Core, Blasto Vibe, Blasto Bots, Blasto Inc, `blastoinc`, `blasto.dev`. Never personal GitHub handles or legacy branding in user-facing surfaces, UIs, docs, specs or agent guides. Existing connection identifiers are compatibility surface: do not rename them unasked.
 6. **Standing rules:**
    - Write clean, minimal code; no bloat or unrequested refactoring.
    - Never commit secrets.
@@ -59,6 +59,10 @@ node "$BLASTO/spec/contracts.mjs" check spec/service.json ../core/spec/service.j
 - Update frozen articles in both locale catalogs with each feature. Keep IDs in `src/help.ts` stable so citations open the same topic across languages.
 - Use the authenticated workspace connection for Blasto Core help. Retrieve only bundled Blasto Bots articles and preserve localized excerpts when AI is unavailable.
 - Keep chat history isolated by user and workspace in sessionStorage. Preserve `#help/docs`, `#help/assistant` and their `?help=` equivalents.
+
+## Trust & Guardrails
+
+Follow Blasto Core `spec/trust-guardrails.blasto.json` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
 
 ## Invite-only signup
 

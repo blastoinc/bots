@@ -3,8 +3,7 @@
   // Optional after running npx wrangler email sending enable blasto.dev and verifying DNS
   // "send_email": [{ "name": "EMAIL" }],
   "main": "src/index.ts",
-  // Configure the owner in the GUI immediately after deployment. FOREMAN_URL pins the backend.
-  // Optional secret FOREMAN_API_TOKEN authenticates outbound calls to Blasto Core.
+  // Configure the owner in the GUI immediately after deployment. CORE_URL and CORE_API_TOKEN pin the backend together.
   // Optional Workers AI phrasing for Setup. Leave commented to use built-in prompts.
   // "ai": { "binding": "AI" },
   // Optional Cloudflare R2 bucket for durable bot icons, attachments, and snapshots.

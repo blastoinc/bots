@@ -1,5 +1,5 @@
-FOREMAN_URL="https://your-blasto-core.example.com"
-FOREMAN_API_TOKEN="replace-with-your-blasto-core-token"
+CORE_URL="https://your-blasto-core.example.com"
+CORE_API_TOKEN="replace-with-your-blasto-core-token"
 
 # Optional Worker sender overrides. Native EMAIL needs no REST API credentials.
 # EMAIL_FROM="bots@blasto.dev"
@@ -8,7 +8,6 @@ FOREMAN_API_TOKEN="replace-with-your-blasto-core-token"
 # Local only! Prints sensitive codes when EMAIL is absent.
 # DEV_OUTBOX="true"
 # Optional companion service addresses
-# CORE_URL="https://core.blasto.dev"
 # VIBE_URL="https://vibe.blasto.dev"
 
 # Optional durable object storage backend: durable_object | r2 | s3 | azure_blob | gcs

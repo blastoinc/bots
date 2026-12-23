@@ -151,10 +151,11 @@ export class Browsers {
     return own.session
   }
 
-  async act(core: Core, id: string, actor: Controller, input: BrowserAction): Promise<ActionResult> {
-    if (actor === "ai" && (await this.get(core, id)).controller === "human") throw paused()
+  async act(core: Core, id: string, actor: Controller, input: BrowserAction, guard?: object): Promise<ActionResult> {
+    const sessionInfo = actor === "ai" || guard ? await this.get(core, id) : undefined
+    if (actor === "ai" && sessionInfo?.controller === "human") throw paused()
     const own = this.local.get(id)
-    if (!own) return this.remote(core, id).act(id, actor, input)
+    if (!own) return this.remote(core, id).act(id, actor, input, guard && { ...guard, bot_id: sessionInfo?.bot_id ?? undefined })
     const { session, history } = own
     if (input.action === "navigate") {
       history.splice(++own.index, Infinity, input.url)

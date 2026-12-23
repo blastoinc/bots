@@ -27,7 +27,7 @@ function setup(config = {}) {
 
 test("frozen Help has matching stable IDs and localized article fields", () => {
   const en = articles("en"), es = articles("es")
-  assert.equal(new Set(en.map(a => a.id)).size, 6)
+  assert.equal(new Set(en.map(a => a.id)).size, 7)
   assert.deepEqual(en.map(a => a.id), es.map(a => a.id))
   for (const [index, article] of en.entries()) {
     for (const key of ["title", "summary", "category", "body", "keywords"]) {

@@ -155,6 +155,7 @@ test("alarm polls real job shape, dispatches handoff, rejects self and unknown, 
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(init.headers.Authorization, "Bearer " + env.FOREMAN_API_TOKEN)
     assert.equal(url.search, "?project=demo")
+    if (url.pathname === "/api/capabilities") return Response.json({ capabilities: {} })
     if (init.method === "POST") {
       assert.equal(url.pathname, "/api/tasks/submit")
       prompts.push(JSON.parse(init.body).prompt)
@@ -763,6 +764,7 @@ test("queued turns keep private credentials and context across reloads", async t
   const { client, reload, step } = setup(env)
   const calls = []
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/api/capabilities") return new Response(null, { status: 404 })
     calls.push([url.host, init.headers.Authorization, JSON.parse(init.body).prompt])
     return Response.json({ task_ids: ["job"] })
   })

@@ -233,7 +233,7 @@ test("invalid worksheet selections leave defaults unchanged", async () => {
 test("room turns retain each bot's question and original text", async t => {
   const { api, alarm, db } = setup({ FOREMAN_URL: "https://core.test" })
   let count = 0
-  t.mock.method(globalThis, "fetch", async (_, init) => init.body
+  t.mock.method(globalThis, "fetch", async (url, init) => url.pathname === "/api/capabilities" ? Response.json({ capabilities: {} }) : init.body
     ? Response.json({ task_ids: ["job"] })
     : Response.json({ status: "needs_human", human_question: { question: "Question " + ++count, input_type: "select",
       options: [{ value: "yes", label: "Yes" }] } }))

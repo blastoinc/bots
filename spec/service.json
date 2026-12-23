@@ -17,11 +17,12 @@
       "Never remove or rename endpoints, fields or capabilities, or change response shapes or types.",
       "New request fields are optional with sensible defaults; new response fields are additive.",
       "Flat JSON responses stay flat. The declared envelope applies only to endpoints returning data:object.",
-      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/foreman/test, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
+      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
       "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior. Keep /api/core/test and core_* settings as aliases for the original connection settings.",
+      "Optional store_id, org_id and surface bind chat turns, connector tasks, shared bot messages, Blasto Vibe activity and source control to the same Core context. For bot source control, supply bot_id and task_id together. Reuse the same task_id and approval_id to retry a reviewed bot message. Optional dry_run on shared bot messages, Blasto Vibe activity, thread message submissions, worker recovery, provider writes and custom connector invocation previews actions without dispatch or local writes. Guarded source control and browser operations accept approval_id on retry. POST /api/connectors/custom/{id}/invoke requires a workspace bot, task_id, action and optional payload and approval_id. Core receives a short-lived lease as bearer.",
       "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
     ]
   },
@@ -96,6 +97,11 @@
     }
   },
   "invariants": [
+    {
+      "id": "trust-guardrails",
+      "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential without identity overrides. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
+      "severity": "must"
+    },
     {
       "id": "bot-icon-contrast-and-storage",
       "rule": "Bot icons and bubble colors keep readable contrast, and icons are stored separately from team records.",
@@ -173,6 +179,98 @@
     }
   ],
   "provides": [
+    {
+      "id": "bots.trust.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["trust_guardrails", "risk_tiers", "approvals", "hard_caps", "audit", "undo", "scoped_leases", "secret_redaction", "kill_switch", "dry_run", "circuit_breakers"],
+      "envelope": {
+        "success_fields": ["ok", "api_version"],
+        "error_fields": ["ok", "api_version", "code", "error"],
+        "content_type": "application/json"
+      },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true, "min_supported_version": "v1" },
+      "endpoints": [
+        {
+          "method": "GET", "path": "/api/trust/approvals", "auth": "bearer_or_session",
+          "request_fields": {"status": {"type": "string"}, "bot": {"type": "string"}, "user": {"type": "string"}, "risk_tier": {"type": "string"}},
+          "response_fields": {"approvals": {"type": "array"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/approvals/{id}/approve", "auth": "bearer_or_session",
+          "request_fields": {"reason": {"type": "string"}, "surface": {"type": "string"}, "spoken_confirmation": {"type": "boolean"}},
+          "response_fields": {"approval": {"type": "object"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/approvals/{id}/deny", "auth": "bearer_or_session",
+          "request_fields": {"reason": {"type": "string"}, "surface": {"type": "string"}},
+          "response_fields": {"approval": {"type": "object"}}
+        },
+        {
+          "method": "GET", "path": "/api/trust/caps", "auth": "bearer_or_session",
+          "response_fields": {"policies": {"type": "array"}}
+        },
+        {
+          "method": "PUT", "path": "/api/trust/caps", "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string"}, "bot_id": {"type": "string"}, "daily": {"type": "object"}, "monthly": {"type": "object"}},
+          "response_fields": {"policy": {"type": "object"}, "audit_id": {"type": "string"}}
+        },
+        {
+          "method": "GET", "path": "/api/trust/usage", "auth": "bearer_or_session",
+          "request_fields": {"bot_id": {"type": "string"}},
+          "response_fields": {"headroom": {"type": "array"}, "alerts": {"type": "array"}, "frozen": {"type": "boolean"}}
+        },
+        {
+          "method": "GET", "path": "/api/trust/audit", "auth": "bearer_or_session",
+          "request_fields": {"actor": {"type": "string"}, "bot": {"type": "string"}, "tenant": {"type": "string"}, "action": {"type": "string"}, "risk_tier": {"type": "string"}, "surface": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}, "q": {"type": "string"}, "limit": {"type": "number"}},
+          "response_fields": {"entries": {"type": "array"}}
+        },
+        {
+          "method": "GET", "path": "/api/trust/audit/export", "auth": "bearer_or_session",
+          "request_fields": {"actor": {"type": "string"}, "bot": {"type": "string"}, "tenant": {"type": "string"}, "action": {"type": "string"}, "risk_tier": {"type": "string"}, "surface": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}, "q": {"type": "string"}, "limit": {"type": "number"}, "format": {"type": "string"}},
+          "response_fields": {"entries": {"type": "array"}},
+          "notes": "CSV returns text/csv with the same filters as JSON."
+        },
+        {
+          "method": "POST", "path": "/api/trust/audit/{id}/undo", "auth": "bearer_or_session",
+          "request_fields": {"reason": {"type": "string"}, "surface": {"type": "string"}},
+          "response_fields": {"undone": {"type": "boolean"}, "audit_id": {"type": "string"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/redact", "auth": "bearer_or_session",
+          "request_fields": {"value": {"type": "json"}},
+          "response_fields": {"value": {"type": "json"}}
+        },
+        {
+          "method": "GET", "path": "/api/trust/kill-switch", "auth": "bearer_or_session",
+          "response_fields": {"paused": {"type": "boolean"}, "stops": {"type": "array"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/kill-switch/pause", "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string"}, "scope_id": {"type": "string"}, "reason": {"type": "string"}, "surface": {"type": "string"}},
+          "response_fields": {"stop": {"type": "object"}, "drained": {"type": "object"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/kill-switch/resume", "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string"}, "scope_id": {"type": "string"}, "reason": {"type": "string"}, "surface": {"type": "string"}},
+          "response_fields": {"resumed": {"type": "boolean"}}
+        },
+        {
+          "method": "GET", "path": "/api/trust/breakers", "auth": "bearer_or_session",
+          "response_fields": {"rules": {"type": "array"}, "alerts": {"type": "array"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/breakers/{id}/reset", "auth": "bearer_or_session",
+          "request_fields": {"reason": {"type": "string"}, "surface": {"type": "string"}},
+          "response_fields": {"rule": {"type": "object"}}
+        },
+        {
+          "method": "POST", "path": "/api/trust/dry-run", "auth": "bearer_or_session",
+          "request_fields": {"action": {"type": "string"}, "payload": {"type": "object"}, "risk_tier": {"type": "string"}, "bot_id": {"type": "string"}, "task_id": {"type": "string"}, "store_id": {"type": "string"}, "org_id": {"type": "string"}, "surface": {"type": "string"}, "usage": {"type": "object"}},
+          "response_fields": {"action": {"type": "string"}, "risk_tier": {"type": "string"}, "decision": {"type": "string"}, "preview": {"type": "json"}, "side_effects": {"type": "array"}, "headroom": {"type": "array"}}
+        }
+      ]
+    },
     {
       "id": "bots.chat.v1",
       "api_version": "v1",
@@ -352,7 +450,7 @@
             "service": { "type": "string" },
             "capabilities": { "type": "object" }
           },
-          "notes": "Flat discovery includes invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true and capabilities.in_app_docs and capabilities.help_assistant, both true. The data envelope remains planned."
+          "notes": "Flat discovery includes invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true, conditionally includes capabilities.trust_guardrails from the authenticated workspace connection, and includes capabilities.in_app_docs and capabilities.help_assistant, both true. The data envelope remains planned."
         },
         {
           "method": "GET",
@@ -690,6 +788,20 @@
         "min_supported_version": "v1"
       },
       "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/connectors/custom/{id}/invoke",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "bot_id": { "type": "string", "required": true },
+            "task_id": { "type": "string", "required": true },
+            "action": { "type": "string", "required": true },
+            "payload": { "type": "object", "required": false },
+            "approval_id": { "type": "string", "required": false },
+            "dry_run": { "type": "boolean", "required": false, "default": false }
+          },
+          "notes": "Returns a redacted Core result or a v1 Decision for dry_run. Requires scoped_leases and secret_redaction."
+        },
         {
           "method": "GET",
           "path": "/api/browser/session",
@@ -2068,6 +2180,37 @@
     }
   ],
   "consumes": [
+    {
+      "service": "core",
+      "interface": "core.trust.v1",
+      "api_version": "v1",
+      "required_capabilities": ["trust_guardrails"],
+      "required_endpoints": [
+        {"method": "GET", "path": "/api/capabilities"},
+        {"method": "GET", "path": "/api/trust/approvals"},
+        {"method": "POST", "path": "/api/trust/approvals/{id}/approve"},
+        {"method": "POST", "path": "/api/trust/approvals/{id}/deny"},
+        {"method": "GET", "path": "/api/trust/caps"},
+        {"method": "PUT", "path": "/api/trust/caps"},
+        {"method": "GET", "path": "/api/trust/usage"},
+        {"method": "GET", "path": "/api/trust/audit"},
+        {"method": "GET", "path": "/api/trust/audit/export"},
+        {"method": "POST", "path": "/api/trust/audit/{id}/undo"},
+        {"method": "POST", "path": "/api/trust/redact"},
+        {"method": "GET", "path": "/api/trust/kill-switch"},
+        {"method": "POST", "path": "/api/trust/kill-switch/pause"},
+        {"method": "POST", "path": "/api/trust/kill-switch/resume"},
+        {"method": "GET", "path": "/api/trust/breakers"},
+        {"method": "POST", "path": "/api/trust/breakers/{id}/reset"},
+        {"method": "POST", "path": "/api/trust/dry-run"},
+        {"method": "POST", "path": "/api/trust/evaluate"},
+        {"method": "POST", "path": "/api/trust/actions/commit"},
+        {"method": "POST", "path": "/api/trust/leases"},
+        {"method": "POST", "path": "/api/trust/leases/verify"},
+        {"method": "POST", "path": "/api/trust/leases/{id}/revoke"}
+      ],
+      "fallback_behavior": "Read GET /api/capabilities on outer version 2026-12-22. Use only advertised v1 flags at /api/trust (risk_tiers, approvals, hard_caps, audit, undo, scoped_leases, secret_redaction, kill_switch, dry_run, circuit_breakers). Preserve legacy behavior without the block. Disable missing controls. Never fall back to unguarded execution on denial or transport failure. Use jobs:submit for chat and connector:invoke for custom connector tasks."
+    },
     {
       "service": "core",
       "interface": "core.jobs.v1",

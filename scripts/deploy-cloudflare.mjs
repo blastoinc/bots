@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
-import { backendAction, deployedUrl, generateToken, options, plan } from "./deploy-helpers.mjs"
+import { backendAction, coreSecrets, deployedUrl, generateToken, options, plan } from "./deploy-helpers.mjs"
 
 function run(cmd, args, cwd, input = "", allowFailure = false) {
-  const { FOREMAN_API_TOKEN, FOREMAN_URL, ...env } = process.env
+  const { CORE_API_TOKEN, CORE_URL, FOREMAN_API_TOKEN, FOREMAN_URL, ...env } = process.env
   const result = spawnSync(cmd, args, { cwd, input, env, encoding: "utf8" })
   if (result.error) throw result.error
   if (result.status && !allowFailure) throw Error(cmd + " " + args.join(" ") + " failed. Check your Wrangler login and project configuration.")
@@ -28,10 +28,9 @@ async function main() {
   const login = run("npx", ["wrangler", "whoami"], ".", "", true)
   if (login.status || !/logged in|authenticated with/i.test(login.stdout) || /not (logged in|authenticated)/i.test(login.stdout))
     throw Error("Sign in to Cloudflare with npx wrangler login and try again.")
-  const names = secrets(".")
-  const wired = ["FOREMAN_URL", "FOREMAN_API_TOKEN"].filter(k => names.includes(k))
-  if (wired.length === 1 && !config.overwrite) throw Error("Partial wiring found. Use --overwrite to replace both secrets.")
-  let action = backendAction(config, wired.length)
+  const wired = coreSecrets(secrets("."))
+  if (wired.url !== wired.token && !config.overwrite) throw Error("Partial wiring found. Use --overwrite to replace both secrets.")
+  let action = backendAction(config, wired.url && wired.token)
   let { url, token } = config
   if (action === "ask") {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
@@ -46,7 +45,7 @@ async function main() {
         const hidden = createInterface({ input: process.stdin, terminal: true })
         process.stdout.write("Blasto Core admin token: ")
         try { token = (await hidden.question("")).trim() } finally { hidden.close(); console.log() }
-        options([], { FOREMAN_URL: url, FOREMAN_API_TOKEN: token })
+        options([], { CORE_URL: url, CORE_API_TOKEN: token })
         if (!token) throw Error("Missing credentials.")
       }
     } finally { rl.close() }
@@ -61,20 +60,20 @@ async function main() {
       const cwd = join(repo, "cloudflare")
       console.log("Installing Blasto Core dependencies…")
       run("npm", ["install"], cwd)
-      if (secrets(cwd).includes("FOREMAN_API_TOKEN") && !config.overwrite)
+      if (coreSecrets(secrets(cwd)).token && !config.overwrite)
         throw Error("Blasto Core already has a token. Supply its URL and token or explicitly use --overwrite.")
       token = generateToken()
       file = resolve(".blasto-bots-deploy" + (config.overwrite ? "-" + Date.now() : "") + ".json")
-      writeFileSync(file, JSON.stringify({ FOREMAN_API_TOKEN: token }), { mode: 0o600, flag: "wx" })
+      writeFileSync(file, JSON.stringify({ CORE_API_TOKEN: token }), { mode: 0o600, flag: "wx" })
       console.log("Saved Blasto Core admin token in", file)
       url = deployedUrl(wrangler(cwd, "deploy"))
-      run("npx", ["wrangler", "secret", "put", "FOREMAN_API_TOKEN"], cwd, token + "\n")
-      writeFileSync(file, JSON.stringify({ FOREMAN_URL: url, FOREMAN_API_TOKEN: token }))
+      run("npx", ["wrangler", "secret", "put", "CORE_API_TOKEN"], cwd, token + "\n")
+      writeFileSync(file, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }))
     }
     const args = ["deploy"]
     if (action !== "preserve") {
       const path = join(temp, "secrets.json")
-      writeFileSync(path, JSON.stringify({ FOREMAN_URL: url, FOREMAN_API_TOKEN: token }), { mode: 0o600 })
+      writeFileSync(path, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }), { mode: 0o600 })
       args.push("--secrets-file", path)
     } else url = "existing URL preserved (Cloudflare hides secret values)"
     console.log("Deploying Blasto Bots…")

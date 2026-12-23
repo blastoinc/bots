@@ -13,7 +13,7 @@ import {
   type Bot, type Room, type Message, type TurnOptions,
   handoff, parseDirectives, payload, pinnedFirst, recipients,
 } from "./team.ts"
-import { defaults, type Settings, foreman, answer } from "./foreman.ts"
+import { defaults, type Settings, callCore, answer } from "./core-connection.ts"
 import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
@@ -99,6 +99,14 @@ function check(ok: unknown, message = en.invalid): asserts ok {
 function field(value: unknown, required = false) {
   check(typeof value === "string" && (!required || value.trim()), en.invalidText)
   return required ? value.trim() : value
+}
+// Old records and clients use the same aliases. An explicit empty value clears a setting.
+function normalizeCoreKeys(fields: Record<string, unknown>) {
+  for (const key of ["url", "token", "project", "submit_path"]) {
+    const current = "core_" + key, legacy = "foreman_" + key
+    if (!(current in fields) && legacy in fields) fields[current] = fields[legacy]
+    delete fields[legacy]
+  }
 }
 function tokenName(value?: string): value is `VIBE_${string}_TOKEN` {
   return !!value && /^VIBE_[A-Z0-9_]+_TOKEN$/.test(value)
@@ -235,16 +243,27 @@ class Workspace {
       .some(([, work]) => (work.context?.prefix ?? "") === this.context.prefix)
   }
 
-  settings(saved: Settings) {
+  private get coreUrl() { return this.env.CORE_URL || this.env.FOREMAN_URL }
+  private get coreToken() { return this.env.CORE_API_TOKEN || this.env.FOREMAN_API_TOKEN }
+
+  private savedTeam(): Team | undefined {
+    const team = this.db.get<Team>("team")
+    if (!team) return
+    const settings = { ...team.settings }
+    normalizeCoreKeys(settings)
+    return { ...team, settings: { ...defaults, ...settings } }
+  }
+
+  settings(saved: Settings = defaults) {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
-    const pinned = !this.env.FOREMAN_URL && !this.env.FOREMAN_API_TOKEN && this.env.CORE_URL && this.env.CORE_API_TOKEN
+    // A URL override alone must not redirect another server's saved credential.
+    const changedUrl = this.coreUrl && saved.core_url && this.coreUrl !== saved.core_url
     return {
-      ...defaults,
       ...saved,
       vibe_url: this.env.VIBE_URL || saved.vibe_url || "",
       vibe_token: this.env.VIBE_API_TOKEN || token || "",
-      foreman_url: pinned ? this.env.CORE_URL! : this.env.FOREMAN_URL || saved.foreman_url,
-      foreman_token: pinned ? this.env.CORE_API_TOKEN! : this.env.FOREMAN_API_TOKEN || saved.foreman_token,
+      core_url: this.coreUrl || saved.core_url,
+      core_token: this.coreToken || (changedUrl ? "" : saved.core_token),
       push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
     }
   }
@@ -412,15 +431,15 @@ class Workspace {
         progress[key] = value
       }
       if (method === "POST") this.db.put("walkthrough", progress)
-      const settings = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
+      const settings = this.settings(this.savedTeam()?.settings)
       let connected = false
-      if (settings.foreman_url && settings.foreman_token) {
+      if (settings.core_url && settings.core_token) {
         try {
-          const result = await foreman<{ config?: { providers?: object } }>(settings, "/api/config", undefined, 5000)
+          const result = await callCore<{ config?: { providers?: object } }>(settings, "/api/config", undefined, 5000)
           connected = !!Object.keys(result.config?.providers ?? {}).length
         } catch { /* Keep setup available while the backend is offline. */ }
       }
-      const core = this.env.CORE_URL, vibe = this.env.VIBE_URL
+      const core = this.coreUrl, vibe = this.env.VIBE_URL
       return json({
         api_version: "1", capabilities: ["setup_walkthrough", "email_preferences", "email_test", "email_verification", "password_reset", "invites"],
         ...progress, configured, tested,
@@ -549,7 +568,7 @@ class Workspace {
 
   private team(): Team {
     // Normalize starter and legacy bots in memory. GETs never write.
-    const team = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+    const team = this.savedTeam() ?? { ...starters(), settings: { ...defaults } }
     for (const bot of team.bots) {
       bot.visibility_scope ??= "workspace"
       bot.workspace_id = this.context.workspace
@@ -565,8 +584,8 @@ class Workspace {
 
   // Responses are { ok, api_version, ...fields } or { ok, api_version, error: { code, message } }.
   private async versioned(req: Request, [, resource, botId, id, sub]: RegExpMatchArray) {
-    const team = this.db.get<Team>("team")
-    const s = this.settings(team?.settings ?? defaults)
+    const team = this.savedTeam()
+    const s = this.settings(team?.settings)
     const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
     try {
       const core = coreClient(s)
@@ -577,7 +596,7 @@ class Workspace {
       if (route === "GET capabilities") {
         const remote = await core?.capabilities().catch(() => null)
         // Cores without discovery still count as connected when their state route answers.
-        const connected = !!remote || (!!core && (await foreman(s, "/api/state").then(() => true, () => false)))
+        const connected = !!remote || (!!core && (await callCore(s, "/api/state").then(() => true, () => false)))
         const trust_guardrails = trustFeatures(remote)
         return reply({ service: "bots", capabilities: { ...capabilities, trust_guardrails }, core_connected: connected, core: remote ?? null })
       }
@@ -615,9 +634,9 @@ class Workspace {
       throw notFound()
     } catch (e) {
       const failure = trustFailure(e)
-      if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.foreman_token, true)
+      if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.core_token, true)
       const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
-      const error = { code, message: errorText(e, s.foreman_token) }
+      const error = { code, message: errorText(e, s.core_token) }
       return json({ ok: false, api_version: API_VERSION, error }, { status })
     }
   }
@@ -649,8 +668,8 @@ class Workspace {
       }
       const connector = pathname.match(/^\/api\/connectors\/custom\/([^/]+)\/invoke$/)
       if (pathname.startsWith("/api/trust/") || pathname.startsWith("/api/vcs/") || connector) {
-        const team = this.db.get<Team>("team")
-        const settings = this.settings(team?.settings ?? defaults)
+        const team = this.savedTeam()
+        const settings = this.settings(team?.settings)
         if (connector && method === "POST") {
           const d = await req.json<Raw>()
           check((team?.bots ?? starters().bots).some(b => b.id === d?.bot_id), en.invalid)
@@ -660,15 +679,11 @@ class Workspace {
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
-        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|core|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
       if (!match) {
-        const s = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
-        if (this.env.CORE_URL) {
-          s.foreman_url = this.env.CORE_URL
-          s.foreman_token = this.env.CORE_API_TOKEN || ""
-        }
+        const s = this.settings(this.savedTeam()?.settings)
         if ((method === "GET" && pathname === "/api/help/docs") || (method === "POST" && pathname === "/api/help/ask"))
           return await help(req, s, lang)
         return await remote(req, this.db, s) ?? missing()
@@ -761,7 +776,7 @@ class Workspace {
         const x = this.db.get<Setup>("onboarding")
         if (!x) return initial(s)
         // A redeploy can supply previously missing credentials.
-        if ((x.step === "url" && s.foreman_url) || (x.step === "token" && s.foreman_token))
+        if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
         return x
       }
@@ -780,7 +795,7 @@ class Workspace {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { foreman_token, vibe_token, push_webhook_url, ...summary } = s
+          const { core_token, vibe_token, push_webhook_url, ...summary } = s
           return json({
             workspace_id: workspace, user_id: user,
             ...metadata,
@@ -798,27 +813,27 @@ class Workspace {
               ...summary,
               preferred_language: this.db.get("preferred_language") ?? null,
               locale: lang,
-              core_url: s.foreman_url,
-              core_project: s.foreman_project,
-              core_submit_path: s.foreman_submit_path,
+              foreman_url: s.core_url,
+              foreman_project: s.core_project,
+              foreman_submit_path: s.core_submit_path,
               has_vibe_token: !!vibe_token,
               vibe_url_locked: !!this.env.VIBE_URL,
               vibe_token_locked: !!this.env.VIBE_API_TOKEN,
-              has_token: !!foreman_token,
+              has_token: !!core_token,
               has_push_webhook: !!push_webhook_url,
-              url_locked: !!(this.env.CORE_URL && this.env.CORE_API_TOKEN || this.env.FOREMAN_URL),
-              token_locked: !!(this.env.CORE_URL && this.env.CORE_API_TOKEN || this.env.FOREMAN_API_TOKEN),
+              url_locked: !!this.coreUrl,
+              token_locked: !!this.coreToken,
             },
           })
         }
         // A light poll for badges, since the full state carries every icon.
         if (route === "state" && id === "unread" && !sub) return json(this.unread())
-        if ((route === "foreman" || route === "core") && id === "test" && !sub) {
+        if ((route === "core" || route === "foreman") && id === "test" && !sub) {
           try {
-            await foreman(s, "/api/state")
+            await callCore(s, "/api/state")
             return json({ ok: true, status: t("connected") })
           } catch (e) {
-            return json({ ok: false, status: localize(errorText(e, s.foreman_token), lang) })
+            return json({ ok: false, status: localize(errorText(e, s.core_token), lang) })
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
@@ -841,7 +856,7 @@ class Workspace {
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
-          check(!this.env.FOREMAN_API_TOKEN, en.env)
+          check(!this.coreToken, en.env)
           check(!this.busy(), en.wait)
         }
         this.setups.add(this.context.prefix)
@@ -854,13 +869,11 @@ class Workspace {
           const next = await advance(x, s, d, this.env.AI, lang)
           if (next) {
             // Other team edits may have landed during a network call.
-            const latest = this.db.get<Team>("team")
+            const latest = this.savedTeam()
             const target = (latest ?? team).settings
             if (connecting) {
-              if (step === "url") {
-                target.foreman_url = s.foreman_url
-                target.foreman_token = ""
-              } else target.foreman_token = s.foreman_token
+              target.core_url = s.core_url
+              target.core_token = step === "url" ? "" : s.core_token
             }
             if (connecting || !latest) this.db.put("team", latest ?? team)
             this.db.put("onboarding", next)
@@ -882,9 +895,8 @@ class Workspace {
           }
         }
         check(!this.setups.has(this.context.prefix), en.busy)
-        for (const key of ["url", "token", "project", "submit_path"])
-          if ("core_" + key in d) d["foreman_" + key] = d["core_" + key]
-        for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
+        normalizeCoreKeys(d)
+        for (const key of ["core_url", "core_token", "core_project", "core_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
           if (key in d) settings[key] = d[key]
@@ -902,12 +914,13 @@ class Workspace {
           if (!d.vibe_token) settings.vibe_token = ""
         }
         if ("voice_model" in d) settings.voice_model = modelName(d.voice_model)
-        check(!settings.foreman_url || validUrl(settings.foreman_url), en.invalidUrl)
-        check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), en.invalidPath)
+        check(!settings.core_url || validUrl(settings.core_url), en.invalidUrl)
+        check(/^\/[\w./-]+$/.test(settings.core_submit_path), en.invalidPath)
         check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
-        if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
-          check(!this.env.FOREMAN_API_TOKEN, en.env)
-          if (!d.foreman_token) settings.foreman_token = ""
+        if (this.coreUrl && !this.coreToken && d.core_token) settings.core_url = this.coreUrl
+        if (!this.coreUrl && settings.core_url !== s.core_url) {
+          check(!this.coreToken, en.env)
+          if (!d.core_token) settings.core_token = ""
         }
         check(
           !this.busy(),
@@ -915,7 +928,7 @@ class Workspace {
         )
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
-        if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
+        if (x && x.step !== "done" && (updated.core_url !== s.core_url || updated.core_token !== s.core_token))
           this.db.put("onboarding", initial(updated, x))
         if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
@@ -1001,7 +1014,7 @@ class Workspace {
           voice,
           parent,
         }
-        if (!s.foreman_url)
+        if (!s.core_url)
           this.add(
             id, en.offline,
             "system", "System", 0, undefined, { parent_id: parent?.id },
@@ -1010,7 +1023,7 @@ class Workspace {
         const response = save(msg)
         const warning = await vibe.record(msg)
         if (warning) this.add(id, warning, "system", "System", 0, undefined, { parent_id: parent?.id })
-        if (s.foreman_url) await this.schedule(work.due)
+        if (s.core_url) await this.schedule(work.due)
         return response
       }
 
@@ -1132,7 +1145,7 @@ class Workspace {
       return save({ ok: true })
     } catch (e) {
       const failure = trustFailure(e)
-      if (failure) return trustResponse(failure, lang, this.settings(this.db.get<Team>("team")?.settings ?? defaults).foreman_token)
+      if (failure) return trustResponse(failure, lang, this.settings(this.savedTeam()?.settings).core_token)
       return json({ ok: false, api_version: API_VERSION, error: localize(errorText(e), lang) }, { status: 400 })
     }
   }
@@ -1142,7 +1155,7 @@ class Workspace {
     const key = workKey(thread, parent?.id)
     const scope = { parent_id: parent?.id }
     const turn = turns[0]
-    const team = this.db.get<Team>("team")
+    const team = this.savedTeam()
     if (!team) {
       // A rollback may predate setup. Defer this turn without starving other workspaces.
       work.due = Date.now() + 60_000
@@ -1184,7 +1197,7 @@ class Workspace {
       } else {
         const remaining = turn.deadline! - Date.now()
         check(remaining > 0, en.timedOut)
-        const raw = await foreman(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
+        const raw = await callCore(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
         const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob(s, raw) : raw
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         const question = result.status === "needs_human" ? result.human_question : undefined
@@ -1193,7 +1206,7 @@ class Workspace {
           notice = question || result.status === "review" || /planning worksheet.*awaiting input/i.test(report ?? "") ? "human_needed" : "bot_activity"
           turns.shift()
           const { visible, sends } = parseDirectives(
-            redact(report ?? "", s.foreman_token),
+            redact(report ?? "", s.core_token),
           )
           // Prefer the model Blasto Core reports over the requested one.
           const used = typeof result.model === "string" && result.model ? result.model : work.model
@@ -1212,7 +1225,7 @@ class Workspace {
           if (question) {
             const raw = typeof question === "string" ? { question } : question
             const clean: HumanQuestion = JSON.parse(JSON.stringify(raw, (_, v) =>
-              typeof v === "string" ? redact(v, s.foreman_token) : v))
+              typeof v === "string" ? redact(v, s.core_token) : v))
             extra.human_question = { input_type: "text", ...clean }
             await reply(clean.question, turn.hop)
           }
@@ -1230,7 +1243,7 @@ class Workspace {
     } catch (e) {
       notice ??= "worker_health"
       turns.shift()
-      this.add(thread, errorText(trustFailure(e) ?? e, s.foreman_token), "system", "System", turn.hop, undefined, scope)
+      this.add(thread, errorText(trustFailure(e) ?? e, s.core_token), "system", "System", turn.hop, undefined, scope)
     }
     if (turns.length) {
       work.due = Date.now()

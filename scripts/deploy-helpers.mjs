@@ -4,13 +4,21 @@ import { parseArgs } from "node:util"
 export function options(args, env = {}) {
   const { values } = parseArgs({ args, options: {
     "dry-run": { type: "boolean" }, overwrite: { type: "boolean" },
-    "core-path": { type: "string" }, "foreman-path": { type: "string" }, "foreman-url": { type: "string" }, "foreman-token": { type: "string" },
+    "core-path": { type: "string" }, "core-url": { type: "string" }, "core-token": { type: "string" },
+    "foreman-path": { type: "string" }, "foreman-url": { type: "string" }, "foreman-token": { type: "string" },
   } })
-  const url = values["foreman-url"] || env.FOREMAN_URL
-  const token = values["foreman-token"] || env.FOREMAN_API_TOKEN
+  const url = values["core-url"] || values["foreman-url"] || env.CORE_URL || env.FOREMAN_URL
+  const token = values["core-token"] || values["foreman-token"] || env.CORE_API_TOKEN || env.FOREMAN_API_TOKEN
   if (!!url !== !!token) throw Error("Provide both the Blasto Core URL and token.")
   if (url && !/^https:\/\//i.test(url)) throw Error("Use an HTTPS Blasto Core URL.")
   return { url, token, path: values["core-path"] || values["foreman-path"], dry: values["dry-run"], overwrite: values.overwrite }
+}
+
+export function coreSecrets(names) {
+  return {
+    url: names.includes("CORE_URL") || names.includes("FOREMAN_URL"),
+    token: names.includes("CORE_API_TOKEN") || names.includes("FOREMAN_API_TOKEN"),
+  }
 }
 
 export const generateToken = () => randomBytes(32).toString("hex")

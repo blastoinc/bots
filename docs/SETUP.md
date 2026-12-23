@@ -5,13 +5,13 @@ Start with one workspace and a test conversation. You can explore the interface 
 ## 1. Understand what runs where
 
 ```text
-Flutter bots-app ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blasto.dev)
-                         ↕                              ↕
-                 BotsDO and SQLite              task workers and models
-                         ↓
-                 Cloudflare Email Sending
+Flutter bots-mobile ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blasto.dev)
+                            ↕                              ↕
+                    BotsDO and SQLite              task workers and models
+                            ↓
+                    Cloudflare Email Sending
 
-Flutter vibe-app ↔ Blasto Vibe (vibe.blasto.dev)
+Flutter vibe-mobile ↔ Blasto Vibe (vibe.blasto.dev)
 ```
 
 Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds the owner, configuration, conversations, files and task queue. An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names and up to 80 messages. Choose a trusted backend.
@@ -43,11 +43,11 @@ For optional object storage, provision a private R2, S3 or GCS bucket or an Azur
 
 ## 4. Connect a provider and companion services
 
-Open **#setup**. Supply the Blasto Core control plane URL and its admin token, or verify the existing connection. To pin them at deployment time, use `npx wrangler secret put NAME` for each of the first two variables in `.dev.vars.example`. Set both together. Worker overrides take precedence.
+Open **#setup**. Supply the Blasto Core URL and its admin token, or verify the existing connection. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 
 Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. Send a short DM to confirm a real model can answer.
 
-Set optional Worker variables `CORE_URL` and `VIBE_URL` to your companion base URLs, for example `https://core.blasto.dev` and `https://vibe.blasto.dev`. These describe the companion deployments. The authenticated task destination still comes from #setup or the pinned backend variables. Check the same project in each service before sharing data.
+The deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
 
 ## 5. Enable Cloudflare Email Sending
 
@@ -66,7 +66,7 @@ Without the binding, the latest 50 messages live in memory in the current isolat
 
 ## 6. Pair Flutter clients and secure access
 
-In a compatible **bots-app** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or generate a key under **Security → API key** if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-app**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
+In a compatible **bots-mobile** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or generate a key under **Security → API key** if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-mobile**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
 
 Mark mobile pairing in **Setup Walkthrough** after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. Dismiss and reopen the walkthrough from the sidebar to recheck configuration.
 

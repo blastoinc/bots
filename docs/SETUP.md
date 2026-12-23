@@ -29,7 +29,7 @@ Flutter bots-mobile ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blas
 Flutter vibe-mobile ↔ Blasto Vibe (vibe.blasto.dev)
 ```
 
-Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database you choose. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is fine for many cases. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names and up to 80 messages. Choose a trusted backend.
+Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database you choose. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is fine for many cases. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names, recent messages and a summary of older ones. Choose a trusted backend.
 
 Blasto Vibe is a companion service. Configure its connection to the intended Core project and Bots workspace in the companion deployment where supported. The walkthrough checks the supplied Core and Vibe URLs for valid configuration. This Worker has no shared identity, automatic conversation sync or Vibe provisioning protocol.
 
@@ -76,6 +76,8 @@ Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Bla
 For optional object storage, provision a private R2, S3 or GCS bucket or an Azure Blob container in the service handling large artifacts. Give that service access only to its tenant's objects, configure its supported storage adapter and test a write and read with a disposable file. Use an R2 binding for a compatible Worker or the service's secret store for external provider credentials. This repository stores text files in SQLite. It has no external storage adapter, so adding a bucket alone leaves the database unchanged.
 
 ## 4. Connect a provider and companion services
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
 
 Open **#setup**. If the deployment does not set a database, choose one first. Hyperdrive with MySQL is recommended. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 

@@ -5,6 +5,8 @@ domain, see [Install without technical knowledge](SETUP.md#install-without-techn
 
 ## Provision the installation
 
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use
 deployment secrets for the same license settings. Set `BLASTO_LICENSE_KEY` to the
 HMAC-SHA256 license key issued by Blasto Admin. Set `LICENSE_ED25519_PUBLIC_KEY`
@@ -49,7 +51,8 @@ minified server bundle.
   storage at `/data`, a private secret store and a TLS reverse proxy preserving
   Host. Set `PUBLIC_URL` to the external HTTPS origin. Probe `GET /healthz`
   for process liveness. SIGTERM and SIGINT drain requests and alarm work.
-  Native requests are buffered with a 32 MiB limit.
+  Native requests are buffered with a 36 MiB limit, enough for a 25 MB file
+  sent as base64. Allow the same size in the reverse proxy.
 - For a private local install set `BLASTO_LOCAL_MODE=true` and open
   http://127.0.0.1:8080. Only localhost, its subdomains, 127.0.0.1 and
   [::1] allow HTTP cookies and loopback CORS. Keep the listener private.

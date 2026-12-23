@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
-const { Licensing, verifyOffline } = await import("../src/licensing.ts")
+const { Installation, Licensing, verifyOffline } = await import("../src/licensing.ts")
 const { App } = await import("../src/app.ts")
 
 const secret = "test secret"
@@ -79,6 +79,21 @@ test("online verification caches only for the approved key and respects expiry a
   assert.equal((await status()).status, "revoked")
   reply = null
   assert.equal((await status()).valid, false)
+})
+
+test("license requests use the ADMIN service binding when present", async t => {
+  const http = t.mock.method(globalThis, "fetch", () => { throw Error() })
+  const calls = []
+  const ADMIN = { fetch: async (url, init) => { calls.push([url, init.method]); return Response.json(verified) } }
+  const env = { ...admin, ADMIN, BLASTO_LICENSE_KEY: key, LICENSE_ED25519_PUBLIC_KEY: "test" }
+  assert.equal((await new Licensing(storage(), env).status()).valid, true)
+  // An unsigned reply is still denied through the binding.
+  assert.equal(await new Installation(storage(), env).allowed(), false)
+  assert.deepEqual(calls, [
+    ["https://admin.example/api/licenses/verify", "POST"],
+    ["https://admin.example/api/v1/licenses/checkin", "POST"],
+  ])
+  assert.equal(http.mock.callCount(), 0)
 })
 
 test("grace defaults to seven days from verification and cannot slide", async t => {

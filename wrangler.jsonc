@@ -21,9 +21,11 @@
   // "d1_databases": [{ "binding": "DB", "database_name": "blasto-bots", "database_id": "<database-id>" }],
   // Set DATABASE_PROVIDER to hyperdrive, d1 or durable_object to choose at deployment instead of in Setup.
   // "vars": { "DATABASE_PROVIDER": "hyperdrive" },
+  // Optional Service Binding for license calls when Blasto Admin runs on the same Cloudflare account.
+  // "services": [{ "binding": "ADMIN", "service": "blasto-admin" }],
   "compatibility_date": "2026-05-01",
   // The MySQL driver uses Node APIs.
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"],
   "durable_objects": { "bindings": [{ "name": "BOTS", "class_name": "BotsDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotsDO"] }]
 }

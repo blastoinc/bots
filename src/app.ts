@@ -2,7 +2,7 @@ import { actionContext, discover, invokeConnector, previewJob, redactJob, submit
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { help } from "./help.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
-import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
+import { normalizeLanguage, requestLanguage, type Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
@@ -27,6 +27,7 @@ import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
 import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 import { VibeBridgeClient } from "./vibe.ts"
+import { labels, same, type Database } from "./database.ts"
 import { defaultStorage, fields, validateStorage, type StorageConfig } from "./storage_config.ts"
 
 export { API_VERSION }
@@ -129,6 +130,7 @@ export class App {
     private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
     private engine?: MigrationEngine,
+    private database?: Database,
   ) {}
 
   async fetch(req: Request) {
@@ -174,7 +176,7 @@ export class App {
     } : this.env
     const browsers = this.browsers.get(context.prefix) ?? new Browsers()
     this.browsers.set(context.prefix, browsers)
-    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
+    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers, context.prefix ? undefined : this.database)
   }
 
   // Process one turn per alarm. Persist the job ID between polls and across evictions.
@@ -234,6 +236,7 @@ class Workspace {
     private context: Context,
     private setups: Set<string>,
     private browsers: Browsers,
+    private database?: Database,
   ) {
     this.db = workspaceStorage(shared, context.prefix)
   }
@@ -445,7 +448,7 @@ class Workspace {
         ...progress, configured, tested,
         steps: [
           { id: "owner", label: "Owner account and authentication", status: owner ? "complete" : "pending" },
-          { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" },
+          this.storageStep(requestLanguage(req, this.db)),
           { id: "email", label: "Cloudflare Email Sending · test acceptance", status: tested ? "complete" : configured ? "pending" : "optional" },
           { id: "worker", label: "Worker and provider · connect in #setup", status: connected ? "complete" : "pending" },
           { id: "services", label: "Blasto Core and Blasto Vibe URLs", status: core && vibe && validUrl(core) && validUrl(vibe) ? "complete" : core || vibe ? "pending" : "optional" },
@@ -454,6 +457,14 @@ class Workspace {
       })
     }
     return json({ error: translator(requestLanguage(req, this.db))("missing") }, { status: 404 })
+  }
+
+  private storageStep(lang: Language) {
+    const status = this.database?.status()
+    if (!status || status.active === "durable_object")
+      return { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" }
+    const t = translator(lang)
+    return { id: "storage", label: t("databaseStep", { name: t(labels[status.active]) }), status: status.error ? "pending" : "complete" }
   }
 
   private objects = () => new ObjectStore(this.db, this.env)
@@ -726,14 +737,26 @@ class Workspace {
           const synced = d.sync_core === true ? (await client.configureStorage(config)).ok : null
           return result({ storage_backend: config.backend, core_synced: synced })
         }
-        const current = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
-        if (id === "config" && method === "GET") return result({ config: current })
+        const database = this.database
+        const databaseStatus = () => {
+          const status = database?.status()
+          return status && { database_status: { ...status, error: status.error && localize(status.error, lang) } }
+        }
+        const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+        const pinned = database?.pinned
+        const current: StorageConfig = pinned && Object.hasOwn(fields.database, pinned.provider) && !same(pinned, saved.database)
+          ? { ...saved, database: pinned as StorageConfig["database"] } : saved
+        if (id === "config" && method === "GET") return result({ config: current, ...databaseStatus() })
         const test = id === "test" && method === "POST"
         if (!test && !(id === "config" && (method === "PUT" || method === "POST"))) return missing()
         const { config, checks } = validateStorage(test && !Object.keys(d).length ? current : d, current)
         if (!config) return json({ ok: false, api_version: API_VERSION, error: "Invalid storage settings", checks }, { status: test ? 200 : 400 })
-        if (!test) this.db.put("storage/config", config)
-        return result({ config, checks })
+        if (test) return result({ config, checks })
+        // Clients send the whole form back, so an unchanged pinned database is not an attempt to switch.
+        const unchanged = JSON.stringify(config.database) === JSON.stringify(current.database)
+        if (database && "database" in d && !(pinned && unchanged)) await database.configure(config.database)
+        this.db.put("storage/config", config)
+        return result({ config, checks, ...databaseStatus() })
       }
       if (route === "vibe" && id === "projects") {
         if (!sub && method === "GET")
@@ -774,7 +797,7 @@ class Workspace {
       }
       const setup = () => {
         const x = this.db.get<Setup>("onboarding")
-        if (!x) return initial(s)
+        if (!x) return initial(s, undefined, !!this.database && !this.database.pinned && !this.database.chosen)
         // A redeploy can supply previously missing credentials.
         if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
@@ -866,8 +889,13 @@ class Workspace {
             if (step === "token") d.token = value
             else d.text = value
           }
-          const next = await advance(x, s, d, this.env.AI, lang)
+          const next = await advance(x, s, d, this.env.AI, lang, this.database)
           if (next) {
+            if (step === "database" && !d.action && this.database) {
+              const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+              if (!same(this.database.choice, saved.database))
+                this.db.put("storage/config", { ...saved, database: this.database.choice as StorageConfig["database"] })
+            }
             // Other team edits may have landed during a network call.
             const latest = this.savedTeam()
             const target = (latest ?? team).settings
@@ -929,7 +957,7 @@ class Workspace {
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.core_url !== s.core_url || updated.core_token !== s.core_token))
-          this.db.put("onboarding", initial(updated, x))
+          this.db.put("onboarding", initial(updated, x, x.step === "database"))
         if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
       }

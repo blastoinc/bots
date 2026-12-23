@@ -12,6 +12,8 @@ A small shared bot workspace with DMs, rooms, editable Markdown instructions, te
 
 ## Trust & Guardrails
 
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
 Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. The sidebar shows the controls advertised by `GET /api/capabilities` under `capabilities.trust_guardrails` v1. Older installations keep their existing chat flow. Issuing a scoped lease requires the Core owner role.
 
 Use **Dry run** to inspect a draft before sending it. Review pending requests, check daily and monthly usage, and search or export the immutable audit log. **Undo** is available for reversible entries with a Core undo hook. A zero cap freezes the scope. For token or spend caps, configure the corresponding provider-enforced `BLASTO_AI_MAX_TOKENS` and `BLASTO_AI_MAX_SPEND_USD` bounds on Core.

@@ -847,7 +847,13 @@
             }
           },
           "notes": "Planned: not implemented as of commit b59a6f6."
-        }
+        },
+        {"method": "GET", "path": "/api/attachments/policy", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Flat JSON. Clients use it for early checks only. The server repeats every check."},
+        {"method": "POST", "path": "/api/attachments", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Send multipart form data with file, or JSON with name, content_type and data_base64. Success is 201. A rejected file returns 400. A space_id where the caller cannot post returns 403."},
+        {"method": "GET", "path": "/api/attachments/{id}", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Original bytes with Content-Disposition attachment, or inline for safe raster images with ?inline=1."},
+        {"method": "GET", "path": "/api/attachments/{id}/inspect", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Returns the attachment, workspace and an inspection with outline, text, extracted content and an optional archive manifest."},
+        {"method": "GET", "path": "/api/bots/{id}/files/{fileId}", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Bot file as a plain text download. Core jobs reference it when the prompt holds only part of the file."},
+        {"method": "GET", "path": "/api/threads/{id}/context", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Read-only context usage for the thread."}
       ]
     },
     {
@@ -1231,7 +1237,18 @@
             }
           },
           "notes": "Installation owner in the default workspace only. Flat JSON. Records a boot crash and triggers recovery at the watchdog threshold."
-        }
+        },
+        {"method": "GET", "path": "/api/storage/status", "auth": "bearer_or_session", "notes": "Implemented. Returns storage status."},
+        {"method": "GET", "path": "/api/health/status", "auth": "bearer_or_session", "notes": "Implemented. Returns health status and snapshots."},
+        {"method": "GET", "path": "/api/snapshots", "auth": "bearer_or_session", "notes": "Implemented. Lists recovery snapshots."},
+        {"method": "POST", "path": "/api/snapshots", "auth": "bearer_or_session", "notes": "Implemented. Creates a recovery snapshot."},
+        {"method": "POST", "path": "/api/health/recover", "auth": "bearer_or_session", "notes": "Implemented. Recovers from a snapshot."},
+        {"method": "POST", "path": "/api/storage/objects", "auth": "bearer_or_session", "notes": "Implemented. Stores an object such as a bot icon."},
+        {"method": "GET", "path": "/api/storage/objects/{id}", "auth": "bearer_or_session", "notes": "Implemented. Reads a stored object such as a bot icon."},
+        {"method": "GET", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Returns email notification preferences."},
+        {"method": "PUT", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Saves email notification preferences."},
+        {"method": "POST", "path": "/api/auth/verify-email/confirm", "auth": "bearer_or_session", "notes": "Implemented. Confirms an email verification code."},
+        {"method": "PUT", "path": "/api/security/owner", "auth": "bearer_or_session", "notes": "Implemented. Updates the owner security settings."}
       ]
     },
     {

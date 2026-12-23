@@ -5,6 +5,8 @@ domain, see [Install without technical knowledge](SETUP.md#install-without-techn
 
 ## Provision the installation
 
+In protected deployments, open-source [core-safety](https://github.com/blastoinc/core-safety) screens bot chats, room messages and connector prompts at the Blasto Core front door or through the core-safety SDK or proxy. It blocks serious public safety harms (S1-S7). Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use
 deployment secrets for the same license settings. Set `BLASTO_LICENSE_KEY` to the
 HMAC-SHA256 license key issued by Blasto Admin. Set `LICENSE_ED25519_PUBLIC_KEY`

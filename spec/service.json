@@ -102,6 +102,11 @@
   },
   "invariants": [
     {
+      "id": "core-safety",
+      "rule": "In protected deployments, open-source core-safety (https://github.com/blastoinc/core-safety) screens bot chats, room messages and connector prompts at the Blasto Core front door or through the core-safety SDK or proxy. It blocks serious public safety harms (S1-S7). Core’s HTTP 403 envelope includes the code safety_blocked, a category and a plain-language reason. For an S4 crisis, show the caring safe_response with crisis resources.",
+      "severity": "must"
+    },
+    {
       "id": "database-setup-choice",
       "rule": "Setup offers hyperdrive (MySQL, binding HYPERDRIVE) and d1 (binding DB) as the standard database choices and recommends hyperdrive because it is more reliable. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node connects to MySQL with STORAGE_BACKEND=mysql and DATABASE_URL. Saved provider metadata never switches the database on upgrade. One installation owns a database at a time, and every write checks that ownership. An empty pinned installation restores before serving and otherwise returns HTTP 503 with code DATABASE_UNAVAILABLE. Never log connection strings or driver messages.",
       "severity": "must"

@@ -77,6 +77,8 @@ For optional object storage, provision a private R2, S3 or GCS bucket or an Azur
 
 ## 4. Connect a provider and companion services
 
+In protected deployments, open-source [core-safety](https://github.com/blastoinc/core-safety) screens bot chats, room messages and connector prompts at the Blasto Core front door or through the core-safety SDK or proxy. It blocks serious public safety harms (S1-S7). Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
 Open **#setup**. If the deployment does not set a database, choose one first. Hyperdrive with MySQL is recommended. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 
 Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. Send a short DM to confirm a real model can answer.

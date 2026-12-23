@@ -209,8 +209,16 @@ let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
 const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(iconSrc(bot.icon))+'">':''
 const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
-const info=m=>m.model+' · '+m.family+' · '+m.speed
-const options=(models,value)=>models.map(m=>'<option value="'+esc(m.model)+'" '+(m.model===value?'selected':'')+'>'+
+const info=m=>(m.provider?m.provider+' · ':'')+m.model+' · '+m.family+' · '+m.speed
+// Two providers can serve the same model, so a choice is identified by both.
+const modelKey=m=>m.provider?m.provider+'|'+m.model:m.model
+const liveModels=()=>state.core_models.filter(m=>m.connected&&m.allowed)
+function modelOptions(){
+  const live=liveModels()
+  return [...state.models.filter(m=>!live.some(x=>x.model===m.model)),...live]
+}
+const pickedModel=()=>modelOptions().find(m=>modelKey(m)===$('model').value)||state.models[0]
+const options=(models,value)=>models.map(m=>'<option value="'+esc(modelKey(m))+'" '+(modelKey(m)===value?'selected':'')+'>'+
   esc(m.model==='auto'?'auto':info(m))+'</option>').join('')
 const unreadText=id=>{
   const n=state.unread.threads[id]||state.unread.replies[id]
@@ -399,7 +407,7 @@ async function load(id=current?.id){
   applyLanguage(state.settings.locale)
   sidebar()
   badges(state.unread)
-  $('model').innerHTML=options(state.models,$('model').value||'auto')
+  $('model').innerHTML=options(modelOptions(),$('model').value||'auto')
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
@@ -517,13 +525,17 @@ function thread(){
   return current.kind==='shared_space'?'spaces/'+current.id+'/messages'+botQuery():'threads/'+current.id+'/messages'
 }
 function modelStatus(){
-  const model=$('model').value,spoken=$('voiceModel').value
-  const active=model==='auto'?(room?state.models[0]:current.active_model):state.models.find(m=>m.model===model)
+  const {model}=pickedModel(),spoken=$('voiceModel').value
+  const active=model==='auto'?(room?state.models[0]:current.active_model):pickedModel()
   $('modelInfo').textContent=(model==='auto'?t('autoRouted'):t('active'))+info(active)
   $('voiceInfo').textContent=t('voice')+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
 }
 $('model').onchange=$('voiceModel').onchange=modelStatus
-const turn=()=>({model:$('model').value,...(voice&&{mode:'voice',voice_model:$('voiceModel').value})})
+function turn(){
+  const {model,provider}=pickedModel()
+  // Auto leaves the choice to each bot's own routing settings.
+  return {model,...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})}),...(voice&&{mode:'voice',voice_model:$('voiceModel').value})}
+}
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(!Recognition){
   $('mic').disabled=true
@@ -925,11 +937,20 @@ function inspect(bot={}){
     (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions)+
     '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
-    input(t('provider'),'provider',r.provider)+input(t('model'),'model',r.model),async d=>{
-      const {name,role,system_instructions,...routing}=d
+    '<label><input type="checkbox" name="smart_routing" '+(r.smart_routing===false?'':'checked')+'> '+t('smartRouting')+'</label>'+
+    input(t('provider'),'provider',r.provider,'text','list="botProviders" placeholder="'+t('auto')+'"')+
+    input(t('model'),'model',r.model,'text','list="botModels" placeholder="'+t('auto')+'"')+
+    '<datalist id="botProviders">'+state.providers.filter(p=>p.connected).map(p=>'<option value="'+esc(p.provider)+'">').join('')+'</datalist><datalist id="botModels"></datalist>',async d=>{
+      const {name,role,system_instructions,difficulty,model}=d
+      const provider=d.provider||liveModels().find(m=>m.model===model)?.provider||''
+      const routing={difficulty,provider,model,smart_routing:!!d.smart_routing}
       const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
+  const provider=$('panel').querySelector('[name=provider]')
+  provider.oninput=()=>$('botModels').innerHTML=liveModels().filter(m=>!provider.value||m.provider===provider.value)
+    .map(m=>'<option value="'+esc(m.model)+'" label="'+esc(info(m))+'">').join('')
+  provider.oninput()
   async function setIcon(data){
     let icon
     if(bot.id){

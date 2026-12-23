@@ -17,14 +17,14 @@ import { defaults, type Settings, foreman, answer } from "./foreman.ts"
 import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
-import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
+import { collaborationCapabilities, collaborate, coreUser, identity, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
 import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
-import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
+import { botModel, describe, LiveCatalog, modelChoices, modelName, providerName, usable, voiceCatalog } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 import { VibeBridgeClient } from "./vibe.ts"
 import { defaultStorage, fields, validateStorage, type StorageConfig } from "./storage_config.ts"
@@ -42,6 +42,7 @@ const capabilities = {
   ...coreCapabilities,
   ...vcsMetadata.capabilities,
   vcs_api_version: vcsMetadata.api_version,
+  smart_routing: true,
   vibe_bridge: true,
   bidirectional_context_sync: true,
   chat_project_actions: true,
@@ -114,6 +115,7 @@ export class App {
   private active = 0
   private maintenance = false
   private browsers = new Map<string, Browsers>()
+  private catalogs = new Map<string, LiveCatalog>()
   private setups = new Set<string>()
 
   constructor(
@@ -166,7 +168,9 @@ export class App {
     } : this.env
     const browsers = this.browsers.get(context.prefix) ?? new Browsers()
     this.browsers.set(context.prefix, browsers)
-    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
+    const catalog = this.catalogs.get(context.prefix) ?? new LiveCatalog()
+    this.catalogs.set(context.prefix, catalog)
+    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers, catalog)
   }
 
   // Process one turn per alarm. Persist the job ID between polls and across evictions.
@@ -226,6 +230,7 @@ class Workspace {
     private context: Context,
     private setups: Set<string>,
     private browsers: Browsers,
+    private catalog: LiveCatalog,
   ) {
     this.db = workspaceStorage(shared, context.prefix)
   }
@@ -235,7 +240,7 @@ class Workspace {
       .some(([, work]) => (work.context?.prefix ?? "") === this.context.prefix)
   }
 
-  settings(saved: Settings) {
+  settings(saved: Settings): typeof defaults & Settings {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
     const pinned = !this.env.FOREMAN_URL && !this.env.FOREMAN_API_TOKEN && this.env.CORE_URL && this.env.CORE_API_TOKEN
     return {
@@ -246,6 +251,7 @@ class Workspace {
       foreman_url: pinned ? this.env.CORE_URL! : this.env.FOREMAN_URL || saved.foreman_url,
       foreman_token: pinned ? this.env.CORE_API_TOKEN! : this.env.FOREMAN_API_TOKEN || saved.foreman_token,
       push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
+      core_user_id: coreUser(this.shared, this.context),
     }
   }
 
@@ -780,7 +786,8 @@ class Workspace {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { foreman_token, vibe_token, push_webhook_url, ...summary } = s
+          const { foreman_token, vibe_token, push_webhook_url, core_user_id, ...summary } = s
+          const live = await this.catalog.read(s)
           return json({
             workspace_id: workspace, user_id: user,
             ...metadata,
@@ -788,10 +795,12 @@ class Workspace {
             walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b)))),
             rooms: pinnedFirst(rooms),
-            models: catalog([
+            models: modelChoices(live, [
               ...Object.values(setup().providers).map((p) => p.model),
               ...bots.map((b) => b.routing.model),
             ]),
+            core_models: live?.models ?? [],
+            providers: live?.providers ?? [],
             voice_models: voiceCatalog(s.voice_model),
             unread: this.unread(),
             settings: {
@@ -965,6 +974,12 @@ class Workspace {
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, en.addMembers)
         const model = modelName(d.model ?? d.model_override)
+        // Older apps send only a model, so name its provider when Core has reported one.
+        const serving = this.catalog.peek(s)?.models.filter((m) => m.model === model && usable(m)).map((m) => m.provider!) ?? []
+        const provider = providerName(d.provider) ??
+          (targets.some((b) => serving.includes(b.routing.provider ?? "")) ? undefined : serving[0])
+        const smart_routing = d.smart_routing ?? undefined
+        check(smart_routing === undefined || typeof smart_routing === "boolean")
         const requested = modelName(d.voice_model)
         const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
         const guard = actionContext(req, d, "worker")
@@ -973,7 +988,7 @@ class Workspace {
           history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString() })
           const prompt = formatSystemContextPrompt(context(this.db).entries, text)
           const previews = await Promise.all(targets.map(async target => {
-            const body = payload(await this.hydrate(target), bots, history, { model, voice, parent }, vibe.linked(id), prompt)
+            const body = payload(await this.hydrate(target), bots, history, { model, provider, smart_routing, voice, parent }, vibe.linked(id), prompt)
             return { ...await previewJob(s, target.id, body, guard), bot_id: target.id }
           }))
           return result({ previews })
@@ -998,6 +1013,8 @@ class Workspace {
           turns: targets.map((b) => ({ bot: b.id, hop: 0 })),
           due: Date.now(),
           model,
+          provider,
+          smart_routing,
           voice,
           parent,
         }
@@ -1063,6 +1080,7 @@ class Workspace {
           )
           const r = { difficulty: "auto", ...bot?.routing, ...d.routing }
           check(["auto", "low", "medium", "high"].includes(r.difficulty), en.invalidDifficulty)
+          check(r.smart_routing == null || typeof r.smart_routing === "boolean")
           const next: Bot = {
             ...(bot?.icon && { icon: bot.icon }),
             id: id || uuid(),
@@ -1072,7 +1090,8 @@ class Workspace {
             role: field(d.role ?? bot?.role ?? ""),
             system_instructions: field(d.system_instructions ?? bot?.system_instructions ?? ""),
             files: bot?.files ?? [],
-            routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? "") },
+            routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? ""),
+              ...(r.smart_routing != null && { smart_routing: r.smart_routing }) },
             pinned: d.pinned ?? bot?.pinned ?? false,
           }
           if (create && d.files !== undefined) {

@@ -13,7 +13,7 @@ export interface Bot {
   role: string
   system_instructions: string
   files: { id: string; name: string; content: string; object?: Pointer }[]
-  routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string }
+  routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string; smart_routing?: boolean }
   pinned?: boolean
 }
 // Shown as "Groups" in the UI.
@@ -42,6 +42,8 @@ export interface Message {
 }
 export interface TurnOptions {
   model?: string
+  provider?: string
+  smart_routing?: boolean
   voice?: string
   parent?: Message
 }
@@ -92,16 +94,31 @@ export function handoff(bots: Bot[], from: Bot, to: string, hop: number, limit: 
   return target
 }
 
+const picked = (value?: string) => {
+  const name = value?.trim()
+  return name && name !== "auto" ? name : undefined
+}
+
+// Core selects the model unless the message or the bot names a provider or model.
+function route({ routing }: Bot, options: TurnOptions) {
+  const override = picked(options.model)
+  const chosen = picked(options.provider)
+  const own = picked(routing.provider)
+  const model = override ?? (chosen && chosen !== own ? undefined : picked(routing.model))
+  const provider = chosen ?? (override && !compatible(own ?? "", override) ? undefined : own)
+  const smart = options.smart_routing ?? routing.smart_routing ?? (model || provider ? undefined : true)
+  return {
+    difficulty: routing.difficulty, provider, model,
+    // An explicit model already wins, so only an opt-out matters alongside it.
+    ...(smart !== undefined && !(smart && model) && { auto_model_selection: smart }),
+  }
+}
+
 export function payload(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context, context = "") {
-  const { difficulty } = bot.routing
-  const override = options.model && options.model !== "auto" ? options.model : undefined
-  const model = override ?? bot.routing.model
-  const provider = override && !compatible(bot.routing.provider ?? "", override) ? undefined : bot.routing.provider
   const prompt = [
     "You are " + bot.name + ". Role: " + bot.role,
     bot.system_instructions,
     ...(context ? [context] : []),
-    "Routing hints: difficulty=" + difficulty + (model ? ", model=" + model : ""),
     "Attached files:",
     ...bot.files.map((f) => "## " + f.name + "\n" + f.content),
     "Teammates:",
@@ -122,8 +139,7 @@ export function payload(bot: Bot, bots: Bot[], history: Message[], options: Turn
     kind: "research",
     title: bot.name + " · Chat",
     prompt,
-    provider: provider || undefined,
-    ...(override && { model_override: override, routing: { model: override } }),
+    ...route(bot, options),
     ...(options.voice && { mode: "voice", voice_model: options.voice }),
   }
 }

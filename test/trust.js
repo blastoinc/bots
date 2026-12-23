@@ -83,12 +83,12 @@ test("only discovered v1 flags are active and private workspace routes stay isol
   assert.equal(calls[0].url.searchParams.get("status"), "pending")
 })
 
-test("missing discovery preserves the legacy task body and disables simulation", async t => {
+test("missing discovery sends the plain task body and disables simulation", async t => {
   const { api, tick, calls } = setup(t, null, () => Response.json({ task_ids: ["job"] }))
   await api(thread, { text: "draft", dry_run: true }, 404)
   await api(thread, { text: "send" })
   await tick()
-  assert.deepEqual(Object.keys(calls[0].body).sort(), ["kind", "prompt", "title"])
+  assert.deepEqual(Object.keys(calls[0].body).sort(), ["auto_model_selection", "difficulty", "kind", "prompt", "title"])
 })
 
 test("draft and remediation previews never queue, lease, dispatch or save", async t => {

@@ -4,7 +4,7 @@ import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { autoIcon, bubbleColors, contrast, dominantColor, promptIcon, uploadIcon } = await import("../src/icons.ts")
-const { catalog, describe, modelName, voiceCatalog } = await import("../src/models.ts")
+const { describe, modelChoices, modelName, voiceCatalog } = await import("../src/models.ts")
 const { payload } = await import("../src/team.ts")
 const { starters } = await import("../src/seed.ts")
 const { html: renderHtml } = await import("../src/ui.ts")
@@ -144,8 +144,8 @@ test("model catalog always has family and speed, including configured models", a
   assert.deepEqual(describe("gemini-2.5-pro"), { model: "gemini-2.5-pro", family: "Gemini", speed: "deep" })
   assert.deepEqual(describe("grok-4"), { model: "grok-4", family: "Grok", speed: "standard" })
   assert.equal(describe("house-model").family, "Custom")
-  assert.deepEqual([...new Set(catalog().map((m) => m.family))].sort(), ["Auto", "Claude", "GPT", "Gemini", "Grok"].sort())
-  for (const m of [...catalog(["house-model"]), ...voiceCatalog("house-voice")]) assert.ok(m.model && m.family && m.speed)
+  assert.deepEqual([...new Set(modelChoices().map((m) => m.family))].sort(), ["Auto", "Claude", "GPT", "Gemini", "Grok"].sort())
+  for (const m of [...modelChoices(undefined, ["house-model"]), ...voiceCatalog("house-voice")]) assert.ok(m.model && m.family && m.speed)
   assert.equal(modelName(undefined), "auto")
   assert.throws(() => modelName("bad\nname"), /Invalid model/)
 
@@ -157,26 +157,25 @@ test("model catalog always has family and speed, including configured models", a
   assert.equal(state.bots[0].active_model.model, "house-model")
 })
 
-test("chat model overrides reach Blasto Core while auto keeps the existing payload", async (t) => {
+test("chat model overrides reach Blasto Core while auto lets Core choose", async (t) => {
   let reported
   const { api, rejects, finish, tasks } = setup(t, () => ({ status: "completed", report: "Done", model: reported }))
   const path = "threads/engineer/messages"
   await api(path, "POST", { text: "Hi" })
   await finish()
-  assert.deepEqual(Object.keys(tasks[0]).sort(), ["kind", "prompt", "title"])
+  assert.deepEqual(Object.keys(tasks[0]).sort(), ["auto_model_selection", "difficulty", "kind", "prompt", "title"])
   assert.deepEqual((await api(path)).messages.at(-1).meta, describe("auto"))
 
   const sent = await api(path, "POST", { text: "Hi", model: "claude-opus-5-6" })
   assert.deepEqual(sent.meta, describe("claude-opus-5-6"))
   await finish()
-  assert.equal(tasks[1].model_override, "claude-opus-5-6")
-  assert.deepEqual(tasks[1].routing, { model: "claude-opus-5-6" })
+  assert.equal(tasks[1].model, "claude-opus-5-6")
   assert.deepEqual((await api(path)).messages.at(-1).meta, describe("claude-opus-5-6"))
 
   reported = "gpt-5-codex"
   await api(path, "POST", { text: "Hi", model: "auto" })
   await finish()
-  assert.equal(tasks[2].model_override, undefined)
+  assert.equal(tasks[2].model, undefined)
   assert.deepEqual((await api(path)).messages.at(-1).meta, describe("gpt-5-codex"))
   await rejects(/Invalid model/, path, "POST", { text: "Hi", model: "bad name" })
 
@@ -260,7 +259,7 @@ test("groups can be created, edited and answer with one or several bots", async 
   await api(path, "POST", { text: "@Engineer only you" })
   await finish()
   assert.deepEqual(tasks.map((x) => x.title), ["Chief of Staff · Chat", "Engineer · Chat", "Engineer · Chat"])
-  assert.deepEqual(tasks.map((x) => x.model_override), ["gpt-5", "gpt-5", undefined])
+  assert.deepEqual(tasks.map((x) => x.model), ["gpt-5", "gpt-5", undefined])
   const parent = (await api(path)).messages.find((m) => m.sender_type === "bot")
   assert.equal(parent.bot_id, "chief")
   await api(path, "POST", { text: "@Engineer thoughts?", parent_id: parent.id })

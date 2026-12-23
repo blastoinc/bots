@@ -3,6 +3,8 @@ import { trustDialog, trustScript } from "./trust_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
+import { ATTACHMENT_POLICY } from "./attachments.ts"
+import { labels } from "./database.ts"
 import { catalogs, translator } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { INTL_LOCALES } from "./i18n/locale-format.ts"
@@ -14,6 +16,10 @@ function switcher(lang: Language = "en") {
 <option lang="en" value="en" ${lang === "en" ? "selected" : ""}>English</option>
 <option lang="es" value="es" ${lang === "es" ? "selected" : ""}>Español</option></select>`
 }
+
+// Browsers match only the last suffix, so .gz already covers .tar.gz.
+const accept = Object.values(ATTACHMENT_POLICY.categories).flatMap(c => c.types.flatMap(x => x.extensions))
+  .filter((x, i, all) => x.lastIndexOf(".") === 0 && all.indexOf(x) === i).join(",")
 
 export function html(lang: Language = "en") {
   const t = translator(lang)
@@ -106,6 +112,19 @@ dialog::backdrop{background:#14110d88}
 #snapshot{max-height:160px;overflow:auto;white-space:pre-wrap}
 #snapshot:empty{display:none}
 .wrap{flex-wrap:wrap}
+.chip button{border:0;background:none;padding:0 0 0 8px}
+.dropping #composer{outline:2px dashed var(--accent);outline-offset:6px;border-radius:10px}
+.files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.file{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;padding:8px 10px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;text-decoration:none;font-size:13px}
+.file img{max-width:min(220px,100%);max-height:160px;border-radius:7px}
+.file small{margin:0}
+#contextMeter{position:relative;font-size:13px;color:var(--muted)}
+#contextMeter summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none}
+#contextMeter i{display:block;width:44px;height:5px;background:var(--line);border-radius:5px;overflow:hidden}
+#contextBar{display:block;height:100%;background:var(--good)}
+[data-level=medium] #contextBar{background:var(--accent)}
+[data-level=high] #contextBar{background:var(--bad)}
+#contextDetails{position:absolute;bottom:26px;left:0;width:max-content;max-width:80vw;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;z-index:1}
 .card{max-width:640px;margin:14px 0;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
 .diskBar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
 .diskBar div{height:100%;background:var(--good)}
@@ -137,10 +156,13 @@ section,header{padding:12px}button{padding:8px}}
 <div id="voiceBar" class="row bar" hidden><button type="button" id="mic">${t("speak")}</button>
 <select id="voiceModel" aria-label="${t("voiceModel")}"></select><small id="voiceInfo"></small>
 <label id="aloudLabel"><input type="checkbox" id="aloud" checked> ${t("readAloud")}</label></div>
-<div class="row">
-<textarea rows="2" id="draft" required placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
+<div id="attachments" class="row wrap" hidden></div><small id="uploadStatus" role="status"></small>
+<div class="row"><input type="file" id="fileInput" multiple hidden accept="${accept}">
+<button type="button" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">📎</button>
+<textarea rows="2" id="draft" placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
 </div>
 <div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select><small id="modelInfo"></small>
+<details id="contextMeter" hidden><summary><span id="contextLabel"></span><i><span id="contextBar"></span></i></summary><div id="contextDetails"></div></details>
 <button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
 </form>
 </section>
@@ -200,6 +222,8 @@ function applyLanguage(lang){
   $('reply').ariaLabel=t('reply')
   $('thinking').textContent=t('thinking')
   $('draft').placeholder=t('message')
+  $('attach').ariaLabel=$('attach').title=t('attachFiles')
+  drawFiles()
   $('send').textContent=$('setupChat').querySelector('button.primary').textContent=t('send')
   theme(document.documentElement.classList.contains('dark'))
 }
@@ -207,11 +231,21 @@ const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
 let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,listening
+const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
+let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
 const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(iconSrc(bot.icon))+'">':''
 const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
-const info=m=>m.model+' · '+m.family+' · '+m.speed
-const options=(models,value)=>models.map(m=>'<option value="'+esc(m.model)+'" '+(m.model===value?'selected':'')+'>'+
+const info=m=>(m.provider?m.provider+' · ':'')+m.model+' · '+m.family+' · '+m.speed
+// Two providers can serve the same model, so a choice is identified by both.
+const modelKey=m=>m.provider?m.provider+'|'+m.model:m.model
+const liveModels=()=>state.core_models.filter(m=>m.connected&&m.allowed)
+function modelOptions(){
+  const live=liveModels()
+  return [...state.models.filter(m=>!live.some(x=>x.model===m.model)),...live]
+}
+const pickedModel=()=>modelOptions().find(m=>modelKey(m)===$('model').value)||state.models[0]
+const options=(models,value)=>models.map(m=>'<option value="'+esc(modelKey(m))+'" '+(modelKey(m)===value?'selected':'')+'>'+
   esc(m.model==='auto'?'auto':info(m))+'</option>').join('')
 const unreadText=id=>{
   const n=state.unread.threads[id]||state.unread.replies[id]
@@ -269,8 +303,10 @@ $('logout').onclick=async()=>{
   location.replace('/')
 }
 async function api(path,method='GET',data){
-  const headers={'Content-Type':'application/json','Accept-Language':navigator.languages?.join(',')||navigator.language}
-  const res=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)})
+  // The browser sets the multipart boundary for uploads.
+  const upload=data instanceof FormData
+  const headers={...(!upload&&{'Content-Type':'application/json'}),'Accept-Language':navigator.languages?.join(',')||navigator.language}
+  const res=await fetch('/api/'+path,{method,headers,body:upload?data:JSON.stringify(data)})
   if(res.status===402)location.replace('/')
   const result=await res.json()
   if(res.status===401&&!result.code)location.replace('/')
@@ -332,6 +368,7 @@ async function spaces(id,botId=$('viewAs')?.value){
   $('title').textContent=current?.name||'Shared Spaces'
   $('edit').hidden=$('composer').hidden=!current
   $('draft').value=''
+  clearFiles()
   $('log').textContent=current?.description||''
   if(!current){
     if(botId){$('log').textContent='No spaces visible to this bot.';return}
@@ -400,7 +437,7 @@ async function load(id=current?.id){
   applyLanguage(state.settings.locale)
   sidebar()
   badges(state.unread)
-  $('model').innerHTML=options(state.models,$('model').value||'auto')
+  $('model').innerHTML=options(modelOptions(),$('model').value||'auto')
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
@@ -456,7 +493,10 @@ function select(id){
     hush()
     $('draft').value=''
     $('model').value='auto'
+    clearFiles()
   }
+  usageSeen=''
+  $('contextMeter').hidden=true
   $('modelBar').hidden=false
   $('voiceBar').hidden=!voice
   $('avatar').innerHTML=icons(current)
@@ -519,13 +559,131 @@ function thread(){
   return current.kind==='shared_space'?'spaces/'+current.id+'/messages'+botQuery():'threads/'+current.id+'/messages'
 }
 function modelStatus(){
-  const model=$('model').value,spoken=$('voiceModel').value
-  const active=model==='auto'?(room?state.models[0]:current.active_model):state.models.find(m=>m.model===model)
+  const {model}=pickedModel(),spoken=$('voiceModel').value
+  const active=model==='auto'?(room?state.models[0]:current.active_model):pickedModel()
   $('modelInfo').textContent=(model==='auto'?t('autoRouted'):t('active'))+info(active)
   $('voiceInfo').textContent=t('voice')+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
 }
-$('model').onchange=$('voiceModel').onchange=modelStatus
-const turn=()=>({timezone:deviceZone(),model:$('model').value,...(voice&&{mode:'voice',voice_model:$('voiceModel').value})})
+$('voiceModel').onchange=modelStatus
+$('model').onchange=()=>{
+  modelStatus()
+  return refreshUsage()
+}
+// The server measures the context. This only shows its numbers.
+function drawUsage(u){
+  $('contextMeter').hidden=!u
+  if(!u)return
+  const n=x=>new Intl.NumberFormat(locales[document.documentElement.lang]).format(x)
+  const lines=[u.model,t('contextTokens',{used:n(u.used_tokens),limit:n(u.input_budget)}),
+    t('contextMemories',{included:n(u.memories_included),total:n(u.memories_total)}),
+    t('contextFiles',{included:n(u.files_included),total:n(u.files_total)}),
+    t('contextRecent',{count:n(u.recent_messages)}),t('contextSummarized',{count:n(u.summarized_messages)}),
+    t('contextModel',{count:n(u.context_window)}),t('contextReply',{count:n(u.reply_budget)})]
+  $('contextMeter').dataset.level=u.level
+  $('contextLabel').textContent=t('contextUsed',{percent:u.utilization_pct})
+  $('contextBar').style.width=u.utilization_pct+'%'
+  $('contextMeter').firstChild.title=lines.join('\n')
+  $('contextDetails').innerHTML=lines.map(x=>'<small>'+esc(x)+'</small>').join('')
+}
+async function refreshUsage(){
+  const id=current.id
+  const {context_usage}=await api('threads/'+id+'/context?model='+encodeURIComponent(pickedModel().model)).catch(()=>({}))
+  if(id===current?.id)drawUsage(context_usage)
+}
+function fileSize(bytes){
+  const large=bytes>=1048576
+  return new Intl.NumberFormat(locales[document.documentElement.lang],{style:'unit',unit:large?'megabyte':'kilobyte',maximumFractionDigits:1})
+    .format(large?bytes/1048576:Math.max(0.1,bytes/1024))
+}
+// Quick checks before the upload. The server repeats them and also reads the content.
+function checkFiles(files){
+  const {max_attachments_per_message:count,max_total_bytes:total}=uploads
+  if(files.length>count)throw Error(t('attachmentCount',{limit:count}))
+  for(const {name,size} of files){
+    const ext=name.toLowerCase().match(/\.tar\.(?:gz|bz2|xz)$|\.[^.]*$/)?.[0]||''
+    const limit=Math.max(0,...Object.values(uploads.categories).filter(c=>c.types.some(x=>x.extensions.includes(ext))).map(c=>c.max_bytes))
+    const problem=uploads.blocked_extensions.includes(ext)?t('attachmentBlocked'):!limit?t('attachmentType'):
+      !size?t('attachmentEmpty'):size>limit?t('attachmentTooLarge',{limit:limit/1048576}):''
+    if(problem)throw Error(name+' · '+problem)
+  }
+  if(files.reduce((sum,f)=>sum+f.size,0)>total)throw Error(t('attachmentTotal',{limit:total/1048576}))
+}
+function drawFiles(){
+  $('attachments').hidden=!pending.length
+  $('attachments').innerHTML=pending.map(({file},i)=>'<span class="badge chip">'+esc(file.name)+' · '+esc(fileSize(file.size))+
+    '<button type="button" data-file="'+i+'" aria-label="'+esc(t('removeFile',{name:file.name}))+'">×</button></span>').join('')
+}
+function clearFiles(){
+  pending=[]
+  drawFiles()
+}
+function addFiles(files){
+  const next=[...pending,...Array.from(files,file=>({file}))]
+  checkFiles(next.map(x=>x.file))
+  pending=next
+  drawFiles()
+}
+// Finished uploads are kept, so a retry sends only what is missing.
+async function uploadFiles(items,target){
+  if(!items.length)return {}
+  $('uploadStatus').textContent=t('uploadingFiles')
+  try{
+    for(const item of items)if(!item.attachment){
+      const data=new FormData()
+      data.append('file',item.file)
+      for(const key in target)data.append(key,target[key])
+      item.attachment=(await api('attachments','POST',data)).attachment
+    }
+  }finally{$('uploadStatus').textContent=''}
+  return {attachment_ids:items.map(x=>x.attachment.id)}
+}
+$('attach').onclick=()=>$('fileInput').click()
+// Async handlers send validation errors to the shared error message.
+$('fileInput').onchange=async e=>{
+  const files=[...e.target.files]
+  e.target.value=''
+  addFiles(files)
+}
+$('attachments').onclick=e=>{
+  const button=e.target.closest('[data-file]')
+  if(!button||$('uploadStatus').textContent)return
+  pending=pending.filter((_,i)=>i!==Number(button.dataset.file))
+  drawFiles()
+}
+const dropZone=$('composer').parentNode
+function dropping(on){
+  dropZone.classList.toggle('dropping',on)
+  $('uploadStatus').textContent=on?t('dropFiles'):''
+}
+dropZone.ondragover=e=>{
+  if($('composer').hidden||!e.dataTransfer?.types.includes('Files'))return
+  e.preventDefault()
+  if(!$('uploadStatus').textContent)dropping(true)
+}
+dropZone.ondragleave=e=>{
+  if(dropZone.classList.contains('dropping')&&!dropZone.contains(e.relatedTarget))dropping(false)
+}
+dropZone.ondrop=async e=>{
+  if($('composer').hidden||!e.dataTransfer?.files.length)return
+  e.preventDefault()
+  if(dropZone.classList.contains('dropping'))dropping(false)
+  addFiles(e.dataTransfer.files)
+}
+function attached(m){
+  if(!m.attachments?.length)return ''
+  return '<div class="files">'+m.attachments.map(a=>{
+    const url=esc(a.download_url),name=esc(a.name)
+    return '<a class="file" href="'+url+'" download="'+name+'" title="'+esc(t('downloadFile',{name:a.name}))+'">'+
+      (uploads.inline_content_types.includes(a.content_type)?'<img loading="lazy" alt="" src="'+url+'?inline=1">':'')+
+      '<span>'+name+'</span><small>'+esc(fileSize(a.size_bytes))+'</small>'+
+      (a.entry_count===undefined?'':'<span class="badge">'+esc(t('archiveFiles',{count:a.entry_count}))+'</span>')+'</a>'
+  }).join('')+'</div>'
+}
+function turn(){
+  const {model,provider}=pickedModel()
+  // Auto leaves the choice to each bot's own routing settings.
+  return {timezone:deviceZone(),model,...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})}),...(voice&&{mode:'voice',voice_model:$('voiceModel').value})}
+}
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(!Recognition){
   $('mic').disabled=true
@@ -580,7 +738,7 @@ function speak(messages){
 }
 function bubble(m,replies=true){
   const stamp=m.created_at?'<small>'+esc(formatDateTime(m.created_at))+'</small>':''
-  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+stamp+'</div>'
+  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+attached(m)+stamp+'</div>'
   if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+stamp+'</div>'
   const bot=m.sender_type==='bot'&&state.bots.find(b=>m.bot_id?b.id===m.bot_id:b.name===m.sender)
   const c=bot&&bot.icon.bubble
@@ -589,7 +747,7 @@ function bubble(m,replies=true){
   const details=[m.schedule_name,m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
   const n=m.reply_count
   return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
-    stamp+(details?'<small>'+esc(details)+'</small>':'')+
+    attached(m)+stamp+(details?'<small>'+esc(details)+'</small>':'')+
     (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
 }
 $('log').onclick=e=>{
@@ -655,12 +813,19 @@ function openThread(id){
 }
 async function poll(v){
   try{
-    const [{messages,thinking,vibe},unread]=await Promise.all([api(thread()),api('state/unread')])
+    const [{messages,thinking,vibe,context_usage},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
     if(current.kind==='shared_space'){
       badges(unread)
     }else{
       viewed(unread)
+      // Conversations from before this feature have no stored usage yet.
+      const usage=context_usage?JSON.stringify(context_usage):messages.length?'none':''
+      if(usage!==usageSeen){
+        usageSeen=usage
+        if(context_usage)drawUsage(context_usage)
+        else refreshUsage()
+      }
       $('vibe').hidden=false
       $('pick').textContent=vibe?'Vibe · '+vibe.project.name:'Link Vibe project'
       $('pick').disabled=$('createVibe').disabled=thinking
@@ -697,20 +862,25 @@ $('draft').onkeydown=e=>{
 }
 $('composer').onsubmit=async e=>{
   e.preventDefault()
-  const text=$('draft').value.trim()
-  if(!text||$('send').disabled)return
+  const text=$('draft').value.trim(),files=pending
+  if((!text&&!files.length)||$('send').disabled)return
   const v=++version
   clearTimeout(timer)
   $('send').disabled=true
   try{
-    const path=thread()
-    const body=current.kind==='shared_space'?{content:text}:{text,...turn()}
-    if(current.kind==='shared_space'&&botQuery()){
+    const path=thread(),shared=current.kind==='shared_space',asBot=shared&&botQuery()
+    const body=shared?{content:text}:{text,...turn()}
+    Object.assign(body,await uploadFiles(files,shared?{space_id:current.id}:{thread_id:current.id}))
+    if(asBot){
       body.task_id=crypto.randomUUID()
       if(!await guardrails.preview(path,body))return
     }
     await api(path,'POST',body)
-    if(v===version)$('draft').value=''
+    if(v===version){
+      $('draft').value=''
+      pending=pending.filter(x=>!files.includes(x))
+      drawFiles()
+    }
   }finally{if(v===version)poll(v)}
 }
 function input(label,key,value='',type='text',extra=''){
@@ -927,11 +1097,20 @@ function inspect(bot={}){
     (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions)+
     '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
-    input(t('provider'),'provider',r.provider)+input(t('model'),'model',r.model),async d=>{
-      const {name,role,system_instructions,...routing}=d
+    '<label><input type="checkbox" name="smart_routing" '+(r.smart_routing===false?'':'checked')+'> '+t('smartRouting')+'</label>'+
+    input(t('provider'),'provider',r.provider,'text','list="botProviders" placeholder="'+t('auto')+'"')+
+    input(t('model'),'model',r.model,'text','list="botModels" placeholder="'+t('auto')+'"')+
+    '<datalist id="botProviders">'+state.providers.filter(p=>p.connected).map(p=>'<option value="'+esc(p.provider)+'">').join('')+'</datalist><datalist id="botModels"></datalist>',async d=>{
+      const {name,role,system_instructions,difficulty,model}=d
+      const provider=d.provider||liveModels().find(m=>m.model===model)?.provider||''
+      const routing={difficulty,provider,model,smart_routing:!!d.smart_routing}
       const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
+  const provider=$('panel').querySelector('[name=provider]')
+  provider.oninput=()=>$('botModels').innerHTML=liveModels().filter(m=>!provider.value||m.provider===provider.value)
+    .map(m=>'<option value="'+esc(m.model)+'" label="'+esc(info(m))+'">').join('')
+  provider.oninput()
   async function setIcon(data){
     let icon
     if(bot.id){
@@ -1419,24 +1598,32 @@ function createInVibe(id,project){
     })
 }
 async function storage(){
-  const {config}=await api('storage/config')
+  const {config,database_status:status}=await api('storage/config')
   const schema=${JSON.stringify(fields)}
   const sections=Object.keys(schema)
+  const names={hyperdrive:t('databaseRecommended',{name:t('databaseHyperdrive')}),d1:t('databaseD1'),durable_object:t('databaseBuiltIn'),mysql:t('databaseDirect')}
+  const providers={database:status?.pinned?[status.active]:['hyperdrive','d1','durable_object'],object_storage:Object.keys(schema.object_storage)}
+  const bindings={hyperdrive:'HYPERDRIVE',d1:'DB'}
+  const editable=sections.filter(k=>k!=='database'||!status?.pinned)
   function read(){
-    return Object.fromEntries(sections.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
+    return Object.fromEntries(editable.map(k=>[k,{provider:$(k).value,...Object.fromEntries(
       [...$(k+'Fields').querySelectorAll('input')].filter(el=>el.value).map(el=>[el.name,el.value]))}]))
   }
-  editor(t('storageSetup'),'<small>Use binding and environment variable names only. Saving does not migrate data.</small>'+
-    sections.map(k=>'<label>'+(k==='database'?'Database':'Object storage')+'<select id="'+k+'">'+
-      Object.keys(schema[k]).map(p=>'<option>'+p+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
+  editor(t('storageSetup'),'<small>'+t('storageNote')+'</small>'+
+    '<small>'+(!status?t('databaseOwner'):t('databaseActive',{name:t(${JSON.stringify(labels)}[status.active])})+' · '+
+      (status.error?esc(status.error):status.active==='durable_object'?t('databaseAdvice'):t('databasePending',{count:status.pending_writes}))+
+      (status.pinned?' '+t('databasePinned'):''))+'</small>'+
+    sections.map(k=>'<label>'+(k==='database'?t('databaseLabel'):t('objectStorageLabel'))+'<select id="'+k+'"'+(editable.includes(k)?'':' disabled')+'>'+
+      providers[k].map(p=>'<option value="'+p+'">'+(k==='database'?names[p]:p)+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
     '<button type="button" id="validate">Test configuration</button><small id="checks"></small>',async()=>{
-      await api('storage/config','PUT',read())
+      const {database_status:saved}=await api('storage/config','PUT',read())
+      if(saved&&!saved.pinned&&saved.active!==$('database').value)throw Error(t('databaseWaiting'))
     })
-  for(const k of sections){
+  for(const k of editable){
     $(k).value=config[k].provider
     $(k).onchange=()=>{
       $('checks').textContent=''
-      $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k][name])).join('')
+      $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k].provider===$(k).value?config[k][name]:name==='binding'?bindings[$(k).value]:'')).join('')
     }
     $(k).onchange()
   }

@@ -2,6 +2,19 @@
 
 Start with one workspace and a test conversation. You can explore the interface before connecting a model or enabling email.
 
+## Install without technical knowledge
+
+The Blasto stack installer ([`blastoinc/stack-installer`](https://github.com/blastoinc/stack-installer)) handles the technical setup, in a graphical app or on the command line. You need to know at most your domain. You never paste keys, tokens or a database address.
+
+When the installer asks where to keep your data, choose one of these:
+
+- **Hyperdrive with MySQL (recommended).** It is more reliable than D1.
+- **D1.** It is fine for many cases.
+
+If you are unsure, keep the recommended choice. You can switch later. Afterwards, open your Bots address, enter your invite code and create the owner account. Setup does not ask about the database again. It does ask which AI provider and model your bots should use, but never for that provider's key.
+
+The installer is still in development. Until it is available, ask the person who manages your hosting to run the licensed Docker image as described in [Self-hosting](self-hosting.md#run-one-instance). See also [what the installer sets](#what-the-installer-sets).
+
 ## 1. Understand what runs where
 
 ```text
@@ -9,16 +22,20 @@ Flutter bots-mobile ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blas
                             ↕                              ↕
                     BotsDO and SQLite              task workers and models
                             ↓
+              MySQL through Hyperdrive, or D1
+                            ↓
                     Cloudflare Email Sending
 
 Flutter vibe-mobile ↔ Blasto Vibe (vibe.blasto.dev)
 ```
 
-Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds the owner, configuration, conversations, files and task queue. An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names and up to 80 messages. Choose a trusted backend.
+Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database you choose. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is fine for many cases. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names, recent messages and a summary of older ones. Choose a trusted backend.
 
 Blasto Vibe is a companion service. Configure its connection to the intended Core project and Bots workspace in the companion deployment where supported. The walkthrough checks the supplied Core and Vibe URLs for valid configuration. This Worker has no shared identity, automatic conversation sync or Vibe provisioning protocol.
 
 ## 2. Try a local workspace
+
+This section is for Blasto maintainers. Customers use the [Blasto stack installer](#install-without-technical-knowledge) or the [licensed Docker image](self-hosting.md#run-one-instance) and need no checkout.
 
 Install Node 22 and Wrangler 4. From the root of the `blastoinc/bots` checkout run
 
@@ -31,11 +48,28 @@ Before starting Wrangler, remove the two placeholder backend variables from the 
 
 ## 3. Deploy the Worker and database
 
+The commands in this section are for Blasto maintainers who deploy from a checkout. Customers use the compiled packages. Step 4 applies to every installation.
+
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
-2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment. No separate database server is needed.
-3. Restrict access to the deployment during registration. Run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
+2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
+3. Restrict access to the deployment during registration. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
 4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
+
+### What the installer sets
+
+An installer or script must supply these values itself and never ask the user for them. Setup then skips the database question and offers **Verify** instead of asking for the Core URL and token.
+
+| Purpose | Cloudflare | Node or Docker |
+| --- | --- | --- |
+| Database choice | `DATABASE_PROVIDER` set to `hyperdrive` (recommended) or `d1` | `STORAGE_BACKEND=mysql` |
+| Database connection | Binding `HYPERDRIVE` or `DB` | `DATABASE_URL` |
+| Blasto Core | Secrets `CORE_URL` and `CORE_API_TOKEN` | The same names |
+| Owner invites | Secret `BLASTO_INVITE_SERVICE_SECRET` | The same name |
+| License | Secrets `BLASTO_LICENSE_KEY` and `LICENSE_ED25519_PUBLIC_KEY` | The same names |
+| Domain | A custom domain route on the Worker | `PUBLIC_URL` and a TLS proxy |
+
+On Cloudflare, `npm run deploy:cloudflare -- --database hyperdrive` runs without prompts when `DATABASE_URL`, `CORE_URL` and `CORE_API_TOKEN` are in its environment. Use `--database d1` without `DATABASE_URL` for D1. Pass `--database` on every later run too, so that the choice stays fixed. The command does not set the domain, invite or license values.
 
 Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
 
@@ -43,11 +77,13 @@ For optional object storage, provision a private R2, S3 or GCS bucket or an Azur
 
 ## 4. Connect a provider and companion services
 
-Open **#setup**. Supply the Blasto Core URL and its admin token, or verify the existing connection. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
+Open **#setup**. If the deployment does not set a database, choose one first. Hyperdrive with MySQL is recommended. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 
 Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. Send a short DM to confirm a real model can answer.
 
-The deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
+For maintainers, the deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
 
 ## 5. Enable Cloudflare Email Sending
 
@@ -91,6 +127,8 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 
 ## Troubleshooting
 
+- **503 `DATABASE_UNAVAILABLE`** - A new installation cannot reach its database. Check the binding, the MySQL user's permissions and that Hyperdrive points to MySQL. It retries about every 30 seconds.
+- **Changes waiting to be saved** - Open **Settings → Setup / Storage** for the count and the last error. Changes stay in the Durable Object until the database accepts them.
 - **Missing code** - Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
 - **401 or wrong workspace** - Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
 - **Provider pending** - Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.

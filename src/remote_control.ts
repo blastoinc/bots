@@ -80,7 +80,8 @@ async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage)
       method: req.method,
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
-      headers: { "X-Blasto-Surface": req.headers.get("X-Blasto-Surface") || "web", Authorization: "Bearer " + s.core_token, "Content-Type": "application/json" },
+      headers: { "X-Blasto-Surface": req.headers.get("X-Blasto-Surface") || "web", Authorization: "Bearer " + s.core_token, "Content-Type": "application/json",
+        ...(s.core_user_id && { "X-Blasto-User-Id": s.core_user_id }) },
       body: req.body ? await req.arrayBuffer() : undefined,
     })
     if (!res.ok) {

@@ -1,5 +1,6 @@
 import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
+import { choices, standard, type Database, type Provider as DatabaseProvider } from "./database.ts"
 import { callCore, type Settings } from "./core-connection.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
@@ -15,7 +16,7 @@ const providers = {
 }
 type Choice = keyof typeof providers
 type Provider = { type: string; model: string; options: { base_url?: string; api_key_env?: string } }
-type Step = "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endpoint" | "model" | "team" | "done"
+type Step = "database" | "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endpoint" | "model" | "team" | "done"
 export interface Setup {
   step: Step
   revision: number
@@ -30,6 +31,7 @@ export interface Setup {
 function prompt(x: Setup): [string, string[]] {
   const [, , model, key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
+    case "database": return [en.askDatabase, [...choices, "durable_object"]]
     case "url": return [en.welcome, []]
     case "token": return [en.askToken, []]
     case "verify": return [en.verifyConnection, ["Verify"]]
@@ -45,9 +47,11 @@ function prompt(x: Setup): [string, string[]] {
   }
 }
 
-export function initial(s: Settings, saved?: Setup): Setup {
+const connect = (s: Settings): Step => !s.core_url ? "url" : !s.core_token ? "token" : "verify"
+
+export function initial(s: Settings, saved?: Setup, askDatabase = false): Setup {
   const x: Setup = {
-    step: !s.core_url ? "url" : !s.core_token ? "token" : "verify",
+    step: askDatabase ? "database" : connect(s),
     revision: saved ? saved.revision + 1 : 0,
     messages: [],
     providers: saved?.providers ?? {},
@@ -61,6 +65,9 @@ export function initial(s: Settings, saved?: Setup): Setup {
 function replyLabel(value: string, lang: Language) {
   const t = translator(lang)
   switch (value) {
+    case "hyperdrive": return t("databaseRecommended", { name: t("databaseHyperdrive") })
+    case "d1": return t("databaseD1")
+    case "durable_object": return t("databaseBuiltIn")
     case "round_robin": return t("roundRobin")
     case "least_busy": return t("leastBusy")
     case "weighted": return t("weighted")
@@ -130,9 +137,9 @@ async function phrase(ai: Ai | undefined, instruction: string) {
   return instruction
 }
 
-export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en") {
+export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en", database?: Database) {
   if (d.action === "sync") return sync(x, s)
-  if (d.action === "restart") return initial(s, x)
+  if (d.action === "restart") return initial(s, x, !!database && !database.pinned)
   requireValue(d.revision === x.revision, en.changed)
   const value = typeof d.text === "string" ? d.text.trim() : ""
   const reply = prompt(x)[1].find(r =>
@@ -140,6 +147,11 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   )
   let label = reply
   switch (x.step) {
+    case "database":
+      requireValue(reply && database)
+      await database.select(standard(reply as DatabaseProvider))
+      x.step = connect(s)
+      break
     case "url":
       requireValue(validUrl(value), en.enterUrl)
       s.core_url = value

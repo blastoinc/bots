@@ -1,15 +1,16 @@
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
-import { backendAction, coreSecrets, deployedUrl, generateToken, options, plan } from "./deploy-helpers.mjs"
+import { backendAction, coreSecrets, databaseAnswer, databaseQuestion, databaseResource, deployedUrl, generateToken,
+  hasBinding, options, plan, printable } from "./deploy-helpers.mjs"
 
 function run(cmd, args, cwd, input = "", allowFailure = false) {
-  const { CORE_API_TOKEN, CORE_URL, FOREMAN_API_TOKEN, FOREMAN_URL, ...env } = process.env
+  const { CORE_API_TOKEN, CORE_URL, FOREMAN_API_TOKEN, FOREMAN_URL, DATABASE_URL, ...env } = process.env
   const result = spawnSync(cmd, args, { cwd, input, env, encoding: "utf8" })
   if (result.error) throw result.error
-  if (result.status && !allowFailure) throw Error(cmd + " " + args.join(" ") + " failed. Check your Wrangler login and project configuration.")
+  if (result.status && !allowFailure) throw Error(cmd + " " + printable(args) + " failed. Check your Wrangler login and project configuration.")
   return result
 }
 const wrangler = (cwd, ...args) => run("npx", ["wrangler", ...args], cwd).stdout
@@ -20,6 +21,38 @@ function secrets(cwd) {
   if (!result.status) return JSON.parse(result.stdout).map(s => s.name)
   if (/10007\b|worker .*not found/i.test(result.stderr + result.stdout)) return []
   throw Error("Could not inspect existing secrets. Check npx wrangler secret list before retrying.")
+}
+
+async function ask(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try { return await rl.question(question) } finally { rl.close() }
+}
+// Suppress readline echo for credentials.
+async function askHidden(question) {
+  const hidden = createInterface({ input: process.stdin, terminal: true })
+  process.stdout.write(question)
+  try { return (await hidden.question("")).trim() } finally { hidden.close(); console.log() }
+}
+
+/** Returns the database to pin, or nothing to keep the current one. */
+async function database(config, firstSetup) {
+  const bindings = readFileSync("wrangler.jsonc", "utf8")
+  let choice = config.database
+  if (!choice) {
+    if (!firstSetup || !process.stdin.isTTY || ["hyperdrive", "d1"].some(name => hasBinding(bindings, name))) return
+    choice = databaseAnswer(await ask(databaseQuestion))
+  }
+  if (choice === "durable_object" || hasBinding(bindings, choice)) return choice
+  let url = config.mysqlUrl
+  if (choice === "hyperdrive" && !url && process.stdin.isTTY)
+    url = await askHidden("MySQL URL (mysql://user:password@host:3306/database): ")
+  const args = databaseResource(choice, url)
+  console.log("Creating " + (choice === "d1" ? "D1 database" : "Hyperdrive configuration") + " blasto-bots…")
+  try { wrangler(".", ...args) } catch (error) {
+    throw Error(error.message + " If blasto-bots already exists, add its ID to wrangler.jsonc and run this again.")
+  }
+  console.log("Added its binding to wrangler.jsonc. Keep that change for later deployments.")
+  return choice
 }
 
 async function main() {
@@ -40,16 +73,19 @@ async function main() {
       action = backendAction(config, false, /^y/i.test(answer))
       if (action === "connect") {
         url = (await rl.question("Blasto Core HTTPS URL: ")).trim()
-        // Suppress readline echo for the token.
         rl.close()
-        const hidden = createInterface({ input: process.stdin, terminal: true })
-        process.stdout.write("Blasto Core admin token: ")
-        try { token = (await hidden.question("")).trim() } finally { hidden.close(); console.log() }
+        token = await askHidden("Blasto Core admin token: ")
         options([], { CORE_URL: url, CORE_API_TOKEN: token })
         if (!token) throw Error("Missing credentials.")
       }
     } finally { rl.close() }
   }
+
+  if (!existsSync("node_modules/mysql2")) {
+    console.log("Installing dependencies…")
+    run("npm", ["ci"], ".")
+  }
+  const provider = await database(config, action !== "preserve")
 
   const temp = mkdtempSync(join(tmpdir(), "blasto-bots-"))
   let file
@@ -66,11 +102,11 @@ async function main() {
       file = resolve(".blasto-bots-deploy" + (config.overwrite ? "-" + Date.now() : "") + ".json")
       writeFileSync(file, JSON.stringify({ CORE_API_TOKEN: token }), { mode: 0o600, flag: "wx" })
       console.log("Saved Blasto Core admin token in", file)
-      url = deployedUrl(wrangler(cwd, "deploy"))
+      url = deployedUrl(wrangler(cwd, "deploy", "--minify"))
       run("npx", ["wrangler", "secret", "put", "CORE_API_TOKEN"], cwd, token + "\n")
       writeFileSync(file, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }))
     }
-    const args = ["deploy"]
+    const args = ["deploy", "--minify", ...(provider ? ["--var", "DATABASE_PROVIDER:" + provider] : [])]
     if (action !== "preserve") {
       const path = join(temp, "secrets.json")
       writeFileSync(path, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }), { mode: 0o600 })

@@ -54,7 +54,7 @@ export function validateStorage(input: unknown, current = defaultStorage) {
     const clean: Record<string, string> = { provider: data.provider }
     for (const name of names) {
       const value = data[name]
-      const optional = ["endpoint", "prefix", "connection_env"].includes(name) || (data.provider === "r2" && name === "bucket")
+      const optional = ["endpoint", "prefix", "connection_env", "database_id", "hyperdrive_id"].includes(name) || (data.provider === "r2" && name === "bucket")
       if (optional && (value === undefined || value === "")) continue
       const key = section + "." + name
       if (typeof value !== "string" || !value.trim()) {

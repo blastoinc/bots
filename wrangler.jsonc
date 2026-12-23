@@ -1,5 +1,6 @@
 {
   "upload_source_maps": false,
+  "minify": true,
   "name": "blasto-bots",
   // Optional after running npx wrangler email sending enable blasto.dev and verifying DNS
   // "send_email": [{ "name": "EMAIL" }],
@@ -14,9 +15,17 @@
   //   { "binding": "BUCKET", "bucket_name": "bots" }
   // ],
   // Optional VIBE_URL and secret VIBE_API_TOKEN connect a remote Vibe service.
-  // "d1_databases": [{ "binding": "DB", "database_name": "bots", "database_id": "<database-id>" }],
+  // Database: npm run deploy:cloudflare -- --database hyperdrive (recommended) or --database d1 adds the binding here.
+  // Hyperdrive needs a MySQL database. Create its configuration with --caching-disabled.
   // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],
+  // "d1_databases": [{ "binding": "DB", "database_name": "blasto-bots", "database_id": "<database-id>" }],
+  // Set DATABASE_PROVIDER to hyperdrive, d1 or durable_object to choose at deployment instead of in Setup.
+  // "vars": { "DATABASE_PROVIDER": "hyperdrive" },
+  // Optional Service Binding for license calls when Blasto Admin runs on the same Cloudflare account.
+  // "services": [{ "binding": "ADMIN", "service": "blasto-admin" }],
   "compatibility_date": "2026-05-01",
+  // The MySQL driver uses Node APIs.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"],
   "durable_objects": { "bindings": [{ "name": "BOTS", "class_name": "BotsDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotsDO"] }]
 }

@@ -79,7 +79,7 @@ function setup(t) {
     now += 65000
     await start().alarm() // Force a cold start between polls.
   }
-  return { api, calls, schedule, fire, poll, capabilities, db }
+  return { api, app, calls, schedule, fire, poll, capabilities, db }
 }
 
 test("Core schedule calls use scoped delegation, project and query parameters with manual redirects", async t => {
@@ -168,6 +168,22 @@ test("chat creates a schedule and polls jobs without dispatching a second turn o
   assert.equal(replies[0].meta.model, "gpt-5")
   assert.equal((await api("state/unread")).threads.chief, 2)
   assert.deepEqual(calls.filter(c => c.method === "POST").map(c => c.path), [base])
+})
+
+test("chat schedules keep the picked model's provider and leave messages with files as normal turns", async t => {
+  const { api, app, calls, db } = setup(t)
+  const text = "check email every 5 minutes"
+  await api(chat, "POST", { text, model: "gpt-5", provider: "openai", smart_routing: false })
+  assert.deepEqual(calls.at(-1).body.task, { prompt: "check email", kind: "research", provider: "openai", model: "gpt-5" })
+  const body = new FormData()
+  body.append("file", new File(["hello"], "notes.txt", { type: "text/plain" }))
+  const res = await app.fetch(new Request("https://bots.test/api/attachments", { method: "POST", body }))
+  const { attachment } = await res.json()
+  assert.equal(res.status, 201)
+  const message = await api(chat, "POST", { text, attachment_ids: [attachment.id] })
+  assert.equal(message.attachments[0].id, attachment.id)
+  assert.ok(db.get("work/chief"))
+  assert.equal(calls.filter(c => c.path === base && c.method === "POST").length, 1)
 })
 
 test("daily and explicit commands use the local zone and preserve reply threads", async t => {

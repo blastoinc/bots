@@ -3,7 +3,7 @@ import { actionContext, discover, invokeConnector, previewJob, redactJob, submit
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
 import { help } from "./help.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
-import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
+import { normalizeLanguage, requestLanguage, type Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
@@ -12,22 +12,28 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
-  handoff, parseDirectives, payload, pinnedFirst, recipients,
+  chatTurn, handoff, parseDirectives, pinnedFirst, recipients,
 } from "./team.ts"
+import { HISTORY_LIMIT, type ContextUsage } from "./context-budget.ts"
+import {
+  ATTACHMENT_POLICY, attachmentRecord, attachmentResponse, blank, conversationFiles, inspection, ownsAttachment,
+  readUpload, resolveAttachments, saveAttachment, withImages,
+} from "./attachments.ts"
 import { defaults, type Settings, type Result, callCore, answer } from "./core-connection.ts"
-import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
+import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
-import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
+import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
 import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound, type Schedule } from "./core-client.ts"
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
-import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
+import { botModel, describe, LiveCatalog, modelChoices, modelName, providerName, usable, voiceCatalog } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 import { VibeBridgeClient } from "./vibe.ts"
+import { labels, same, type Database } from "./database.ts"
 import { defaultStorage, fields, validateStorage, type StorageConfig } from "./storage_config.ts"
 
 export { API_VERSION }
@@ -36,6 +42,8 @@ const capabilities = {
   schedules: true, schedules_api_version: "v1",
   in_app_docs: true,
   help_assistant: true,
+  attachments: true,
+  context_budget: true,
   ...contract.capabilities,
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
@@ -44,6 +52,7 @@ const capabilities = {
   ...coreCapabilities,
   ...vcsMetadata.capabilities,
   vcs_api_version: vcsMetadata.api_version,
+  smart_routing: true,
   vibe_bridge: true,
   bidirectional_context_sync: true,
   chat_project_actions: true,
@@ -96,6 +105,7 @@ const json = Response.json.bind(Response)
 const uuid = () => crypto.randomUUID()
 const messagePrefix = (thread: string, parent?: string) =>
   parent ? "reply/" + thread + "/" + parent + "/" : "msg/" + thread + "/"
+const usageKey = (thread: string, parent?: string) => "usage/" + thread + (parent ? "/" + parent : "")
 const workKey = (thread: string, parent?: string) => "work/" + thread + (parent ? "/" + parent : "")
 const withBubble = (icon: Icon) => ({ ...icon, bubble: bubbleColors(icon.color) })
 function check(ok: unknown, message = en.invalid): asserts ok {
@@ -133,6 +143,7 @@ export class App {
   private active = 0
   private maintenance = false
   private browsers = new Map<string, Browsers>()
+  private catalogs = new Map<string, LiveCatalog>()
   private setups = new Set<string>()
 
   constructor(
@@ -140,6 +151,7 @@ export class App {
     private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
     private engine?: MigrationEngine,
+    private database?: Database,
   ) {}
 
   async fetch(req: Request) {
@@ -185,8 +197,14 @@ export class App {
     } : this.env
     const browsers = this.browsers.get(context.prefix) ?? new Browsers()
     this.browsers.set(context.prefix, browsers)
-    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
+    const catalog = this.catalogs.get(context.prefix) ?? new LiveCatalog()
+    this.catalogs.set(context.prefix, catalog)
+    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers, catalog, this.store, context.prefix ? undefined : this.database)
   }
+
+  // Space participants read a file from its uploader's storage. Only the installation owner's
+  // workspace uses the configured backend.
+  private store = (prefix: string) => new ObjectStore(workspaceStorage(this.db, prefix), prefix ? {} : this.env)
 
   // Process one turn per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
@@ -246,6 +264,9 @@ class Workspace {
     private context: Context,
     private setups: Set<string>,
     private browsers: Browsers,
+    private catalog: LiveCatalog,
+    private store: (prefix: string) => ObjectStore,
+    private database?: Database,
   ) {
     this.db = workspaceStorage(shared, context.prefix)
   }
@@ -266,7 +287,7 @@ class Workspace {
     return { ...team, settings: { ...defaults, ...settings } }
   }
 
-  settings(saved: Settings = defaults) {
+  settings(saved: Settings = defaults): typeof defaults & Settings {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
     // A URL override alone must not redirect another server's saved credential.
     const changedUrl = this.coreUrl && saved.core_url && this.coreUrl !== saved.core_url
@@ -277,6 +298,7 @@ class Workspace {
       core_url: this.coreUrl || saved.core_url,
       core_token: this.coreToken || (changedUrl ? "" : saved.core_token),
       push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
+      core_user_id: coreUser(this.shared, this.context),
     }
   }
 
@@ -535,7 +557,7 @@ class Workspace {
         ...progress, configured, tested,
         steps: [
           { id: "owner", label: "Owner account and authentication", status: owner ? "complete" : "pending" },
-          { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" },
+          this.storageStep(requestLanguage(req, this.db)),
           { id: "email", label: "Cloudflare Email Sending · test acceptance", status: tested ? "complete" : configured ? "pending" : "optional" },
           { id: "worker", label: "Worker and provider · connect in #setup", status: connected ? "complete" : "pending" },
           { id: "services", label: "Blasto Core and Blasto Vibe URLs", status: core && vibe && validUrl(core) && validUrl(vibe) ? "complete" : core || vibe ? "pending" : "optional" },
@@ -546,13 +568,64 @@ class Workspace {
     return json({ error: translator(requestLanguage(req, this.db))("missing") }, { status: 404 })
   }
 
-  private objects = () => new ObjectStore(this.db, this.env)
+  private storageStep(lang: Language) {
+    const status = this.database?.status()
+    if (!status || status.active === "durable_object")
+      return { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" }
+    const t = translator(lang)
+    return { id: "storage", label: t("databaseStep", { name: t(labels[status.active]) }), status: status.error ? "pending" : "complete" }
+  }
+
+  private objects = () => this.store(this.context.prefix)
 
   private async hydrate(bot: Bot) {
     const files = await Promise.all(bot.files.map(async f => f.object
       ? { ...f, content: new TextDecoder().decode(await this.objects().get(f.object)) }
       : f))
     return { ...bot, files }
+  }
+
+  // Every chat path builds its job here, so prompts, previews and reported usage always agree.
+  private async turn(bot: Bot, bots: Bot[], thread: string, history: Message[], options: TurnOptions) {
+    const { parent } = options
+    const vibe = new VibeBridgeClient(this.db, this.settings(this.savedTeam()?.settings))
+    return chatTurn(await this.hydrate(bot), bots, history, options, vibe.linked(thread), {
+      workspace_id: this.context.workspace,
+      entries: context(this.db).entries,
+      attachments: conversationFiles(this.shared, parent ? [parent, ...history] : history),
+    })
+  }
+
+  // A group reports the bot with the least room left.
+  private async usage(targets: Bot[], ...args: [bots: Bot[], thread: string, history: Message[], options: TurnOptions]) {
+    const all: ContextUsage[] = []
+    for (const bot of targets) all.push((await this.turn(bot, ...args)).context_usage)
+    return all.reduce((a, b) => b.utilization_pct > a.utilization_pct ? b : a)
+  }
+
+  private async attachments(req: Request, url: URL) {
+    const [, id, inspect] = url.pathname.match(/^\/api\/attachments(?:\/([\w-]+)(\/inspect)?)?$/) ?? []
+    if (req.method === "GET" && id === "policy" && !inspect) return json(ATTACHMENT_POLICY)
+    if (req.method === "GET" && id) {
+      const record = attachmentRecord(this.shared, id)
+      // Unknown and private files look the same from outside.
+      if (!record || !(ownsAttachment(record, this.context) ||
+          record.shared_spaces.some(space => spaceAllows(this.shared, this.context, space, "read")))) return
+      const store = this.store(record.prefix)
+      if (inspect) return json(await inspection(this.shared, record, store), { headers: { "Cache-Control": "no-store" } })
+      return attachmentResponse(record, await store.get(record.object), url.searchParams.get("inline") === "1")
+    }
+    if (req.method !== "POST" || url.pathname !== "/api/attachments") return
+    const upload = await readUpload(req)
+    const { space_id, thread_id } = upload
+    check((space_id === undefined || typeof space_id === "string") && (thread_id === undefined || typeof thread_id === "string"),
+      en.attachmentInvalid)
+    if (space_id && !spaceAllows(this.shared, this.context, space_id, "post"))
+      return json({ ok: false, api_version: API_VERSION, error: translator(requestLanguage(req, this.db))("forbidden") }, { status: 403 })
+    const { bots, rooms } = this.team()
+    check(!thread_id || [...bots, ...rooms].some(x => x.id === thread_id), "Unknown thread")
+    const attachment = await saveAttachment(this.shared, this.objects(), this.context, upload, { space_id, thread_id })
+    return json({ attachment }, { status: 201 })
   }
 
   private async storeFile(file: Bot["files"][number]) {
@@ -609,7 +682,7 @@ class Workspace {
       check(data.version === 1, "Unsupported snapshot")
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
-      for (const prefix of ["msg/", "reply/", "replies/", "icon/"])
+      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
       for (const [key, msg] of data.messages) this.db.put(key, msg)
       for (const [key, icon] of data.icons ?? []) this.db.put(key, icon)
@@ -783,6 +856,7 @@ class Workspace {
         /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
+      if (/^\/api\/attachments(\/|$)/.test(pathname)) return await this.attachments(req, url) ?? missing()
       if (!match) {
         const s = this.settings(this.savedTeam()?.settings)
         if ((method === "GET" && pathname === "/api/help/docs") || (method === "POST" && pathname === "/api/help/ask"))
@@ -827,14 +901,26 @@ class Workspace {
           const synced = d.sync_core === true ? (await client.configureStorage(config)).ok : null
           return result({ storage_backend: config.backend, core_synced: synced })
         }
-        const current = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
-        if (id === "config" && method === "GET") return result({ config: current })
+        const database = this.database
+        const databaseStatus = () => {
+          const status = database?.status()
+          return status && { database_status: { ...status, error: status.error && localize(status.error, lang) } }
+        }
+        const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+        const pinned = database?.pinned
+        const current: StorageConfig = pinned && Object.hasOwn(fields.database, pinned.provider) && !same(pinned, saved.database)
+          ? { ...saved, database: pinned as StorageConfig["database"] } : saved
+        if (id === "config" && method === "GET") return result({ config: current, ...databaseStatus() })
         const test = id === "test" && method === "POST"
         if (!test && !(id === "config" && (method === "PUT" || method === "POST"))) return missing()
         const { config, checks } = validateStorage(test && !Object.keys(d).length ? current : d, current)
         if (!config) return json({ ok: false, api_version: API_VERSION, error: "Invalid storage settings", checks }, { status: test ? 200 : 400 })
-        if (!test) this.db.put("storage/config", config)
-        return result({ config, checks })
+        if (test) return result({ config, checks })
+        // Clients send the whole form back, so an unchanged pinned database is not an attempt to switch.
+        const unchanged = JSON.stringify(config.database) === JSON.stringify(current.database)
+        if (database && "database" in d && !(pinned && unchanged)) await database.configure(config.database)
+        this.db.put("storage/config", config)
+        return result({ config, checks, ...databaseStatus() })
       }
       if (route === "vibe" && id === "projects") {
         if (!sub && method === "GET")
@@ -875,7 +961,7 @@ class Workspace {
       }
       const setup = () => {
         const x = this.db.get<Setup>("onboarding")
-        if (!x) return initial(s)
+        if (!x) return initial(s, undefined, !!this.database && !this.database.pinned && !this.database.chosen)
         // A redeploy can supply previously missing credentials.
         if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
@@ -896,7 +982,8 @@ class Workspace {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { core_token, vibe_token, push_webhook_url, ...summary } = s
+          const { core_token, vibe_token, push_webhook_url, core_user_id, ...summary } = s
+          const live = await this.catalog.read(s)
           return json({
             workspace_id: workspace, user_id: user,
             ...metadata,
@@ -904,10 +991,12 @@ class Workspace {
             walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b)))),
             rooms: pinnedFirst(rooms),
-            models: catalog([
+            models: modelChoices(live, [
               ...Object.values(setup().providers).map((p) => p.model),
               ...bots.map((b) => b.routing.model),
             ]),
+            core_models: live?.models ?? [],
+            providers: live?.providers ?? [],
             voice_models: voiceCatalog(s.voice_model),
             unread: this.unread(),
             settings: {
@@ -941,11 +1030,31 @@ class Workspace {
           const localized = (m: Message) => m.sender_type === "system" ? { ...m, text: localize(m.text, lang) } : m
           if (parentId) {
             check(parent, "Message not found")
-            return json({ parent, messages: this.messages(id, undefined, parentId).map(localized), thinking: !!busy, vibe: vibe.linked(id) })
+            return json({
+              parent, messages: this.messages(id, undefined, parentId).map(localized), thinking: !!busy, vibe: vibe.linked(id),
+              context_usage: this.db.get<ContextUsage>(usageKey(id, parentId)),
+            })
           }
           const counts = this.replyCounts(id)
           const messages = this.messages(id).map(localized).map((m) => (counts[m.id] ? { ...m, reply_count: counts[m.id] } : m))
-          return json({ messages, thinking: !!busy, vibe: vibe.linked(id) })
+          return json({ messages, thinking: !!busy, vibe: vibe.linked(id), context_usage: this.db.get<ContextUsage>(usageKey(id)) })
+        }
+        if (route === "threads" && sub === "context" && !fileId && (bot || room)) {
+          check(!parentId || parent, "Message not found")
+          const targets = bot ? [bot] : bots.filter(b => room!.members.includes(b.id))
+          check(targets.length, en.addMembers)
+          const model = modelName(searchParams.get("model") ?? undefined)
+          const history = this.messages(id, HISTORY_LIMIT, parent?.id)
+          return result({ context_usage: await this.usage(targets, bots, id, history, { model, parent }) })
+        }
+        // Workers open a bot file here when the prompt holds only part of it.
+        if (route === "bots" && bot && sub === "files" && fileId) {
+          const file = (await this.hydrate(bot)).files.find(f => (f.id ?? f.name) === fileId)
+          if (!file) return missing()
+          return new Response(file.content, { headers: {
+            "Content-Type": "text/plain;charset=utf-8", "Content-Disposition": "attachment",
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+          } })
         }
         return missing()
       }
@@ -967,8 +1076,13 @@ class Workspace {
             if (step === "token") d.token = value
             else d.text = value
           }
-          const next = await advance(x, s, d, this.env.AI, lang)
+          const next = await advance(x, s, d, this.env.AI, lang, this.database)
           if (next) {
+            if (step === "database" && !d.action && this.database) {
+              const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+              if (!same(this.database.choice, saved.database))
+                this.db.put("storage/config", { ...saved, database: this.database.choice as StorageConfig["database"] })
+            }
             // Other team edits may have landed during a network call.
             const latest = this.savedTeam()
             const target = (latest ?? team).settings
@@ -1030,7 +1144,7 @@ class Workspace {
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.core_url !== s.core_url || updated.core_token !== s.core_token))
-          this.db.put("onboarding", initial(updated, x))
+          this.db.put("onboarding", initial(updated, x, x.step === "database"))
         if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
       }
@@ -1075,30 +1189,39 @@ class Workspace {
         check(!busy, en.threadBusy)
         check(d.mode === undefined || d.mode === "chat" || d.mode === "voice", "Invalid mode")
         const reply = d.answer === undefined ? d.text : d.answer
-        const text = field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
+        const attachments = resolveAttachments(this.shared, this.context, d.attachment_ids)
+        const text = attachments.length && blank(reply) ? ""
+          : field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
+        const files = attachments.length ? { attachments } : {}
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, en.addMembers)
         const model = modelName(d.model ?? d.model_override)
+        // Older apps send only a model, so name its provider when Core has reported one.
+        const serving = this.catalog.peek(s)?.models.filter((m) => m.model === model && usable(m)).map((m) => m.provider!) ?? []
+        const provider = providerName(d.provider) ??
+          (targets.some((b) => serving.includes(b.routing.provider ?? "")) ? undefined : serving[0])
+        const smart_routing = d.smart_routing ?? undefined
+        check(smart_routing === undefined || typeof smart_routing === "boolean")
         const requested = modelName(d.voice_model)
         const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
         const guard = actionContext(req, d, "worker")
         if (d.dry_run === true) {
-          const history = this.messages(id, parent ? 78 : 79, parent?.id)
-          history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString() })
-          const prompt = formatSystemContextPrompt(context(this.db).entries, text)
+          const history = this.messages(id, HISTORY_LIMIT - 1, parent?.id)
+          history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString(), ...files })
           const previews = await Promise.all(targets.map(async target => {
-            const body = payload(await this.hydrate(target), bots, history, { model, voice, parent }, vibe.linked(id), prompt)
-            return { ...await previewJob(s, target.id, body, guard), bot_id: target.id }
+            const { body, context_usage } = await this.turn(target, bots, id, history, { model, provider, smart_routing, voice, parent })
+            return { ...await previewJob(s, target.id, body, guard), bot_id: target.id, context_usage }
           }))
           return result({ previews })
         }
-        if (d.answer === undefined && targets.length === 1) {
+        // A schedule cannot carry files, so a message with attachments stays a normal turn.
+        if (d.answer === undefined && targets.length === 1 && !attachments.length) {
           try {
             const request = chatSchedule(text, d.timezone)
             if (request) {
               const conversation_id = parent ? id + "/" + parent.id : id
               const schedule = await this.schedules(team).create(targets[0].id, {
-                trigger: request.trigger, task: { prompt: request.prompt, ...(model !== "auto" && { model }) }, conversation_id,
+                trigger: request.trigger, task: { prompt: request.prompt, ...(model !== "auto" && { model, ...(provider && { provider }) }) }, conversation_id,
               }, guard.surface)
               const msg = this.add(id, text, "user", "You", 0, undefined, { parent_id: parent?.id })
               const confirmation = t("scheduleCreated", { name: schedule.name, when: describeTrigger(schedule.trigger, lang) })
@@ -1113,7 +1236,9 @@ class Workspace {
           parent_id: parent?.id,
           meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
           voice: voice ? describe(voice) : undefined,
+          ...files,
         })
+        const history = this.messages(id, HISTORY_LIMIT, parent?.id)
         const items = extractAutoLearnedEntries(text, msg.id)
         if (items.length) {
           try {
@@ -1129,6 +1254,8 @@ class Workspace {
           turns: targets.map((b) => ({ bot: b.id, hop: 0 })),
           due: Date.now(),
           model,
+          provider,
+          smart_routing,
           voice,
           parent,
         }
@@ -1138,11 +1265,18 @@ class Workspace {
             "system", "System", 0, undefined, { parent_id: parent?.id },
           )
         else this.db.put(workKey(id, parent?.id), work)
-        const response = save(msg)
+        this.db.put("team", team)
         const warning = await vibe.record(msg)
         if (warning) this.add(id, warning, "system", "System", 0, undefined, { parent_id: parent?.id })
         if (s.core_url) await this.schedule(work.due)
-        return response
+        try {
+          const context_usage = await this.usage(targets, bots, id, history, { model, provider, smart_routing, voice, parent })
+          this.db.put(usageKey(id, parent?.id), context_usage)
+          return json({ ...msg, context_usage })
+        } catch {
+          // The turn is already queued, so a usage report must never turn it into an error.
+          return json(msg)
+        }
       }
 
       if (method === "PATCH") {
@@ -1194,6 +1328,7 @@ class Workspace {
           )
           const r = { difficulty: "auto", ...bot?.routing, ...d.routing }
           check(["auto", "low", "medium", "high"].includes(r.difficulty), en.invalidDifficulty)
+          check(r.smart_routing == null || typeof r.smart_routing === "boolean")
           const next: Bot = {
             ...(bot?.icon && { icon: bot.icon }),
             id: id || uuid(),
@@ -1203,7 +1338,8 @@ class Workspace {
             role: field(d.role ?? bot?.role ?? ""),
             system_instructions: field(d.system_instructions ?? bot?.system_instructions ?? ""),
             files: bot?.files ?? [],
-            routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? "") },
+            routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? ""),
+              ...(r.smart_routing != null && { smart_routing: r.smart_routing }) },
             pinned: d.pinned ?? bot?.pinned ?? false,
           }
           if (create && d.files !== undefined) {
@@ -1259,6 +1395,8 @@ class Workspace {
         for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
       this.db.delete("replies/" + id)
       this.db.delete("icon/" + id)
+      this.db.delete(usageKey(id))
+      for (const [key] of this.db.list({ prefix: usageKey(id) + "/" })) this.db.delete(key)
       this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
@@ -1288,12 +1426,15 @@ class Workspace {
     try {
       check(bot, en.removed)
       if (!turn.job) {
-        const history = this.messages(thread, parent ? 79 : 80, parent?.id)
-        const prompt = formatSystemContextPrompt(context(this.db).entries, history.at(-1)?.text)
-        const body = turn.pending?.body ?? payload(await this.hydrate(bot), team.bots, history, work, vibe.linked(thread), prompt)
+        let body = turn.pending?.body
+        if (!body) {
+          const built = await this.turn(bot, team.bots, thread, this.messages(thread, HISTORY_LIMIT, parent?.id), work)
+          this.db.put(usageKey(thread, parent?.id), built.context_usage)
+          body = built.body
+        }
         // An alarm can be redelivered after Core accepted the job but before we saved its ID.
         check(!turn.dispatching, en.trust_uncertain)
-        const submission = await submitJob(s, bot.id, body, () => {
+        const submission = await submitJob(s, bot.id, await withImages(body, this.shared, this.store), () => {
           turn.dispatching = true
           this.db.put(key, work)
         }, turn.pending, work.guard)
@@ -1303,7 +1444,8 @@ class Workspace {
             notice = "human_needed"
             this.add(thread, en.trust_approval_required, "system", "System", turn.hop, undefined, scope)
           }
-          turn.pending = submission.pending
+          // Image data is added again for the approved retry.
+          turn.pending = { ...submission.pending, body }
         } else {
           const job = submission.result.task_ids?.[0]
           check(typeof job === "string" && job && job !== "." && job !== "..", en.noTask)

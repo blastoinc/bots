@@ -191,7 +191,7 @@ export interface ScheduledJob extends Result {
   source_context: Schedule["source"]
 }
 
-// Delegation is limited to schedule operations and their jobs. Never copy request headers.
+// Schedules and their jobs always name the user, even the installation owner. Never copy request headers.
 export async function scheduleClient(s: Settings, user: string, surface?: string) {
   if (!s.core_url || !s.core_token || !/^[\w.@+-]{1,128}$/.test(user) || user.includes(".."))
     throw new ApiError(503, "scheduleUnavailable", en.scheduleUnavailable)

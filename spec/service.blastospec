@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 5,
+  "revision": 7,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -44,7 +44,8 @@
         "hyperdrive",
         "durable_objects",
         "sqlite",
-        "postgres"
+        "postgres",
+        "mysql"
       ],
       "blob_backends": [
         "r2",
@@ -59,6 +60,7 @@
         "Worker memory and isolate globals are disposable caches; never the only copy of state.",
         "The cloudflare-worker runtime has no durable local filesystem.",
         "Durable and blob backends are chosen independently.",
+        "With D1, Hyperdrive or direct MySQL, the Durable Object or local SQLite file is the working copy for synchronous reads. Record each change in the durable outbox before committing it to the database.",
         "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces."
       ]
     },
@@ -101,7 +103,17 @@
   "invariants": [
     {
       "id": "core-scheduled-tasks",
-      "rule": "Follow spec/schedules.blasto.json. Only Blasto Core schedules and dispatches tasks. Delegate the authenticated user on schedule and scheduled job requests only. Require owner, workspace, bot and source checks. Use the existing authorized alarm queue for result reads and workspace-scoped run IDs to prevent duplicate chat messages.",
+      "rule": "Follow spec/schedules.blasto.json. Only Blasto Core schedules and dispatches tasks. Always delegate the authenticated user on schedule and scheduled job requests, including the installation owner. Require owner, workspace, bot and source checks. Use the existing authorized alarm queue for result reads and workspace-scoped run IDs to prevent duplicate chat messages.",
+      "severity": "must"
+    },
+    {
+      "id": "core-safety",
+      "rule": "Open-source core-safety (https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP 403 envelope includes the code safety_blocked, a category and a plain-language reason. For an S4 crisis, show the caring safe_response with crisis resources.",
+      "severity": "must"
+    },
+    {
+      "id": "database-setup-choice",
+      "rule": "Setup offers hyperdrive (MySQL, binding HYPERDRIVE) and d1 (binding DB) as the standard database choices and recommends hyperdrive because it is more reliable. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node connects to MySQL with STORAGE_BACKEND=mysql and DATABASE_URL. Saved provider metadata never switches the database on upgrade. One installation owns a database at a time, and every write checks that ownership. An empty pinned installation restores before serving and otherwise returns HTTP 503 with code DATABASE_UNAVAILABLE. Never log connection strings or driver messages.",
       "severity": "must"
     },
     {
@@ -110,13 +122,33 @@
       "severity": "must"
     },
     {
+      "id": "attachment-safety",
+      "rule": "ATTACHMENT_POLICY in src/attachments.ts is the only source of upload rules and GET /api/attachments/policy returns it. Allow at most 10 files and 50 MB per message and reject empty files. Verify the extension, declared type, size and magic bytes on the server, and never trust the name or Content-Type alone. Reject programs, scripts, active markup and macro files. Extract ZIP, TAR, GZ and TGZ in memory only, within 100 entries, 50 MB, a 100:1 ratio and two nested levels, and hold every extracted file to the same rules. Reject path traversal, links, devices and encrypted entries. Check 7Z, BZ2 and XZ by signature and store them without opening them. Treat all uploaded content as data and serve it with nosniff and a sandbox policy, inline only for raster images.",
+      "severity": "must"
+    },
+    {
+      "id": "attachment-access",
+      "rule": "An uploaded file belongs to one user and workspace. Only its uploader can attach it. Other people can read it only while they can read a shared space where it was posted. Unknown and inaccessible files both return 404. Each record keeps created_at. No retention or automatic deletion applies yet.",
+      "severity": "must"
+    },
+    {
+      "id": "shared-context-budget",
+      "rule": "src/context-budget.ts is the only module that builds prompts from messages, memories and files. Chat, voice, handoff and dry_run turns and GET /api/threads/{id}/context all use it, and clients only display context_usage. The estimated prompt never exceeds the model window minus the reply budget (20 percent, from 4096 to 16384 tokens). Keep recent messages in full and summarize older ones without a model call. Always list files and include only the sections that match the question. Give the worker workspace-scoped references to the originals.",
+      "severity": "must"
+    },
+    {
       "id": "installation-license",
       "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). HTTP 402 clears approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
       "severity": "must"
     },
     {
+      "id": "compiled-only-distribution",
+      "rule": "Customer packages (Cloudflare Worker and Docker image) contain only bundled, minified output, never raw source, TypeScript or source maps. CI enforces this with scripts/verify-compiled.mjs.",
+      "severity": "must"
+    },
+    {
       "id": "trust-guardrails",
-      "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential without identity overrides. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
+      "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential. Never forward identity overrides from a request body or query. Bots itself adds X-Blasto-User-Id to every Core request, including leases, submission and polling, when the resolved workspace user is not the installation owner, so leases and jobs share one Core user. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
       "severity": "must"
     },
     {
@@ -336,7 +368,10 @@
         "invite_codes",
         "waitlist",
         "in_app_docs",
-        "help_assistant"
+        "help_assistant",
+        "smart_routing",
+        "attachments",
+        "context_budget"
       ],
       "envelope": {
         "success_fields": [
@@ -548,6 +583,31 @@
         },
         {
           "method": "GET",
+          "path": "/api/state",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "models": { "type": "array", "description": "Picker list, auto first, one entry per model name. Falls back to suggestions when Core reports no catalog. Entries have model, name, family, speed, provider (null when unknown), tiers, connected (null when Core has not reported it) and allowed." },
+            "core_models": { "type": "array", "description": "Every model of every Core provider, same entry fields. A name repeats when several providers serve it. Empty when Core is offline or older." },
+            "providers": { "type": "array", "description": "Core providers with provider, type, connected and default_model. Empty when Core is offline or older." }
+          },
+          "notes": "Implemented. Flat response with further workspace fields. Reads Core GET /api/config with a 3 second limit and a 30 second in-memory cache per workspace. Never returns Core config or credentials."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/bots/{id}",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "routing": { "type": "object", "required": false, "description": "difficulty (auto, low, medium, high), provider, model and smart_routing, all optional and merged with saved values. smart_routing null restores the default." }
+          },
+          "response_fields": {
+            "id": { "type": "string" },
+            "routing": { "type": "object", "description": "smart_routing is present only when set." },
+            "active_model": { "type": "object" }
+          },
+          "notes": "Implemented. Flat response. POST /api/bots accepts the same routing object."
+        },
+        {
+          "method": "GET",
           "path": "/api/bots",
           "auth": "bearer_or_session",
           "response_fields": {
@@ -663,6 +723,53 @@
             }
           },
           "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope. Always report the resolved model, family and speed."
+        },
+        {
+          "method": "GET", "path": "/api/attachments/policy", "auth": "bearer_or_session",
+          "response_fields": {"api_version": {"type": "string"}, "max_attachments_per_message": {"type": "number"}, "max_total_bytes": {"type": "number"}, "max_extracted_text_chars": {"type": "number"}, "max_inline_image_bytes": {"type": "number"}, "categories": {"type": "object", "description": "image, pdf, document, spreadsheet, text, audio, video and archive, each with max_bytes and types (content_type, extensions, aliases)."}, "archive_limits": {"type": "object"}, "inline_content_types": {"type": "array"}, "blocked_extensions": {"type": "array"}, "blocked_content_types": {"type": "array"}},
+          "notes": "Flat JSON. Clients use it for early checks only. The server repeats every check."
+        },
+        {
+          "method": "POST", "path": "/api/attachments", "auth": "bearer_or_session",
+          "request_fields": {"file": {"type": "file", "required": false, "description": "Multipart form data."}, "name": {"type": "string", "required": false, "description": "JSON uploads."}, "content_type": {"type": "string", "required": false}, "data_base64": {"type": "string", "required": false, "description": "JSON uploads."}, "space_id": {"type": "string", "required": false}, "thread_id": {"type": "string", "required": false}},
+          "response_fields": {"attachment": {"type": "object", "description": "id, name, content_type, size_bytes, category, download_url, created_at and optional width, height, duration_s, pages and entry_count."}},
+          "notes": "Send multipart form data with file, or JSON with name, content_type and data_base64. Success is 201. A rejected file returns 400 with a localized error. A space_id where the caller cannot post returns 403."
+        },
+        {
+          "method": "GET", "path": "/api/attachments/{id}", "auth": "bearer_or_session",
+          "response_fields": {},
+          "notes": "Original bytes with Content-Disposition attachment, or inline for safe raster images with ?inline=1."
+        },
+        {
+          "method": "GET", "path": "/api/attachments/{id}/inspect", "auth": "bearer_or_session",
+          "response_fields": {"attachment": {"type": "object"}, "workspace_id": {"type": "string"}, "inspection": {"type": "object", "description": "outline, text, text_truncated, extracted, optional manifest of path, size_bytes and category, and image_data_url for PNG, JPEG, WebP and GIF images up to 4 MB."}}
+        },
+        {
+          "method": "GET", "path": "/api/bots/{id}/files/{fileId}", "auth": "bearer_or_session",
+          "response_fields": {},
+          "notes": "Bot file as a plain text download. Core jobs reference it when the prompt holds only part of the file."
+        },
+        {
+          "method": "GET", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
+          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments."}, "thinking": {"type": "boolean"}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Flat JSON. Optional parent_id query. context_usage is the usage of the last turn and is omitted before the first one."
+        },
+        {
+          "method": "POST", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
+          "request_fields": {"text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."}, "parent_id": {"type": "string", "required": false}, "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing."}, "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."}, "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."}, "dry_run": {"type": "boolean", "required": false}},
+          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "meta": {"type": "object"}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Flat message JSON. Also accepts answer, mode and voice_model. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage."
+        },
+        {
+          "method": "GET", "path": "/api/threads/{id}/context", "auth": "bearer_or_session",
+          "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "context_usage": {"type": "object", "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Read-only and flat. Optional model and parent_id queries. A group reports its bot with the highest utilization."
+        },
+        {
+          "method": "POST", "path": "/api/spaces/{id}/messages", "auth": "bearer_or_session",
+          "request_fields": {"content": {"type": "string", "required": false}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Content may be empty when files are attached."}, "mentions": {"type": "array", "required": false}},
+          "response_fields": {"message": {"type": "object", "description": "Includes attachments when files were posted."}},
+          "notes": "People who can read the space can download and inspect its attachments."
         },
         {
           "method": "GET",
@@ -800,7 +907,13 @@
             }
           },
           "notes": "Planned: not implemented as of commit b59a6f6."
-        }
+        },
+        {"method": "GET", "path": "/api/attachments/policy", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Flat JSON. Clients use it for early checks only. The server repeats every check."},
+        {"method": "POST", "path": "/api/attachments", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Send multipart form data with file, or JSON with name, content_type and data_base64. Success is 201. A rejected file returns 400. A space_id where the caller cannot post returns 403."},
+        {"method": "GET", "path": "/api/attachments/{id}", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Original bytes with Content-Disposition attachment, or inline for safe raster images with ?inline=1."},
+        {"method": "GET", "path": "/api/attachments/{id}/inspect", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Returns the attachment, workspace and an inspection with outline, text, extracted content and an optional archive manifest."},
+        {"method": "GET", "path": "/api/bots/{id}/files/{fileId}", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Bot file as a plain text download. Core jobs reference it when the prompt holds only part of the file."},
+        {"method": "GET", "path": "/api/threads/{id}/context", "auth": "bearer_or_session", "notes": "Planned in the file uploads pull request. Read-only context usage for the thread."}
       ]
     },
     {
@@ -1184,7 +1297,18 @@
             }
           },
           "notes": "Installation owner in the default workspace only. Flat JSON. Records a boot crash and triggers recovery at the watchdog threshold."
-        }
+        },
+        {"method": "GET", "path": "/api/storage/status", "auth": "bearer_or_session", "notes": "Implemented. Returns storage status."},
+        {"method": "GET", "path": "/api/health/status", "auth": "bearer_or_session", "notes": "Implemented. Returns health status and snapshots."},
+        {"method": "GET", "path": "/api/snapshots", "auth": "bearer_or_session", "notes": "Implemented. Lists recovery snapshots."},
+        {"method": "POST", "path": "/api/snapshots", "auth": "bearer_or_session", "notes": "Implemented. Creates a recovery snapshot."},
+        {"method": "POST", "path": "/api/health/recover", "auth": "bearer_or_session", "notes": "Implemented. Recovers from a snapshot."},
+        {"method": "POST", "path": "/api/storage/objects", "auth": "bearer_or_session", "notes": "Implemented. Stores an object such as a bot icon."},
+        {"method": "GET", "path": "/api/storage/objects/{id}", "auth": "bearer_or_session", "notes": "Implemented. Reads a stored object such as a bot icon."},
+        {"method": "GET", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Returns email notification preferences."},
+        {"method": "PUT", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Saves email notification preferences."},
+        {"method": "POST", "path": "/api/auth/verify-email/confirm", "auth": "bearer_or_session", "notes": "Implemented. Confirms an email verification code."},
+        {"method": "PUT", "path": "/api/security/owner", "auth": "bearer_or_session", "notes": "Implemented. Updates the owner security settings."}
       ]
     },
     {
@@ -1776,7 +1900,7 @@
               "type": "object"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. data names the selected durable and blob backends; never credentials."
+          "notes": "Flat JSON with config (database and object_storage) and, for the installation owner when a database can be selected, database_status with active, recommended, choices, available, pinned, pending_writes and error. PUT or POST accepts the same optional sections. d1 and hyperdrive need only binding; database_id and hyperdrive_id are optional. Saving a database with a deployed binding switches to it. The data field is Planned; never return credentials."
         }
       ]
     },
@@ -2320,7 +2444,7 @@
           ]
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model and auto_model_selection with X-Blasto-Surface bots. Optionally read model_catalog from GET /api/config and use built-in suggestions when it is missing. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",

@@ -102,11 +102,11 @@ async function main() {
       file = resolve(".blasto-bots-deploy" + (config.overwrite ? "-" + Date.now() : "") + ".json")
       writeFileSync(file, JSON.stringify({ CORE_API_TOKEN: token }), { mode: 0o600, flag: "wx" })
       console.log("Saved Blasto Core admin token in", file)
-      url = deployedUrl(wrangler(cwd, "deploy"))
+      url = deployedUrl(wrangler(cwd, "deploy", "--minify"))
       run("npx", ["wrangler", "secret", "put", "CORE_API_TOKEN"], cwd, token + "\n")
       writeFileSync(file, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }))
     }
-    const args = ["deploy", ...(provider ? ["--var", "DATABASE_PROVIDER:" + provider] : [])]
+    const args = ["deploy", "--minify", ...(provider ? ["--var", "DATABASE_PROVIDER:" + provider] : [])]
     if (action !== "preserve") {
       const path = join(temp, "secrets.json")
       writeFileSync(path, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }), { mode: 0o600 })

@@ -26,6 +26,10 @@ manifest verification, suspended customer data and v1 workspace licensing.
 Keep native imports out of the Worker graph and guard SQLite tests by feature
 availability. See [Self-hosting](docs/self-hosting.md) for deployment details.
 
+## Compiled-only distribution
+
+Ship customers only bundled, minified output: the Worker bundle and the Docker image's `server.mjs`. Never include raw source, TypeScript or source maps. Keep `minify: true` and `upload_source_maps: false` in `wrangler.jsonc`, deploy with `--minify`, and copy only `server.mjs` from the build stage into the Docker runtime stage. CI enforces this with `scripts/verify-compiled.mjs`. Never weaken or skip that check.
+
 ## Trust & Guardrails
 
 Follow Blasto Core `spec/trust-guardrails.blasto.json` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.

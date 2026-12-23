@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy --minify",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.js\" \"test/*.mjs\"",
     "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs"

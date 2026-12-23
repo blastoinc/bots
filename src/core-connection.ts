@@ -13,9 +13,12 @@ export const defaults = {
   push_webhook_url: "",
 }
 type VibeSettings = "vibe_url" | "vibe_token"
-export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>>
+export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>> & {
+  // Core user for a tenant workspace. Derived per request, never saved.
+  core_user_id?: string
+}
 
-interface Result {
+export interface Result {
   model?: string
   task_ids?: string[]
   status?: string
@@ -41,7 +44,7 @@ export async function callCore<T = Result>(s: Settings, path: string, body?: unk
 }
 
 export async function coreRequest(s: Settings, path: string, body: unknown, timeout: number, method: string,
-                                  query?: URLSearchParams, surface?: string) {
+                                  query?: URLSearchParams, surface = "bots", user = s.core_user_id) {
   if (!s.core_url) throw Error(en.offline)
   const url = new URL(s.core_url)
   url.pathname = url.pathname.replace(/\/$/, "") + path
@@ -51,7 +54,7 @@ export async function coreRequest(s: Settings, path: string, body: unknown, time
     method,
     redirect: "manual",
     headers: { Authorization: "Bearer " + s.core_token, "Content-Type": "application/json",
-      ...(surface && { "X-Blasto-Surface": surface }) },
+      "X-Blasto-Surface": surface, ...(user && { "X-Blasto-User-Id": user }) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   })

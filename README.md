@@ -12,6 +12,8 @@ A small shared bot workspace with DMs, rooms, editable Markdown instructions, te
 
 ## Trust & Guardrails
 
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
 Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. The sidebar shows the controls advertised by `GET /api/capabilities` under `capabilities.trust_guardrails` v1. Older installations keep their existing chat flow. Issuing a scoped lease requires the Core owner role.
 
 Use **Dry run** to inspect a draft before sending it. Review pending requests, check daily and monthly usage, and search or export the immutable audit log. **Undo** is available for reversible entries with a Core undo hook. A zero cap freezes the scope. For token or spend caps, configure the corresponding provider-enforced `BLASTO_AI_MAX_TOKENS` and `BLASTO_AI_MAX_SPEND_USD` bounds on Core.
@@ -107,11 +109,41 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 - **Pin** bots and groups to keep them at the top of the sidebar.
 - **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
 
+## Files and context
+
+Attach files with the paperclip or drop them on the composer, in chats and in Shared Spaces. A message can carry up to 10 files and 50 MB. `GET /api/attachments/policy` lists every allowed type and limit.
+
+| Files | Limit | What bots read |
+| --- | --- | --- |
+| Images (PNG, JPEG, WebP, GIF, BMP, AVIF, HEIC) | 10 MB | Dimensions. PNG, JPEG, WebP and GIF up to 4 MB are also sent as images |
+| PDF | 25 MB | Text where the PDF stores it readably. Scans and some embedded fonts have none |
+| Documents, presentations and EPUB | 15 MB | Text and headings |
+| Spreadsheets, CSV and TSV | 15 MB | Sheets and rows |
+| Text, data and source code | 5 MB | Text and outline |
+| Audio and video | 25 MB | Name, size and duration when available |
+| Archives | 25 MB | File list and text for ZIP, TAR, GZ and TGZ. 7Z, BZ2 and XZ are stored unopened |
+
+The server checks the content of each file, not only its name. Programs, scripts, web pages and macro files are blocked, also inside archives. Files stay private to the uploader's workspace unless they are posted in a Shared Space, where everyone who can read the space can download them. There is no automatic deletion yet.
+
+Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps recent messages in full, summarizes older ones from the last 200, and picks the memories and file sections that match the question. Jobs also carry references to the original files so the worker can open them in the same workspace. Select **Context** below the message box to see the estimated use.
+
+| Bots API | Request |
+| --- | --- |
+| POST `/api/attachments` | Multipart `file`, or JSON `name`, `content_type` and `data_base64`. Optional `space_id` or `thread_id` |
+| GET `/api/attachments/:id` | Download. Add `?inline=1` to show an image |
+| GET `/api/attachments/:id/inspect` | Outline, extracted text and archive contents |
+| POST `/api/threads/:id/messages` or `/api/spaces/:id/messages` | Add `attachment_ids`. Text is optional with files |
+| GET `/api/threads/:id/context` | Current `context_usage`. Optional `model` and `parent_id` |
+
 ## Configuration and deployment
 
 For a manual deployment from a checkout, maintainers run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, files, teammate directory, and latest 80 messages to `POST /api/tasks/submit` as a research task. Provider is a request field. Difficulty and the bot's model are prompt hints. A model picked in the composer is also sent as `model_override` and `routing.model`, and voice turns add `mode: "voice"` and `voice_model`. These take effect only if your Blasto Core version supports them. Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. A model picked in the composer or saved on the bot is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
+
+`GET /api/state` lists the models and providers connected in Blasto Core as `core_models` and `providers`, cached for 30 seconds. `models` keeps one entry per name and falls back to suggestions when Core is offline or has no catalog. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
+
+Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
 ### Push notifications
 

@@ -58,9 +58,11 @@ const guardrails=(()=>{
     return choice==='approveRun'&&result.approval.status==='approved'&&result.approval.id===a.id
   }
   async function draft(){
-    const text=$('draft').value.trim(),v=version
-    if(!text||$('send').disabled||current?.kind==='shared_space')return
-    const {previews}=await api(thread(),'POST',{text,...turn(),dry_run:true})
+    const text=$('draft').value.trim(),files=pending,v=version
+    if((!text&&!files.length)||$('send').disabled||current?.kind==='shared_space')return
+    const path=thread(),body={text,...turn(),dry_run:true}
+    Object.assign(body,await uploadFiles(files,{thread_id:current.id}))
+    const {previews}=await api(path,'POST',body)
     if(v===version)await show(t('trust_dry'),previews.map(decision).join(''))
   }
   function fillCaps(){

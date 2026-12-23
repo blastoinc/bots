@@ -72,7 +72,8 @@ export async function start(env: Settings) {
       let length = 0
       for await (const chunk of incoming) {
         length += chunk.length
-        if (length > 32 * 1024 * 1024) { outgoing.statusCode = 413; outgoing.end(); return }
+        // A 25 MB upload needs about 34 MB as base64.
+        if (length > 36 * 1024 * 1024) { outgoing.statusCode = 413; outgoing.end(); return }
         chunks.push(chunk)
       }
       const request = new Request(base.origin + incoming.url, {

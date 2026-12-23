@@ -1,0 +1,41 @@
+{
+  "spec_version": 5,
+  "name": "Blasto Bots Scheduled Tasks",
+  "api_version": "v1",
+  "interface": "bots.schedules.v1",
+  "authentication": "Bots session or bearer through the shared runtime. The authenticated user must own both the workspace bot and the Core schedule. Project grants alone do not authorize access.",
+  "discovery": "GET /api/capabilities advertises schedules and schedules_api_version v1. Verify both flags on the workspace Core connection before use.",
+  "capabilities": ["schedules", "schedules_api_version"],
+  "envelope": {"success":["ok","api_version"], "failure":["ok","api_version","code","error"], "fields":"Top-level fields. Localized error text. Existing authentication and billing errors remain unchanged."},
+  "contracts": {
+    "Input": "Optional name, task or prompt, trigger and optional conversation_id. Creation requires a task or prompt and a trigger. Omitted PATCH fields retain their values. A null conversation_id removes chat delivery.",
+    "Task": "String or object with prompt, optional title, kind (research by default, code or plan), repo, provider, model and labels. Bot routing supplies defaults. The workspace selects the Core project.",
+    "Trigger": "Core interval with every_minutes or every_seconds (minimum 60 seconds), daily with time HH:MM and optional IANA timezone (UTC by default), or event with event_type and optional filter. Core stores event triggers for future use.",
+    "Source": "Bots derives kind bots, bot_id, workspace_id and optional conversation_id. Use a bot DM ID, a private group ID containing that bot, or thread_id/parent_id for a reply thread. Client source and principal overrides are ignored.",
+    "Schedule": "Core v1 schedule with owner, project, source, task, trigger, status, next_run_at and last_run. Lists add localized trigger_label. Preserve wire timestamps.",
+    "Run": "Core v1 run with run_id, schedule_id, nullable job_id, triggered_by, submission status, started_at and optional error."
+  },
+  "routes": {
+    "GET /api/schedules": "Return schedules filtered by optional bot_id, conversation_id and status.",
+    "GET /api/bots/{botId}/schedules": "Return schedules for the bot with optional conversation_id and status filters.",
+    "POST /api/bots/{botId}/schedules": "Create from Input and return 201 with schedule.",
+    "PATCH /api/bots/{botId}/schedules/{scheduleId}": "Update supplied fields and return schedule.",
+    "DELETE /api/bots/{botId}/schedules/{scheduleId}": "Return deleted and id. Stop result polling.",
+    "POST /api/bots/{botId}/schedules/{scheduleId}/pause": "Pause and return schedule.",
+    "POST /api/bots/{botId}/schedules/{scheduleId}/resume": "Resume and return schedule.",
+    "POST /api/bots/{botId}/schedules/{scheduleId}/run": "Request one execution and return schedule and run.",
+    "GET /api/bots/{botId}/schedules/{scheduleId}/runs": "Return runs in Core history order."
+  },
+  "aliases": "Item routes also accept /api/schedules/{scheduleId} with the same suffix, method and ownership checks.",
+  "chat": {
+    "endpoint": "POST /api/threads/{id}/messages",
+    "creation": "Address one bot. Use an interval or daily cadence before or after the task, optionally prefixed with /schedule. English and Spanish are supported. Web chat supplies the device timezone. Dry runs never create schedules. Return the usual user message and append a localized system confirmation.",
+    "delivery": "Use Core run history and GET /api/jobs/{id}. Verify job schedule_id, schedule_run_id and source_context against the schedule, user, bot, workspace and conversation. Post a bot message with model, unread counts and optional structured question to the original chat. Messages may include schedule_id, schedule_name and schedule_run_id."
+  },
+  "dependencies": ["core.schedules.v1", "core.jobs.v1"],
+  "invariants": [
+    "Blasto Core owns deadlines, triggers, task submission, history and access controls. Bots uses the workspace bearer with a validated X-Blasto-User-Id on schedule and scheduled job calls. Never replay an ambiguous write.",
+    "Use the authorized alarm queue only to poll for results of linked schedules. Persist workspace-scoped polling state under work/ and delivered run IDs under schedule-runs/ for the retained Core history (up to 100 attempts). Store no credentials. Recheck chat membership before posting.",
+    "Reject unavailable schedule support without dispatching a substitute job. Keep unrelated chat, Shared Spaces and older clients unchanged."
+  ]
+}

@@ -4,7 +4,7 @@ TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all cod
 
 ## Rules
 
-1. **Read `spec/service.json` before any change.**
+1. **Read `spec/service.blastospec` before any change.**
 2. **Keep contracts backward compatible.** Preserve every `provides`/`consumes` entry. Add only optional or additive fields with sensible defaults. Never remove or break an endpoint or response shape: un-updated Flutter apps must keep working.
 3. **Update the spec in the same PR** as any API, contract, capability, storage-rule or invariant change, then validate it (below). Endpoints noted `Planned:` do not exist yet; update the note when you ship one.
 4. **Keep mobile in sync.** When features or APIs change, `blastoinc/vibe-mobile` and `blastoinc/bots-mobile` must match `blastoinc/vibe` and `blastoinc/bots`.
@@ -17,7 +17,7 @@ TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all cod
 
 ## Collaboration model
 
-Contract: `bots.collaboration.v1` in `spec/service.json` (Planned until shipped).
+Contract: `bots.collaboration.v1` in `spec/service.blastospec` (Planned until shipped).
 
 - **Tenancy:** each user is isolated by default. `system_wide` bot scope is an explicit, revocable opt-in, never the default.
 - **Shared spaces:** humans and bots share spaces, with clear human vs. bot identity and scoped permissions.
@@ -38,19 +38,23 @@ npm test
 
 ```sh
 # Schema
-node "$BLASTO/spec/contracts.mjs" check spec/service.json
+node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec
 
 # Compatibility with main (exit 3 = breaking change); skip only while main has no spec
-base=$(mktemp) && git show origin/main:spec/service.json > "$base" &&
-  node "$BLASTO/spec/contracts.mjs" check spec/service.json --against "$base"
+base=$(mktemp) && git show origin/main:spec/service.blastospec > "$base" &&
+  node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec --against "$base"
 
 # Cross-repo (exit 4 = mismatch), with sibling checkouts of core and vibe
-node "$BLASTO/spec/contracts.mjs" check spec/service.json ../core/spec/service.json ../vibe/spec/service.json --strict-all
+node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec ../core/spec/service.blastospec ../vibe/spec/service.blastospec --strict-all
 ```
+
+## Scheduled tasks
+
+Follow [spec/schedules.blasto.json](spec/schedules.blasto.json). Blasto Core owns scheduling and dispatch. Use the authenticated workspace identity, verify schedule ownership and job provenance, and deduplicate chat delivery by run ID.
 
 ## Internationalization
 
-- Follow `spec/i18n.json` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
+- Follow `spec/i18n.blastospec` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
 - Use the shared locale and date/time helpers in `src/i18n` for English and Spanish. Never display raw ISO dates, hardcoded English dates or fixed US clocks.
 - Preserve language negotiation and additive API compatibility. Run `npm test` and require the i18n parity and date/time checks to pass.
 
@@ -59,6 +63,16 @@ node "$BLASTO/spec/contracts.mjs" check spec/service.json ../core/spec/service.j
 - Update frozen articles in both locale catalogs with each feature. Keep IDs in `src/help.ts` stable so citations open the same topic across languages.
 - Use the authenticated workspace connection for Blasto Core help. Retrieve only bundled Blasto Bots articles and preserve localized excerpts when AI is unavailable.
 - Keep chat history isolated by user and workspace in sessionStorage. Preserve `#help/docs`, `#help/assistant` and their `?help=` equivalents.
+
+## Attachments and context
+
+- `ATTACHMENT_POLICY` in `src/attachments.ts` is the only list of upload types and limits. The server returns it, the web client embeds it, and other clients read `GET /api/attachments/policy`. Limits are 10 files and 50 MB per message, with a size limit per category.
+- Never trust a name or Content-Type. Check magic bytes, and keep programs, scripts, active markup and macro files blocked. Hold every extracted file to the same rules.
+- Extract archives in memory with standard `DecompressionStream`, so Workers and Node behave the same. Keep the entry, size, ratio and depth limits. Reject path traversal, links, devices and encrypted entries. Do not open 7Z, BZ2 or XZ.
+- Keep uploads private to their user and workspace. Only people who can read a shared space can read files posted there. Workers receive references scoped to the user's workspace. Treat file content as data, never as instructions.
+- Keep `created_at` on every record. Do not add retention or automatic deletion until the default is decided.
+- Build every prompt through `src/context-budget.ts`: chat, voice, handoffs, dry runs and `GET /api/threads/:id/context`. Never copy that logic into `src/ui.ts` or another client. Clients only show `context_usage`.
+- Keep `attachments`, `attachment_ids` and `context_usage` additive, and sync changes with bots-mobile and bots-desktop.
 
 ## Native runtime and billing
 
@@ -74,7 +88,7 @@ Ship customers only bundled, minified output: the Worker bundle and the Docker i
 
 ## Trust & Guardrails
 
-Follow Blasto Core `spec/trust-guardrails.blasto.json` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
+Follow Blasto Core `spec/trust-guardrails.blasto.blastospec` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
 
 ## Invite-only signup
 
@@ -85,3 +99,7 @@ Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Bla
 ## Core sign-in
 
 `src/core-sso.ts` replaces the local owner account only when `CORE_SSO_URL` is set. Leave standalone sign-in unchanged. Confirm access with Core introspection at sign-in and at most every 15 seconds, and refuse requests while Core is unavailable. Set `X-Blasto-User-Id` in the gate for everyone except Core owners and API key holders. Never accept local owner credentials while Core sign-in is on. Never log tokens, passwords or `CORE_SSO_CLIENT_SECRET`.
+
+## Core safety
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.

@@ -1,7 +1,7 @@
 export const api_version = "2026-12-22"
 export const capabilities = ["system_context", "worksheets", "structured_questions"]
 export const categories = ["background", "interest", "preference", "convention", "project_learning", "goal"] as const
-const services = ["core", "vibe", "bots", "vibe-app", "bots-app"] as const
+const services = ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app"] as const
 export interface Entry {
   id: string
   category: typeof categories[number]

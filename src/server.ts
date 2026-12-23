@@ -27,8 +27,6 @@ export async function start(env: Settings) {
   const process = (await builtin("process")).default
   const config: Config & LicenseConfig = {
     ...env, ...await objects(env), EMAIL: email(env),
-    FOREMAN_URL: env.CORE_URL || env.FOREMAN_URL,
-    FOREMAN_API_TOKEN: env.CORE_API_TOKEN || env.FOREMAN_API_TOKEN,
   }
   const store = await storage(env)
   const db = store.kv

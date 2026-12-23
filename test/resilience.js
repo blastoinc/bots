@@ -5,7 +5,7 @@ register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { storageConfig, ObjectStore } = await import("../src/storage.ts")
 const { core, normalizeFleet } = await import("../src/health.ts")
-const { defaults } = await import("../src/foreman.ts")
+const { defaults } = await import("../src/core-connection.ts")
 
 function setup(env = {}) {
   const map = new Map()
@@ -135,7 +135,7 @@ test("fleet normalization, version discovery and core actions", async t => {
     if (url.pathname === "/api/health/fleet") return Response.json({ ok: true, data: fleet })
     return Response.json({ ok: true })
   })
-  const client = core({ ...defaults, foreman_url: "https://core.test" })
+  const client = core({ ...defaults, core_url: "https://core.test" })
   assert.equal((await client.capabilities()).capabilities.fleet_health, true)
   const { api } = setup({ FOREMAN_URL: "https://core.test" })
   const health = await api("health/status")

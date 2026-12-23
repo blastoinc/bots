@@ -3,8 +3,8 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 3,
-  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-app.",
+  "revision": 4,
+  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
     "cloudflare-worker",
@@ -22,7 +22,9 @@
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
-      "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior. Keep /api/core/test and core_* settings as aliases for the original connection settings.",
+      "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior.",
+      "GET /api/core/test also accepts /api/foreman/test. PUT /api/settings and stored workspace settings prefer core_url, core_token, core_project and core_submit_path over foreman_url, foreman_token, foreman_project and foreman_submit_path. Save the core_* names on the next team write. GET /api/state returns both sets of nonsecret fields and has_token, never either token. CORE_URL and CORE_API_TOKEN take precedence over FOREMAN_URL and FOREMAN_API_TOKEN respectively.",
+      "System Context accepts bots-mobile, vibe-mobile, bots-app and vibe-app as source_service values and preserves the supplied ID.",
       "Optional store_id, org_id and surface bind chat turns, connector tasks, shared bot messages, Blasto Vibe activity and source control to the same Core context. For bot source control, supply bot_id and task_id together. Reuse the same task_id and approval_id to retry a reviewed bot message. Optional dry_run on shared bot messages, Blasto Vibe activity, thread message submissions, worker recovery, provider writes and custom connector invocation previews actions without dispatch or local writes. Guarded source control and browser operations accept approval_id on retry. POST /api/connectors/custom/{id}/invoke requires a workspace bot, task_id, action and optional payload and approval_id. Core receives a short-lived lease as bearer.",
       "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
     ]
@@ -32,7 +34,7 @@
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
       "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",
       "Blasto Vibe owns chat and code workspaces and source control; Bots reaches them only through the declared vibe.* interfaces.",
-      "The Flutter client lives in blastoinc/bots-app and talks only to the public /api surface.",
+      "The Flutter client lives in blastoinc/bots-mobile and talks only to the public /api surface.",
       "The installation owner can use the Worker EMAIL binding directly for Cloudflare Email Sending. Task notices require a verified address and honor notification preferences. The planned Blasto Core email and onboarding routes remain separate.",
       "Blasto Core owns tenants, shared spaces, email delivery and preferences, and onboarding status; Blasto Vibe owns project activity and marks."
     ],
@@ -75,11 +77,6 @@
         "passkey"
       ],
       "invariants": [
-    {
-      "id": "invite-only-signup",
-      "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
-      "severity": "must"
-    },
         "Every endpoint declared with auth other than none authorizes the caller on the server.",
         "RBAC and MFA are target requirements: today every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
         "Once MFA is enabled, no session is issued until the challenge succeeds.",
@@ -93,15 +90,20 @@
       "origin"
     ],
     "client_parity": {
-      "counterpart_repo": "blastoinc/bots-app",
+      "counterpart_repo": "blastoinc/bots-mobile",
       "rules": [
-        "Any user-facing feature or API change ships in the web client and bots-app, or links a tracking PR or issue for the other.",
+        "Any user-facing feature or API change ships in the web client and bots-mobile, or links a tracking PR or issue for the other.",
         "Un-updated mobile builds must keep working against a newer server.",
         "Clients ignore unknown response fields and default missing ones."
       ]
     }
   },
   "invariants": [
+    {
+      "id": "invite-only-signup",
+      "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
+      "severity": "must"
+    },
     {
       "id": "installation-license",
       "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). HTTP 402 clears approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
@@ -124,7 +126,7 @@
     },
     {
       "id": "flutter-parity",
-      "rule": "Web features and APIs stay in parity with the Flutter app in blastoinc/bots-app.",
+      "rule": "Web features and APIs stay in parity with the Flutter app in blastoinc/bots-mobile.",
       "severity": "must"
     },
     {

@@ -1,5 +1,5 @@
 import { actionContext, guardDownstream } from "./trust.ts"
-import type { Settings } from "./foreman.ts"
+import type { Settings } from "./core-connection.ts"
 import { API_VERSION as api_version } from "./core-client.ts"
 import type { Bot } from "./team.ts"
 import { validUrl } from "./onboarding.ts"

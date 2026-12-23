@@ -67,6 +67,15 @@ test("context defaults, normalized upsert, filters, edit, pin and forget persist
   await api(path + "/unknown", "DELETE", undefined, 404)
 })
 
+test("context preserves current and legacy mobile service IDs through sync", async () => {
+  const ids = ["bots-mobile", "vibe-mobile", "bots-app", "vibe-app"]
+  const { entries } = await setup().api(path + "/learn", "POST", {
+    entries: ids.map(source_service => ({ source_service, content: source_service })),
+  })
+  const synced = await setup().api(path + "/sync", "POST", { entries })
+  assert.deepEqual(synced.entries.map(entry => entry.source_service), ids)
+})
+
 test("validation is atomic and auth errors use the versioned envelope", async () => {
   const { api, db } = setup()
   await api(path + "/learn", "POST", { entries: [{ content: "OK" }, { content: "bad", confidence: 2 }] }, 400)

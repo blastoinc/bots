@@ -7,7 +7,7 @@ TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all cod
 1. **Read `spec/service.json` before any change.**
 2. **Keep contracts backward compatible.** Preserve every `provides`/`consumes` entry. Add only optional or additive fields with sensible defaults. Never remove or break an endpoint or response shape: un-updated Flutter apps must keep working.
 3. **Update the spec in the same PR** as any API, contract, capability, storage-rule or invariant change, then validate it (below). Endpoints noted `Planned:` do not exist yet; update the note when you ship one.
-4. **Keep mobile in sync.** When features or APIs change, `blastoinc/vibe-app` and `blastoinc/bots-app` must match `blastoinc/vibe` and `blastoinc/bots`.
+4. **Keep mobile in sync.** When features or APIs change, `blastoinc/vibe-mobile` and `blastoinc/bots-mobile` must match `blastoinc/vibe` and `blastoinc/bots`.
 5. **Brand as Blasto:** Blasto, Blasto Core, Blasto Vibe, Blasto Bots, Blasto Inc, `blastoinc`, `blasto.dev`. Never personal GitHub handles or legacy branding in user-facing surfaces, UIs, docs, specs or agent guides. Existing connection identifiers are compatibility surface: do not rename them unasked.
 6. **Standing rules:**
    - Write clean, minimal code; no bloat or unrequested refactoring.

@@ -155,7 +155,7 @@ test("saved setup prompts and labels switch language without changing reply valu
   const setup = {
     step: "repo", revision: 1, providers: {},
     messages: [
-      { sender: "Setup", text: "Welcome! What’s your Agent Foreman Control Plane URL?" },
+      { sender: "Setup", text: "Welcome! What’s your Blasto Core URL?" },
       { sender: "Setup", text: "Happy to help! " + catalogs.en.askRepo },
     ],
   }

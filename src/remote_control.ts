@@ -1,4 +1,4 @@
-import { ForemanError, type Settings } from "./foreman.ts"
+import { CoreError, type Settings } from "./core-connection.ts"
 
 export const capabilities = {
   api_version: "2026-12-22",
@@ -72,20 +72,20 @@ function publicResult(path: string, d: Data): Data {
 
 async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage) {
   try {
-    const target = new URL(s.foreman_url)
+    const target = new URL(s.core_url)
     target.pathname = target.pathname.replace(/\/$/, "") + "/api" + path
     for (const [k, v] of new URL(req.url).searchParams) if (k !== "project" && k !== "lease_token") target.searchParams.append(k, v)
-    if (s.foreman_project) target.searchParams.set("project", s.foreman_project)
+    if (s.core_project) target.searchParams.set("project", s.core_project)
     const res = await fetch(target, {
       method: req.method,
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
-      headers: { "X-Blasto-Surface": req.headers.get("X-Blasto-Surface") || "web", Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json" },
+      headers: { "X-Blasto-Surface": req.headers.get("X-Blasto-Surface") || "web", Authorization: "Bearer " + s.core_token, "Content-Type": "application/json" },
       body: req.body ? await req.arrayBuffer() : undefined,
     })
     if (!res.ok) {
       const failure = await res.json<Data>().catch(() => null)
-      if (failure?.api_version === "v1" && failure.code) throw new ForemanError("", res.status, failure)
+      if (failure?.api_version === "v1" && failure.code) throw new CoreError("", res.status, failure)
       return reply({ error: "Core request failed" }, res.status >= 400 ? res.status : 502)
     }
     if (req.method === "DELETE" && path.startsWith("/remote-sessions/"))
@@ -102,7 +102,7 @@ async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage)
     }
     return reply(result, res.status)
   } catch (e) {
-    if (e instanceof ForemanError) throw e
+    if (e instanceof CoreError) throw e
     return reply({ error: "Core unavailable" }, 502)
   }
 }
@@ -200,7 +200,7 @@ export async function remote(req: Request, db: SyncKvStorage, s: Settings) {
   ] as const
   if (!allowed.some(([pattern, methods]) => pattern.test(path) && methods.some((v) => method === v)))
     return undefined
-  if (s.foreman_url) return proxy(req, path, s, db)
+  if (s.core_url) return proxy(req, path, s, db)
   try {
     const d: Data = post || method === "PATCH" ? JSON.parse((await req.text()) || "{}") : {}
     check(d && typeof d === "object" && !Array.isArray(d))

@@ -13,6 +13,7 @@ export { en }
 
 // Existing setup history and system messages store English text, not translation IDs.
 const fixed = new Map<string, Key>((Object.keys(en) as Key[]).map(key => [en[key], key]))
+fixed.set(en.welcome.replace(" Control Plane", ""), "welcome")
 const templates = ["modelKey", "unknown", "self", "maxHops", "http"] as const
 
 export function localize(text: string, lang: Language) {

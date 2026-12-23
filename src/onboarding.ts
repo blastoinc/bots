@@ -1,6 +1,6 @@
 import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
-import { foreman, type Settings } from "./foreman.ts"
+import { callCore, type Settings } from "./core-connection.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
 // Blasto Core name, type, suggested model, credential variable and optional base URL.
@@ -47,7 +47,7 @@ function prompt(x: Setup): [string, string[]] {
 
 export function initial(s: Settings, saved?: Setup): Setup {
   const x: Setup = {
-    step: !s.foreman_url ? "url" : !s.foreman_token ? "token" : "verify",
+    step: !s.core_url ? "url" : !s.core_token ? "token" : "verify",
     revision: saved ? saved.revision + 1 : 0,
     messages: [],
     providers: saved?.providers ?? {},
@@ -90,7 +90,7 @@ function requireValue(ok: unknown, message = en.choose): asserts ok {
 
 async function remote<T>(s: Settings, path: string, body?: unknown) {
   try {
-    return await foreman<T>(s, path, body, 15000, body ? "PUT" : "GET")
+    return await callCore<T>(s, path, body, 15000, body ? "PUT" : "GET")
   } catch {
     throw Error(en.remote)
   }
@@ -107,7 +107,7 @@ async function sync(x: Setup, s: Settings) {
   await remote(s, "/api/config", { ...config, ...(x.policy && { policy: x.policy }) })
   if (x.repo) {
     const data = await remote<{ active_project: string; projects: { id: string; repos: string[] }[] }>(s, "/api/projects")
-    const project = data.projects.find(p => p.id === (s.foreman_project || data.active_project))
+    const project = data.projects.find(p => p.id === (s.core_project || data.active_project))
     requireValue(project, en.noProject)
     await remote(s, "/api/projects/" + encodeURIComponent(project.id), {
       primary_repo: x.repo, repos: [...new Set([...project.repos, x.repo])],
@@ -142,13 +142,13 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   switch (x.step) {
     case "url":
       requireValue(validUrl(value), en.enterUrl)
-      s.foreman_url = value
+      s.core_url = value
       x.step = "token"
       label = en.urlSaved
       break
     case "token":
       requireValue(typeof d.token === "string" && d.token.trim(), en.enterToken)
-      s.foreman_token = d.token.trim()
+      s.core_token = d.token.trim()
       label = en.supplied
       await remote(s, "/api/state")
       x.step = "repo"

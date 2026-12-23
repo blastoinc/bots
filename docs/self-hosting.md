@@ -34,12 +34,16 @@ the installation.
 
 ## Run one instance
 
-- With Node 24 from a source checkout, use
-  `node --experimental-transform-types --env-file=.env src/server.ts`.
+Run the compiled Blasto packages. You never clone a repository or build
+anything. Use the
+[Blasto stack installer](SETUP.md#install-without-technical-knowledge) or the
+licensed Blasto Bots Docker image. The only Blasto code in the image is the
+minified server bundle.
+
 - For the private image, sign in to Docker Hub, set `BOTS_IMAGE` to the
   licensed tag, then run `docker compose pull && docker compose up -d --no-build`.
-  To build locally use `docker compose up -d --build --pull never` with
-  the base image available. The final image runs as user node. Minification
+  Maintainers can build from a checkout with
+  `docker compose up -d --build --pull never` and the base image available. The final image runs as user node. Minification
   reduces source exposure but cannot prevent inspection.
 - On a VPS, AWS or Kubernetes use a single replica with persistent writable
   storage at `/data`, a private secret store and a TLS reverse proxy preserving

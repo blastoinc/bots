@@ -1,8 +1,10 @@
+import { mysql, mysqlOptions, type Driver } from "../drivers.ts"
+
 // Keep Node built-ins outside the Worker dependency graph and its ambient types.
 export const builtin = (name: string) => import("node:" + name)
 export type Settings = Record<string, string | undefined>
 type Storage = Pick<DurableObjectStorage, "kv" | "sql" | "transactionSync" | "sync">
-interface Store { kv: SyncKvStorage, migrations?: Storage, close(): void }
+interface Store { kv: SyncKvStorage, migrations?: Storage, mysql?: Driver, close(): void }
 
 export async function storage(env: Settings, durable?: DurableObjectStorage): Promise<Store> {
   const backend = env.STORAGE_BACKEND || "sqlite"
@@ -14,6 +16,8 @@ export async function storage(env: Settings, durable?: DurableObjectStorage): Pr
   type Row = { k: string, v: string }
   let query: (sql: string, ...args: string[]) => Row[]
   let migrations: Storage | undefined
+  // MySQL is the database. SQLite holds the working copy that serves synchronous reads.
+  const direct = backend === "mysql" ? mysql(mysqlOptions(env.DATABASE_URL)) : undefined
   let close = () => {}
   const kv: SyncKvStorage = {
     get<T>(key: string): T | undefined {
@@ -60,7 +64,7 @@ export async function storage(env: Settings, durable?: DurableObjectStorage): Pr
       })
       return JSON.parse(output.trim() || "[]")
     }
-  } else if (backend === "sqlite") {
+  } else if (backend === "sqlite" || direct) {
     const { isBuiltin } = await builtin("module")
     if (!isBuiltin("node:sqlite")) throw Error("Use Node 22.13+ or Node 24 for SQLite")
     const { DatabaseSync } = await builtin("sqlite")
@@ -89,5 +93,7 @@ export async function storage(env: Settings, durable?: DurableObjectStorage): Pr
     }
   } else throw Error("Unsupported STORAGE_BACKEND")
   query("CREATE TABLE IF NOT EXISTS bots_kv (k TEXT PRIMARY KEY,v TEXT NOT NULL)")
-  return { kv, migrations, close }
+  // Writes made on SQLite alone are not tracked. Forget the link so returning to MySQL copies everything again.
+  if (backend === "sqlite") kv.delete("database/state")
+  return { kv, migrations, mysql: direct, close }
 }

@@ -1,6 +1,11 @@
 # Self-hosting Blasto Bots
 
+This guide is for administrators. For a guided install that needs at most your
+domain, see [Install without technical knowledge](SETUP.md#install-without-technical-knowledge).
+
 ## Provision the installation
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
 
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use
 deployment secrets for the same license settings. Set `BLASTO_LICENSE_KEY` to the
@@ -31,18 +36,23 @@ the installation.
 
 ## Run one instance
 
-- With Node 24 from a source checkout, use
-  `node --experimental-transform-types --env-file=.env src/server.ts`.
+Run the compiled Blasto packages. You never clone a repository or build
+anything. Use the
+[Blasto stack installer](SETUP.md#install-without-technical-knowledge) or the
+licensed Blasto Bots Docker image. The only Blasto code in the image is the
+minified server bundle.
+
 - For the private image, sign in to Docker Hub, set `BOTS_IMAGE` to the
   licensed tag, then run `docker compose pull && docker compose up -d --no-build`.
-  To build locally use `docker compose up -d --build --pull never` with
-  the base image available. The final image runs as user node. Minification
+  Maintainers can build from a checkout with
+  `docker compose up -d --build --pull never` and the base image available. The final image runs as user node. Minification
   reduces source exposure but cannot prevent inspection.
 - On a VPS, AWS or Kubernetes use a single replica with persistent writable
   storage at `/data`, a private secret store and a TLS reverse proxy preserving
   Host. Set `PUBLIC_URL` to the external HTTPS origin. Probe `GET /healthz`
   for process liveness. SIGTERM and SIGINT drain requests and alarm work.
-  Native requests are buffered with a 32 MiB limit.
+  Native requests are buffered with a 36 MiB limit, enough for a 25 MB file
+  sent as base64. Allow the same size in the reverse proxy.
 - For a private local install set `BLASTO_LOCAL_MODE=true` and open
   http://127.0.0.1:8080. Only localhost, its subdomains, 127.0.0.1 and
   [::1] allow HTTP cookies and loopback CORS. Keep the listener private.
@@ -50,7 +60,26 @@ the installation.
 
 ## Storage and delivery
 
-SQLite uses `SQLITE_PATH` and supports migration snapshots. PostgreSQL uses
+Hyperdrive and D1 exist only on Cloudflare. On your own server connect to
+MySQL directly. It is the recommended database for self-hosting too:
+
+```sh
+STORAGE_BACKEND=mysql
+DATABASE_URL=mysql://user:password@db.example.com:3306/bots
+SQLITE_PATH=bots.sqlite
+```
+
+Use MySQL 8 with a dedicated database whose user can create tables, read and
+write. TLS with certificate and hostname checks is on by default. It is off
+for localhost, 127.0.0.1 and ::1, or with `?ssl=false` on a trusted private
+network. For a private CA set `NODE_EXTRA_CA_CERTS`. SQLite keeps a local
+working copy at `SQLITE_PATH`, and every change is then committed to MySQL.
+To move an existing SQLite installation, keep its file and set the two
+variables. Its data is copied on the first start. With an empty SQLite file
+Bots restores from MySQL. See [how data is saved](../README.md#how-data-is-saved)
+for outages and ownership. Leave `DATABASE_PROVIDER` unset on Node.
+
+SQLite alone uses `SQLITE_PATH` and supports migration snapshots. PostgreSQL uses
 `STORAGE_BACKEND=postgres`, a dedicated `DATABASE_URL` with TLS and the
 `psql` client on PATH (included in Docker). Grant table creation and CRUD.
 Each synchronous KV operation starts a client process. Use this option for

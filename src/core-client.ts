@@ -1,4 +1,4 @@
-import { ForemanError, foreman, type Settings } from "./foreman.ts"
+import { CoreError, callCore, type Settings } from "./core-connection.ts"
 
 // The contract shared by core, bots and vibe. Only add optional fields within a version.
 export const API_VERSION = "2026-12-22"
@@ -76,7 +76,7 @@ export const missingRoute = (e: unknown) => e instanceof ApiError && [404, 405, 
 
 const codes: Record<number, string> = { 401: "core_unauthorized", 403: "core_unauthorized", 404: "not_found", 409: "conflict" }
 function coreError(e: unknown) {
-  if (!(e instanceof ForemanError))
+  if (!(e instanceof CoreError))
     return new ApiError(502, "core_unreachable", "Blasto Core is unreachable or returned an invalid response.")
   const error = (e.body as Raw | null)?.error
   // A core credential failure must not look like the visitor's own session expiring.
@@ -108,11 +108,11 @@ function session(raw: Raw): Session {
 }
 
 export function coreClient(s: Settings) {
-  if (!s.foreman_url) return null
+  if (!s.core_url) return null
   // Accepts enveloped { ok, api_version, data } and flat responses.
   async function call(path: string, body?: object, method?: string): Promise<Raw> {
-    const raw = await foreman<Raw | null>(s, path, body, 15000, method).catch((e) => {
-      if (e instanceof ForemanError && (e.body as Raw | null)?.api_version === "v1") throw e
+    const raw = await callCore<Raw | null>(s, path, body, 15000, method).catch((e) => {
+      if (e instanceof CoreError && (e.body as Raw | null)?.api_version === "v1") throw e
       throw coreError(e)
     })
     if (raw?.ok === false)

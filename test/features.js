@@ -336,12 +336,12 @@ test("push registration validates, deduplicates and removes web, APNs and FCM ta
 test("bot messages reach the push webhook and survive its failures", async (t) => {
   const bindings = { ...env, PUSH_WEBHOOK_URL: "https://relay.test/send?key=hidden", PUSH_WEBHOOK_TOKEN: "relay-token" }
   const { api, rejects, finish } = setup(t, () => ({ status: "completed", report: "Long\n" + "x".repeat(300) }), bindings)
-  const foreman = globalThis.fetch
+  const originalFetch = globalThis.fetch
   const sent = []
   let fail = false
   t.mock.method(console, "warn", () => {})
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (String(url) !== bindings.PUSH_WEBHOOK_URL) return foreman(url, init)
+    if (String(url) !== bindings.PUSH_WEBHOOK_URL) return originalFetch(url, init)
     sent.push({ auth: init.headers.Authorization, ...JSON.parse(init.body) })
     if (fail) throw Error("offline")
     return new Response(null, { status: 204 })

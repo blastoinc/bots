@@ -3,10 +3,10 @@ import { en, translator } from "./i18n/messages.ts"
 export const defaults = {
   vibe_url: "",
   vibe_token: "",
-  foreman_url: "",
-  foreman_token: "",
-  foreman_project: "",
-  foreman_submit_path: "/api/tasks/submit",
+  core_url: "",
+  core_token: "",
+  core_project: "",
+  core_submit_path: "/api/tasks/submit",
   max_hops: 5,
   poll_timeout_s: 180,
   voice_model: "auto",
@@ -27,7 +27,7 @@ interface Result {
   error?: string
 }
 
-export class ForemanError extends Error {
+export class CoreError extends Error {
   constructor(
     message: string,
     readonly status: number,
@@ -37,7 +37,7 @@ export class ForemanError extends Error {
   }
 }
 
-export async function foreman<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
+export async function callCore<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
   const res = await coreRequest(s, path, body, timeout, method)
   if (res.status === 204) return {} as T
   return res.json<T>()
@@ -45,15 +45,15 @@ export async function foreman<T = Result>(s: Settings, path: string, body?: unkn
 
 export async function coreRequest(s: Settings, path: string, body: unknown, timeout: number, method: string,
                                   query?: URLSearchParams, surface = "bots") {
-  if (!s.foreman_url) throw Error(en.offline)
-  const url = new URL(s.foreman_url)
+  if (!s.core_url) throw Error(en.offline)
+  const url = new URL(s.core_url)
   url.pathname = url.pathname.replace(/\/$/, "") + path
-  if (s.foreman_project) url.searchParams.set("project", s.foreman_project)
+  if (s.core_project) url.searchParams.set("project", s.core_project)
   if (query) for (const [key, value] of query) url.searchParams.set(key, value)
   const res = await fetch(url, {
     method,
     redirect: "manual",
-    headers: { Authorization: "Bearer " + s.foreman_token, "Content-Type": "application/json",
+    headers: { Authorization: "Bearer " + s.core_token, "Content-Type": "application/json",
       "X-Blasto-Surface": surface, ...(s.core_user_id && { "X-Blasto-User-Id": s.core_user_id }) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
@@ -62,7 +62,7 @@ export async function coreRequest(s: Settings, path: string, body: unknown, time
     const message = [401, 403].includes(res.status)
       ? en.badToken
       : translator("en")("http", { status: res.status })
-    throw new ForemanError(message, res.status, await res.json().catch(() => null))
+    throw new CoreError(message, res.status, await res.json().catch(() => null))
   }
   return res
 }

@@ -1,4 +1,4 @@
-import type { Settings } from "./foreman.ts"
+import type { Settings } from "./core-connection.ts"
 import type { Message } from "./team.ts"
 
 interface ProjectInput {

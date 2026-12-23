@@ -1,4 +1,6 @@
 export interface LicenseConfig {
+  // Optional Service Binding to Blasto Admin for Workers on the same Cloudflare account.
+  ADMIN?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
   LICENSE_ED25519_PUBLIC_KEY?: string
   LICENSE_TENANT_ID?: string
   LICENSE_RENEW_URL?: string
@@ -84,10 +86,12 @@ export class Licensing {
 
   private async post<T>(action: string, data: object): Promise<T | { ok: false } | null> {
     try {
-      const response = await fetch(this.url + "/api/licenses/" + action, {
+      const url = this.url + "/api/licenses/" + action
+      const init: RequestInit = {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data), redirect: "error", signal: AbortSignal.timeout(8000),
-      })
+      }
+      const response = await (this.env.ADMIN ? this.env.ADMIN.fetch(url, init) : fetch(url, init))
       if (response.status >= 500) return null
       if (!response.ok) return { ok: false }
       return await response.json<T>()
@@ -223,11 +227,13 @@ export class Installation {
     const admin = this.admin
     let response: Response | undefined
     try {
-      response = await fetch(admin + "/api/v1/licenses/checkin", {
+      const url = admin + "/api/v1/licenses/checkin"
+      const init: RequestInit = {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ license_key: key, tenant_id: tenant }),
-      })
+      }
+      response = await (this.env.ADMIN ? this.env.ADMIN.fetch(url, init) : fetch(url, init))
     } catch { /* only transport failures and 5xx qualify for grace */ }
     let token: string
     if (!response || response.status >= 500) {

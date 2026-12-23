@@ -1,4 +1,4 @@
-import { foreman, type Settings } from "./foreman.ts"
+import { callCore, type Settings } from "./core-connection.ts"
 import { en } from "./i18n/messages.ts"
 import type { Bot } from "./team.ts"
 
@@ -125,7 +125,7 @@ export class LiveCatalog {
   private pending?: Promise<CoreCatalog | undefined>
   private saved?: CoreCatalog
 
-  private id = (s: Settings) => JSON.stringify([s.foreman_url, s.foreman_token, s.foreman_project, s.core_user_id])
+  private id = (s: Settings) => JSON.stringify([s.core_url, s.core_token, s.core_project, s.core_user_id])
 
   // The last result for these settings, without contacting Core.
   peek(s: Settings) {
@@ -133,13 +133,13 @@ export class LiveCatalog {
   }
 
   async read(s: Settings) {
-    if (!s.foreman_url || !s.foreman_token) return
+    if (!s.core_url || !s.core_token) return
     const key = this.id(s)
     if (key !== this.key || Date.now() >= this.due) {
       if (key !== this.key) this.saved = undefined
       this.key = key
       this.due = Date.now() + 30_000
-      this.pending = foreman<{ model_catalog?: unknown } | null>(s, "/api/config", undefined, 3000)
+      this.pending = callCore<{ model_catalog?: unknown } | null>(s, "/api/config", undefined, 3000)
         .then((result) => coreCatalog(result?.model_catalog))
         .catch(() => undefined)
         .then((result) => {

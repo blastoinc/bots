@@ -1,5 +1,5 @@
 import { API_VERSION, coreClient, type Raw } from "./core-client.ts"
-import type { Settings } from "./foreman.ts"
+import type { Settings } from "./core-connection.ts"
 import { normalizeLanguage, type Language } from "./i18n/languages.ts"
 import { catalogs, translator } from "./i18n/messages.ts"
 
@@ -87,7 +87,7 @@ export async function help(req: Request, settings: Settings, preferred: Language
   const question = messages[messages.length - 1].content
   const docs = retrieve(all, question)
   const citations = docs.map(({ id, title, category }) => ({ id, title, category }))
-  const core = settings.foreman_token ? coreClient(settings) : null
+  const core = settings.core_token ? coreClient(settings) : null
   const result = await core?.askHelp({ product, messages, language, platform, page, docs }).catch(() => null)
   if (result?.ai_configured === true && typeof result.answer === "string" && result.answer.trim() &&
       (!result.language || result.language === language)) {

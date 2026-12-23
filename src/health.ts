@@ -1,5 +1,5 @@
 import { discover, previewRoute, trustFailure, type ActionContext } from "./trust.ts"
-import { foreman, type Settings } from "./foreman.ts"
+import { callCore, type Settings } from "./core-connection.ts"
 import { backends, type StorageConfig } from "./storage.ts"
 
 export const contract = {
@@ -60,7 +60,7 @@ export function normalizeFleet(value: unknown): Fleet {
 
 export function core(settings: Settings) {
   async function call(path: string, body?: unknown, method?: string) {
-    const result = record(await foreman<unknown>(settings, path, body, 5000, method))
+    const result = record(await callCore<unknown>(settings, path, body, 5000, method))
     if (result.ok === false || result.error) throw Error("Core request failed")
     return record(result.data ?? result)
   }

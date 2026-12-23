@@ -152,7 +152,7 @@ async function remote(e: StorageEnv, p: Pointer, http: typeof fetch, body?: Uint
   } else if (b === "gcs" && !(e.GCS_HMAC_ACCESS_KEY && e.GCS_HMAC_SECRET))
     headers.set("Authorization", "Bearer " + await googleToken(e, http))
   else await signV4(e, b === "gcs", url, method, headers, body ? p.sha256 : await hash(encode("")))
-  const res = await http(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(15000) })
+  const res = await http(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(60000) })
   if (!res.ok) throw Error("Storage request failed")
   return new Uint8Array(await res.arrayBuffer())
 }
@@ -190,8 +190,10 @@ export class ObjectStore {
     try {
       let data: Uint8Array
       if (backend === "durable_object") {
-        data = new Uint8Array(p.size_bytes)
-        for (let i = 0; i < data.length; i += 100000) data.set(this.db.get<Uint8Array>(key + "/" + i)!, i)
+        // Objects are stored in chunks. A single value under the plain key is an older format.
+        const whole = this.db.get<Uint8Array>(key)
+        data = whole ? new Uint8Array(whole) : new Uint8Array(p.size_bytes)
+        for (let i = 0; !whole && i < data.length; i += 100000) data.set(this.db.get<Uint8Array>(key + "/" + i)!, i)
       } else if (backend === "r2") data = new Uint8Array(await (await this.env.R2_BUCKET!.get(key))!.arrayBuffer())
       else data = await remote(this.env, p, this.http)
       if (data.length === p.size_bytes && await hash(data) === p.sha256) return data

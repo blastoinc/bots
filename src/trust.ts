@@ -1,5 +1,5 @@
 import { API_VERSION, type CoreCapabilities, type Raw } from "./core-client.ts"
-import { coreRequest, foreman, ForemanError, type Settings } from "./foreman.ts"
+import { coreRequest, callCore, CoreError, type Settings } from "./core-connection.ts"
 import { catalogs, en, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { object } from "./system-context.ts"
@@ -37,16 +37,16 @@ export function trustFeatures(remote?: CoreCapabilities | null): Features | unde
 }
 
 export async function discover(s: Settings) {
-  if (!s.foreman_url) return
+  if (!s.core_url) return
   try {
-    const raw = await foreman<Raw>(s, "/api/capabilities", undefined, 5000)
+    const raw = await callCore<Raw>(s, "/api/capabilities", undefined, 5000)
     const remote = raw.data ?? raw
     const features = trustFeatures(remote)
     if (raw.ok === false || (remote.capabilities?.trust_guardrails && !features)) throw new TrustError(502, "unavailable")
     return features
   } catch (e) {
-    if (e instanceof ForemanError && [404, 405, 501].includes(e.status)) return
-    throw e instanceof ForemanError ? e : new TrustError(502, "unavailable")
+    if (e instanceof CoreError && [404, 405, 501].includes(e.status)) return
+    throw e instanceof CoreError ? e : new TrustError(502, "unavailable")
   }
 }
 
@@ -73,7 +73,7 @@ class TrustError extends Error {
 
 export function trustFailure(e: unknown) {
   if (e instanceof TrustError) return e
-  if (e instanceof ForemanError && object(e.body) && e.body.api_version === "v1" && typeof e.body.code === "string")
+  if (e instanceof CoreError && object(e.body) && e.body.api_version === "v1" && typeof e.body.code === "string")
     return new TrustError(e.status, e.body.code, e.body)
 }
 
@@ -110,7 +110,7 @@ function segment(encoded: string) {
 async function request(s: Settings, path: string, body?: Raw, method = body ? "POST" : "GET",
                        query?: URLSearchParams, surface = "worker"): Promise<Raw> {
   try {
-    if (!s.foreman_token) throw new TrustError(401, "unauthorized")
+    if (!s.core_token) throw new TrustError(401, "unauthorized")
     const res = await coreRequest(s, base + path, body, 15000, method, query, surface)
     if (path === "/audit/export" && query?.get("format") === "csv") {
       if (res.status !== 200 || !res.headers.get("Content-Type")?.startsWith("text/csv")) throw new TrustError(502, "unavailable")
@@ -197,11 +197,11 @@ export async function trustRoute(req: Request, s: Settings, lang: Language) {
     if (params.get("format") === "csv") return new Response(result.csv, { headers: {
       ...headers, "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="audit.csv"',
     } })
-    return Response.json(clean(result, s.foreman_token), { headers })
+    return Response.json(clean(result, s.core_token), { headers })
   } catch (e) {
     const failure = e instanceof SyntaxError || e instanceof URIError ? new TrustError(400, "invalid_request")
       : trustFailure(e) ?? new TrustError(502, "unavailable")
-    return trustResponse(failure, lang, s.foreman_token)
+    return trustResponse(failure, lang, s.core_token)
   }
 }
 
@@ -241,10 +241,10 @@ export async function invokeConnector(s: Settings, id: string, d: Raw, context: 
   if (!features?.scoped_leases || !features.secret_redaction) throw new TrustError(404, "unavailable")
   if (d.dry_run === true) return previewRoute(s, "connector.invoke", path, body, guard, features)
   return withLease(s, task, "connector:invoke", async token => {
-    const value = clean(await foreman({ ...s, foreman_token: token }, path, {
+    const value = clean(await callCore({ ...s, core_token: token }, path, {
       ...body, ...guard, approval_id: d.approval_id,
-    }), token, s.foreman_token)
-    return clean((await request(s, "/redact", { value })).value, token, s.foreman_token)
+    }), token, s.core_token)
+    return clean((await request(s, "/redact", { value })).value, token, s.core_token)
   })
 }
 
@@ -252,13 +252,13 @@ export async function previewRoute(s: Settings, action: string, path: string, bo
   if (!(features ?? await discover(s))?.dry_run) throw new TrustError(404, "unavailable")
   const surface = context.surface ?? "web"
   return clean(await request(s, "/dry-run", { action, risk_tier: riskTier(action), surface, ...context,
-    payload: { method: "POST", path, body: { ...body, ...(s.foreman_project && { project: s.foreman_project }) } } },
-    "POST", undefined, surface), s.foreman_token)
+    payload: { method: "POST", path, body: { ...body, ...(s.core_project && { project: s.core_project }) } } },
+    "POST", undefined, surface), s.core_token)
 }
 
 export function previewJob(s: Settings, bot_id: string, input: Raw, context: ActionContext) {
   const task_id = crypto.randomUUID()
-  return previewRoute(s, "jobs.submit", s.foreman_submit_path, { ...input, id: task_id }, { ...context, bot_id, task_id })
+  return previewRoute(s, "jobs.submit", s.core_submit_path, { ...input, id: task_id }, { ...context, bot_id, task_id })
 }
 
 export interface PendingJob { id: string, body: Raw, task_id: string }
@@ -272,11 +272,11 @@ export async function submitJob(s: Settings, bot_id: string, body: Raw, markDisp
     if (status === "pending") return { pending }
     if (status !== "approved") throw new TrustError(409, "approval_invalid")
   }
-  if (!features) return { result: await foreman(s, s.foreman_submit_path, body) }
+  if (!features) return { result: await callCore(s, s.core_submit_path, body) }
   const task = { ...context, bot_id, task_id: pending?.task_id ?? crypto.randomUUID() }
   const send = (lease_token?: string) => {
     markDispatch()
-    return foreman(s, s.foreman_submit_path, {
+    return callCore(s, s.core_submit_path, {
       ...body, id: task.task_id, ...task, risk_tier: riskTier("jobs.submit"), lease_token, approval_id: pending?.id,
     })
   }
@@ -295,7 +295,7 @@ export async function submitJob(s: Settings, bot_id: string, body: Raw, markDisp
 export async function redactJob<T>(s: Settings, value: T): Promise<T> {
   const redacted = await request(s, "/redact", { value })
   if (!object(redacted.value)) throw new TrustError(502, "unavailable")
-  return clean(redacted.value, s.foreman_token)
+  return clean(redacted.value, s.core_token)
 }
 
 function requireAllow(result: Raw) {
@@ -323,7 +323,7 @@ export async function guardDownstream(s: Settings, action: keyof typeof scopes, 
     usage: risk_tier === "read" ? { tool_calls: 1 } : { tool_calls: 1, outbound_actions: 1 } }
   if (dryRun) {
     if (!features.dry_run) throw new TrustError(404, "unavailable")
-    return clean(await request(s, "/dry-run", input, "POST", undefined, context.surface), s.foreman_token)
+    return clean(await request(s, "/dry-run", input, "POST", undefined, context.surface), s.core_token)
   }
   if (!approval_id && features.approvals) {
     const decision = await request(s, "/evaluate", input, "POST", undefined, context.surface)

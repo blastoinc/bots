@@ -1,7 +1,11 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 COPY src src
-RUN npx --yes esbuild@0.25.12 src/server.ts --bundle --platform=node --target=node24 --format=esm --minify --legal-comments=none --outfile=/build/server.mjs
+# The MySQL driver is CommonJS and needs require for Node built-ins.
+RUN npx --yes esbuild@0.25.12 src/server.ts --bundle --platform=node --target=node24 --format=esm --minify --legal-comments=none \
+    --banner:js='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' --outfile=/build/server.mjs
 
 FROM node:24-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client ca-certificates \

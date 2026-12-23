@@ -6,3 +6,7 @@ dist/
 .env*
 .foreman-team-deploy*.json
 .blasto-bots-deploy*.json
+
+!.env.example
+bots.sqlite*
+objects/

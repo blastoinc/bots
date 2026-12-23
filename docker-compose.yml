@@ -1,0 +1,14 @@
+services:
+  bots:
+    image: ${BOTS_IMAGE:-blastoinc/bots:latest}
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - bots:/data
+    restart: unless-stopped
+volumes:
+  bots:

@@ -5,6 +5,7 @@ export interface StorageConfig {
 }
 export interface StorageEnv {
   STORAGE_BACKEND?: string
+  OBJECT_STORAGE_BACKEND?: string
   R2_BUCKET?: Pick<R2Bucket, "put" | "get">
   S3_ENDPOINT?: string
   S3_BUCKET?: string
@@ -36,7 +37,9 @@ export interface Pointer {
   created_at: string
 }
 
-export function storageConfig(env: StorageEnv, backend: unknown = env.STORAGE_BACKEND || (env.R2_BUCKET ? "r2" : "durable_object")): StorageConfig {
+export function storageConfig(env: StorageEnv, backend?: unknown): StorageConfig {
+  const legacy = env.STORAGE_BACKEND === "cloudflare" ? undefined : env.STORAGE_BACKEND
+  if (backend === undefined) backend = env.OBJECT_STORAGE_BACKEND || legacy || (env.R2_BUCKET ? "r2" : "durable_object")
   if (!backends.some(b => b === backend)) throw Error("Invalid storage backend")
   const config = { backend: backend as Backend }
   if (backend === "durable_object") return config

@@ -1,4 +1,10 @@
 export interface LicenseConfig {
+  LICENSE_ED25519_PUBLIC_KEY?: string
+  LICENSE_TENANT_ID?: string
+  LICENSE_RENEW_URL?: string
+  LICENSE_OFFLINE_GRACE_HOURS?: string
+  ADMIN_PUBLIC_URL?: string
+  BLASTO_LOCAL_MODE?: string
   BLASTO_ADMIN_URL?: string
   BLASTO_LICENSE_KEY?: string
   BLASTO_LICENSE_SIGNING_SECRET?: string
@@ -151,5 +157,101 @@ export class Licensing {
     const key = response.license_key.trim()
     if (response.license?.valid === true) return this.save(key, describe("online", response.license))
     return this.activate(key)
+  }
+}
+
+// Installation authorization is independent of workspace v1 activation and status.
+interface Manifest {
+  issuedAt: string
+  nextCheckInAt: string
+  expires_at: string | null
+  access: "active" | "suspended_unpaid"
+  state: "active" | "grace" | "suspended_unpaid" | "expired" | "revoked"
+  license_id: string
+  tenant_id: string
+  plan: string
+  entitlements: { products: string[] }
+  offlineGraceHours: number
+  renewUrl: string
+}
+
+function accessState(m: Manifest, now: number) {
+  const due = Date.parse(m.nextCheckInAt)
+  if (m.access !== "active" || (m.state !== "active" && m.state !== "grace") ||
+      typeof m.issuedAt !== "string" || !(Date.parse(m.issuedAt) <= now) ||
+      !(m.expires_at === null || (typeof m.expires_at === "string" && now < Date.parse(m.expires_at))) ||
+      typeof m.nextCheckInAt !== "string" || !Number.isFinite(m.offlineGraceHours) ||
+      m.offlineGraceHours < 0 || !(now < due + m.offlineGraceHours * 3600000)) return "suspended_unpaid"
+  return now < due ? "active" : "grace"
+}
+
+export async function verifyManifest(token: string, publicKey: string): Promise<Manifest | null> {
+  try {
+    if (!/^[\w-]+\.[\w-]{86}$/.test(token)) return null
+    const [body, sig] = token.split(".")
+    if (!/[AQgw]$/.test(sig)) return null // Canonical padding bits for a 64-byte signature.
+    const key = await crypto.subtle.importKey("spki", decode(publicKey), "Ed25519", false, ["verify"])
+    if (!await crypto.subtle.verify("Ed25519", key, decode(sig), new TextEncoder().encode(body))) return null
+    return JSON.parse(new TextDecoder().decode(decode(body)))
+  } catch { return null }
+}
+
+export class Installation {
+  renewUrl?: string
+  private pending?: Promise<boolean>
+  constructor(private db: SyncKvStorage, private env: LicenseConfig) {}
+
+  get admin() {
+    const url = new URL(this.env.ADMIN_PUBLIC_URL || this.env.BLASTO_ADMIN_URL || "https://admin.blasto.dev")
+    if (url.protocol !== "https:") throw Error("HTTPS required")
+    return url.origin
+  }
+
+  allowed() {
+    return this.pending ??= this.check().catch(() => false).finally(() => { this.pending = undefined })
+  }
+
+  private async check() {
+    this.renewUrl = undefined
+    const key = this.env.BLASTO_LICENSE_KEY?.trim() || this.db.get<string>("license/key")
+    const pub = this.env.LICENSE_ED25519_PUBLIC_KEY
+    if (!key || !pub) return false
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
+    const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")
+    const cache = "license/installation"
+    const tenant = this.env.LICENSE_TENANT_ID?.trim() || undefined
+    const admin = this.admin
+    let response: Response | undefined
+    try {
+      response = await fetch(admin + "/api/v1/licenses/checkin", {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ license_key: key, tenant_id: tenant }),
+      })
+    } catch { /* only transport failures and 5xx qualify for grace */ }
+    let token: string
+    if (!response || response.status >= 500) {
+      const saved = this.db.get<{ token: string, at: number, hash: string, admin: string }>(cache)
+      const hours = Number(this.env.LICENSE_OFFLINE_GRACE_HOURS ?? 72)
+      if (!saved || saved.admin !== admin || saved.hash !== hash || !Number.isFinite(hours) ||
+          !(saved.at <= Date.now() && Date.now() < saved.at + hours * 3600000)) return false
+      token = saved.token
+    } else {
+      // Even malformed denials invalidate prior approval.
+      this.db.delete(cache)
+      if (response.status !== 200 && response.status !== 402) return false
+      const data = await response.json<{ signed?: string, ok?: boolean }>()
+      if (typeof data.signed !== "string" || (response.status === 200 && data.ok !== true)) return false
+      token = data.signed
+    }
+    const m = await verifyManifest(token, pub)
+    if (!m || (tenant && m.tenant_id !== tenant)) return false
+    const products = m.entitlements?.products
+    if (!Array.isArray(products) || !(products.includes("bots") || products.includes("*"))) return false
+    this.renewUrl = m.renewUrl
+    const now = Date.now()
+    if (response?.status === 402 || accessState(m, now) === "suspended_unpaid") return false
+    if (response?.status === 200) this.db.put(cache, { token, at: now, hash, admin })
+    return true
   }
 }

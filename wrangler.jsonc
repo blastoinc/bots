@@ -1,4 +1,5 @@
 {
+  "upload_source_maps": false,
   "name": "blasto-bots",
   // Optional after running npx wrangler email sending enable blasto.dev and verifying DNS
   // "send_email": [{ "name": "EMAIL" }],

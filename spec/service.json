@@ -4,10 +4,11 @@
   "service": "bots",
   "repo": "blastoinc/bots",
   "revision": 3,
-  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-app.",
+  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-app.",
   "runtime": [
     "typescript",
-    "cloudflare-worker"
+    "cloudflare-worker",
+    "node"
   ],
   "compatibility": {
     "policy": "additive-only",
@@ -39,15 +40,19 @@
       "durable_backends": [
         "d1",
         "hyperdrive",
-        "durable_objects"
+        "durable_objects",
+        "sqlite",
+        "postgres"
       ],
       "blob_backends": [
         "r2",
         "s3",
         "azure_blob",
-        "gcs"
+        "gcs",
+        "local"
       ],
       "worker_local_rules": [
+        "Native deployments use one scheduler per database. SQLite supports recovery migrations. PostgreSQL stores KV state. Disk objects use R2-compatible pointers.",
         "Store bot icons separately from team Durable Object records; the record holds only a reference.",
         "Worker memory and isolate globals are disposable caches; never the only copy of state.",
         "The cloudflare-worker runtime has no durable local filesystem.",
@@ -78,7 +83,7 @@
         "Every endpoint declared with auth other than none authorizes the caller on the server.",
         "RBAC and MFA are target requirements: today every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
         "Once MFA is enabled, no session is issued until the challenge succeeds.",
-        "Browser writes must come from the same origin.",
+        "Browser writes require the same origin except between loopback origins in explicit local mode.",
         "Secrets and provider credentials are never returned to clients, logged or committed; a newly generated API key is shown once."
       ]
     },
@@ -97,6 +102,11 @@
     }
   },
   "invariants": [
+    {
+      "id": "installation-license",
+      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). HTTP 402 clears approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
+      "severity": "must"
+    },
     {
       "id": "trust-guardrails",
       "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential without identity overrides. Keep task leases in request memory only. Store the original pending job body, task ID and approval ID in the existing workspace work queue until resolved. Mark guarded dispatches in flight so redelivered alarms cannot replay an ambiguous submission. Require an allow commit before downstream effects. Submit Core jobs directly once with matching task and job IDs. Retry only after explicit approval with the same payload. Dry runs never dispatch. Keep redacted previews and localized failures separate from credentials.",
@@ -421,6 +431,13 @@
             }
           },
           "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400."
+        },
+        {
+          "method": "GET",
+          "path": "/healthz",
+          "auth": "none",
+          "response_fields": { "ok": { "type": "boolean" } },
+          "notes": "Liveness only. Available during suspension."
         },
         {
           "method": "GET",
@@ -2058,7 +2075,7 @@
               "type": "string"
             }
           },
-          "notes": "Defaults to self-hosted when no key is configured. A cached verification may grant bounded grace during an outage. Returns flat status fields without the license key."
+          "notes": "Inside an authorized installation, workspace status defaults to self-hosted when no workspace key is configured. A cached verification may grant bounded grace during an outage. Returns flat status fields without the license key."
         },
         {
           "method": "POST",

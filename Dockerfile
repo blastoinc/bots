@@ -1,0 +1,14 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /build
+COPY src src
+RUN npx --yes esbuild@0.25.12 src/server.ts --bundle --platform=node --target=node24 --format=esm --minify --legal-comments=none --outfile=/build/server.mjs
+
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client ca-certificates \
+    && rm -rf /var/lib/apt/lists/* && mkdir /data && chown node:node /data
+WORKDIR /data
+COPY --from=build /build/server.mjs /app/server.mjs
+USER node
+ENV HOST=0.0.0.0 PORT=8080
+EXPOSE 8080
+CMD ["node", "/app/server.mjs"]

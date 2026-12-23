@@ -1,0 +1,72 @@
+import type { App, Config } from "./app.ts"
+import { gate } from "./auth.ts"
+import { Installation, type LicenseConfig } from "./licensing.ts"
+import { billingLocked } from "./ui.ts"
+import { requestLanguage } from "./i18n/languages.ts"
+import { translator } from "./i18n/messages.ts"
+
+function loopback(url: URL) {
+  return /^https?:$/.test(url.protocol) && /^(?:([a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname)
+}
+
+export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>) {
+  const license = new Installation(db, env)
+  async function handle(req: Request, defer?: (task: Promise<unknown>) => void) {
+    const url = new URL(req.url)
+    if (url.pathname === "/healthz" && req.method === "GET") return Response.json({ ok: true })
+    if (!await license.allowed()) {
+      const lang = requestLanguage(req, db)
+      let renewUrl = "https://admin.blasto.dev/"
+      try {
+        const target = new URL(env.LICENSE_RENEW_URL || license.renewUrl || license.admin)
+        if (target.protocol === "https:" && !target.username && !target.password) renewUrl = target.href
+      } catch { /* invalid configuration */ }
+      const headers = { "Cache-Control": "no-store" }
+      if (url.pathname === "/" && req.method === "GET")
+        return new Response(billingLocked(lang, renewUrl), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
+      return Response.json({ ok: false, status: "suspended_unpaid", code: "LICENSE_SUSPENDED",
+        error: translator(lang)("billingLocked"), renewUrl }, { status: 402, headers })
+    }
+    return await gate(req, db, fetch, env, defer) ?? app.fetch(req)
+  }
+  return {
+    async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {
+      const url = new URL(req.url)
+      if (env.BLASTO_LOCAL_MODE !== "true" || !loopback(url)) return handle(req, defer)
+      const origin = req.headers.get("Origin")
+      const headers = new Headers()
+      if (origin) {
+        try {
+          if (!loopback(new URL(origin)) || new URL(origin).origin !== origin) throw Error()
+        } catch { return new Response(null, { status: 403 }) }
+        headers.set("Access-Control-Allow-Origin", origin)
+        headers.set("Access-Control-Allow-Credentials", "true")
+        headers.set("Vary", "Origin")
+        headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+        headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        if (req.method === "OPTIONS") return new Response(null, { status: 204, headers })
+        req = new Request(req)
+        req.headers.set("Origin", url.origin)
+      }
+      const res = await handle(req, defer)
+      headers.forEach((value, key) => res.headers.set(key, value))
+      const cookies = cookieValues(res.headers)
+      res.headers.delete("Set-Cookie")
+      for (const cookie of cookies) res.headers.append("Set-Cookie", cookie.replace(/; Secure\b/i, ""))
+      if (res.headers.get("Content-Type")?.includes("text/html"))
+        return new Response((await res.text()).replaceAll("Max-Age=31536000; Secure", "Max-Age=31536000"), res)
+      return res
+    },
+    async alarm() {
+      // Install the next idle check first. App may replace it with an earlier job.
+      await schedule(Date.now() + 3600000)
+      if (await license.allowed()) return app.alarm()
+      await schedule(Date.now() + 60000)
+    },
+  }
+}
+
+export function cookieValues(headers: Headers): string[] {
+  const native = headers as unknown as { getSetCookie?: () => string[], getAll(name: string): string[] }
+  return native.getSetCookie?.() ?? native.getAll("Set-Cookie")
+}

@@ -63,3 +63,9 @@ node "$BLASTO/spec/contracts.mjs" check spec/service.json ../core/spec/service.j
 ## Trust & Guardrails
 
 Follow Blasto Core `spec/trust-guardrails.blasto.json` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
+
+## Invite-only signup
+
+Keep BlastoSpec v5 discovery flags `invite_only_signup` and `waitlist_enabled` synchronized with the Worker. Redeem invites through Blasto Admin only for initial owner creation. Preserve existing login and recovery flows. Limit public signup CORS to the two waitlist routes. Use `BLASTO_INVITE_CODES` only in offline tests.
+
+Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual.

@@ -213,6 +213,7 @@ test("a poll deadline stops the turn and clears thinking", async (t) => {
 
 const { gate } = await import("../src/auth.ts")
 const owner = { username: "owner", password: "test password" }
+const invited = { ...owner, invite_code: "TEST" }
 const cookie = response => response.headers.getSetCookie().at(-1).split(";")[0]
 
 function auth(http = async () => { throw Error("Unexpected fetch") }, config = env) {
@@ -227,26 +228,26 @@ function auth(http = async () => { throw Error("Unexpected fetch") }, config = e
   async function request(path, method = "GET", data, headers = {}) {
     const before = writes
     const req = new Request("https://local" + path, { method, headers, body: JSON.stringify(data) })
-    const res = await gate(req, db, http, config) ?? await app.fetch(req)
+    const res = await gate(req, db, http, { BLASTO_INVITE_CODES: "TEST", ...config }) ?? await app.fetch(req)
     if (method === "GET") assert.equal(writes, before, path)
     return res
   }
-  const create = async () => ({ Cookie: cookie(await request("/api/setup", "POST", owner)) })
+  const create = async () => ({ Cookie: cookie(await request("/api/setup", "POST", invited)) })
   return { request, create, db }
 }
 
-test("setup is open once, even for concurrent requests, and immediately signs in", async () => {
+test("invited setup succeeds once, even for concurrent requests, and immediately signs in", async () => {
   const { request, db } = auth()
   assert.match(await (await request("/")).text(), /Setup/)
   assert.equal((await request("/api/state")).status, 401)
-  assert.equal((await request("/api/setup", "POST", owner, { Origin: "https://other" })).status, 403)
-  assert.equal((await request("/api/setup", "POST", { ...owner, password: "short" })).status, 400)
-  const results = await Promise.all([1, 2].map(() => request("/api/setup", "POST", owner)))
+  assert.equal((await request("/api/setup", "POST", invited, { Origin: "https://other" })).status, 403)
+  assert.equal((await request("/api/setup", "POST", { ...invited, password: "short" })).status, 400)
+  const results = await Promise.all([1, 2].map(() => request("/api/setup", "POST", invited)))
   assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
   const created = results.find(r => r.ok)
   assert.match(created.headers.get("set-cookie"), /HttpOnly; Secure; SameSite=Lax; Path=\//)
   assert.equal((await request("/api/state", "GET", undefined, { Cookie: cookie(created) })).status, 200)
-  assert.equal((await request("/api/setup", "POST", owner)).status, 409)
+  assert.equal((await request("/api/setup", "POST", invited)).status, 409)
   assert.ok(db.get("owner").iterations >= 100000)
   assert.ok(!JSON.stringify(db.get("owner")).includes(owner.password))
   assert.match(await (await request("/")).text(), /Sign in/)
@@ -518,7 +519,7 @@ test("branded multipart templates escape markup and support binding and outbox",
 
 test("verification and recovery use expiring single-use codes, throttle and revoke sessions", async () => {
   const { request, db } = auth()
-  const headers = { Cookie: cookie(await request("/api/setup", "POST", { ...owner, email })) }
+  const headers = { Cookie: cookie(await request("/api/setup", "POST", { ...invited, email })) }
   const post = (path, body, auth) => request("/api/auth/" + path, "POST", body, auth)
   const forgot = async value => {
     const res = await post("forgot-password", { email: value })
@@ -566,7 +567,7 @@ test("walkthrough detects provider, companion config and successful admin test, 
     CORE_URL: "https://core.blasto.dev", VIBE_URL: "https://vibe.blasto.dev" }
   t.mock.method(globalThis, "fetch", async () => Response.json({config:{providers:{openai:{}}}}))
   const { request, db } = auth(undefined, config)
-  const headers = { Cookie: cookie(await request("/api/setup", "POST", { ...owner, email })) }
+  const headers = { Cookie: cookie(await request("/api/setup", "POST", { ...invited, email })) }
   const api = async (path, method = "GET", body) => {
     const result = await request("/api/" + path, method, body, headers)
     assert.equal(result.status, 200)
@@ -784,3 +785,82 @@ test("queued turns keep private credentials and context across reloads", async t
   }
 })
 import "./vibe_storage.js"
+
+test("setup fails closed without an invite service secret", async () => {
+  let calls = 0
+  const { request, db } = auth(async () => { calls++ }, { BLASTO_INVITE_CODES: undefined })
+  const res = await request("/api/setup", "POST", invited)
+  assert.equal(res.status, 503)
+  assert.equal((await res.json()).error, "INVITE_SERVICE_UNAVAILABLE")
+  assert.equal(calls, 0)
+  assert.equal(db.get("owner"), undefined)
+})
+
+test("setup masks Admin authentication failures and preserves rate limits", async () => {
+  for (const status of [401, 503, 429]) {
+    const error = status === 429 ? "RATE_LIMITED" : status === 401 ? "INVITE_SERVICE_UNAUTHORIZED" : "INVITE_SERVICE_UNAVAILABLE"
+    const { request, db } = auth(async () => Response.json({ ok: false, error },
+      { status, headers: { "Retry-After": "30" } }),
+      { BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "test-secret" })
+    const res = await request("/api/setup", "POST", invited)
+    assert.equal(res.status, status === 429 ? 429 : 503)
+    assert.equal((await res.json()).error, status === 429 ? "RATE_LIMITED" : "INVITE_SERVICE_UNAVAILABLE")
+    if (status === 429) assert.equal(res.headers.get("Retry-After"), "30")
+    assert.equal(db.get("owner"), undefined)
+  }
+})
+
+test("only a redeemed invite creates the owner, login needs no code", async () => {
+  const local = auth()
+  for (const [invite_code, status, error] of [[undefined, 400, "INVITE_REQUIRED"], ["bad", 404, "INVITE_INVALID"]]) {
+    const response = await local.request("/api/setup", "POST", { ...owner, invite_code })
+    assert.equal(response.status, status)
+    assert.equal((await response.json()).error, error)
+    assert.equal(local.db.get("owner"), undefined)
+  }
+  const calls = []
+  const { request, db } = auth(async (url, init) => {
+    calls.push([url, init.redirect, JSON.parse(init.body)])
+    const headers = new Headers(init.headers)
+    assert.equal(headers.get("X-Blasto-Service-Secret"), "test-secret")
+    assert.equal(headers.has("Origin"), false)
+    assert.equal(headers.has("Sec-Fetch-Mode"), false)
+    if (calls.length === 1) return Response.json({ ok: false, error: "INVITE_EXPIRED", message: "Expired" }, { status: 410 })
+    return Response.json({ ok: true, api_version: "1", data: { redeemed: calls.length === 3 } })
+  }, { BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "test-secret", ADMIN_API_URL: "https://admin.test/" })
+  assert.match(await (await request("/")).text(), /name="invite_code" required/)
+  const setup = () => request("/api/setup", "POST", { ...owner, inviteCode: " test " },
+    { Origin: "https://local", "Sec-Fetch-Mode": "cors" })
+  const expired = await setup()
+  assert.equal(expired.status, 410)
+  assert.equal((await expired.json()).error, "INVITE_EXPIRED")
+  assert.equal((await setup()).status, 502)
+  assert.equal(db.get("owner"), undefined)
+  assert.equal((await setup()).status, 200)
+  assert.deepEqual(calls[2], ["https://admin.test/api/v1/invites/redeem", "manual",
+    { code: "TEST", username: "owner", product: "bots" }])
+  assert.doesNotMatch(await (await request("/")).text(), /name="invite_code"/)
+  assert.equal((await request("/api/login", "POST", owner)).status, 200)
+  assert.equal(calls.length, 3)
+})
+
+test("public waitlist validates before proxying both CORS routes", async () => {
+  const calls = []
+  const result = { ok: true, api_version: "1", data: { request: { id: "1", status: "pending" } } }
+  const { request } = auth(async (url, init) => {
+    calls.push([url, init.redirect, JSON.parse(init.body)])
+    return Response.json(result)
+  })
+  const headers = { Origin: "https://blasto.dev" }
+  for (const path of ["/api/v1/waitlist", "/api/waitlist"]) {
+    const preflight = await request(path, "OPTIONS", undefined, headers)
+    assert.equal(preflight.status, 204)
+    assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*")
+    assert.equal((await request(path, "POST", { name: "Ana", email: "bad" }, headers)).status, 400)
+    const res = await request(path, "POST", { name: " Ana ", email: "A@example.com", language: "es" }, headers)
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*")
+    assert.deepEqual(await res.json(), result)
+  }
+  assert.deepEqual(calls, Array(2).fill(["https://admin.blasto.dev/api/v1/waitlist", "manual",
+    { name: "Ana", email: "a@example.com", language: "es", source: "bots" }]))
+})

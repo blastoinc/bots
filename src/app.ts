@@ -31,6 +31,7 @@ import { defaultStorage, fields, validateStorage, type StorageConfig } from "./s
 
 export { API_VERSION }
 const capabilities = {
+  invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
   in_app_docs: true,
   help_assistant: true,
   ...contract.capabilities,

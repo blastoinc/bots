@@ -213,7 +213,7 @@ test("low-disk warnings use strict 15 percent and 10 GB limits", () => {
 test("UI includes Live Browser and Workers hooks with a valid script", () => {
   for (const id of ["liveBrowser", "browser", "frame", "address", "control", "controlStatus", "quickAction", "actions", "workers"])
     assert.ok(html.includes('id="' + id + '"'), id)
-  for (const text of ["Take control", "Hand back to AI", "AI controlling", "You have control · AI paused", "Low disk"])
+  for (const text of ["Take control", "Hand back to AI", "AI controlling", "You have control - AI paused", "Low disk"])
     assert.ok(html.includes(text), text)
   new Function(html.match(/<script>([\s\S]*)<\/script>/)[1])
 })

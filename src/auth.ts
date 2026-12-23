@@ -1,3 +1,4 @@
+import { signup, type SignupConfig } from "./signup.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { translator } from "./i18n/messages.ts"
 import { api_version } from "./system-context.ts"
@@ -112,7 +113,7 @@ async function confirm(t: ReturnType<typeof translator>, db: SyncKvStorage, env:
   return ok({ ok: true })
 }
 
-async function saveOwner(t: ReturnType<typeof translator>, env: EmailConfig, db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
+async function saveOwner(admin: ReturnType<typeof signup>, t: ReturnType<typeof translator>, env: EmailConfig, db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
   if (owner && !await matches(owner, d.current)) return fail(t("wrongPassword"), 403)
   const username = text(d.username)
   const password = owner && (d.password === "" || d.password === undefined) ? d.current : d.password
@@ -121,6 +122,10 @@ async function saveOwner(t: ReturnType<typeof translator>, env: EmailConfig, db:
   const params = { salt: random(16), iterations: 100000 }
   const email = d.email === undefined ? owner?.email : address(d.email)
   if (d.email && !email) return fail(t("invalidEmail"))
+  if (!owner) {
+    const rejection = await admin.redeem(d.invite_code ?? d.inviteCode, username, email)
+    if (rejection) return rejection
+  }
   const verified = !!owner?.verified && email === owner.email
   const next = { email, verified, ...params, user_id: owner?.user_id ?? owner?.username ?? username, username, signingKey: random(), hash: await derive(password, params) }
   // Another setup or rotation may have completed while deriving the password.
@@ -135,7 +140,7 @@ async function saveOwner(t: ReturnType<typeof translator>, env: EmailConfig, db:
   return ok({}, await session(next))
 }
 
-export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | undefined> {
+export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
   const t = translator(lang)
@@ -146,6 +151,9 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
       : fail(t(code), status)
   const get = method === "GET"
   const post = method === "POST"
+  const admin = signup(env, http, lang)
+  if ((post || method === "OPTIONS") && (path === "/api/v1/waitlist" || path === "/api/waitlist"))
+    return admin.waitlist(req)
   if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   const owner = db.get<Owner>("owner")
@@ -169,7 +177,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     return confirm(t, db, env, "email_verification", await body())
   if (post && path === "/api/setup") {
     if (owner) return fail(t("configured"), 409)
-    return saveOwner(t, env, db, await body())
+    return saveOwner(admin, t, env, db, await body())
   }
   if (post && path === "/api/login") {
     const d = await body()
@@ -223,7 +231,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     return delivery === "failed" ? fail(t("deliveryFailed"), 502) : ok({ ok: true, delivery })
   }
   if (method === "PUT" && path === "/api/security/owner")
-    return saveOwner(t, env, db, await body(), owner)
+    return saveOwner(admin, t, env, db, await body(), owner)
   if (post && path === "/api/logout") {
     if (signedIn) {
       const [id, expires] = token.split(".")

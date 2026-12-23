@@ -287,7 +287,7 @@ export class Database {
   }
 
   async flush() {
-    clearTimeout(this.timer)
+    if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     if (this.active) await (this.flushing ??= this.drain())
   }

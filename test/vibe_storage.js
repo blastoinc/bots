@@ -39,6 +39,7 @@ test("version and capabilities are additive for legacy teams", async () => {
     ok: true, api_version: API_VERSION, service: "bots", core_connected: false, core: null,
     capabilities: {
       invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
+      schedules: true, schedules_api_version: "v1",
       in_app_docs: true, help_assistant: true, attachments: true, context_budget: true,
       system_context: true, worksheets: true, structured_questions: true,
       multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,

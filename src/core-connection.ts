@@ -18,7 +18,7 @@ export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof
   core_user_id?: string
 }
 
-interface Result {
+export interface Result {
   model?: string
   task_ids?: string[]
   status?: string
@@ -44,7 +44,7 @@ export async function callCore<T = Result>(s: Settings, path: string, body?: unk
 }
 
 export async function coreRequest(s: Settings, path: string, body: unknown, timeout: number, method: string,
-                                  query?: URLSearchParams, surface = "bots") {
+                                  query?: URLSearchParams, surface = "bots", user = s.core_user_id) {
   if (!s.core_url) throw Error(en.offline)
   const url = new URL(s.core_url)
   url.pathname = url.pathname.replace(/\/$/, "") + path
@@ -54,7 +54,7 @@ export async function coreRequest(s: Settings, path: string, body: unknown, time
     method,
     redirect: "manual",
     headers: { Authorization: "Bearer " + s.core_token, "Content-Type": "application/json",
-      "X-Blasto-Surface": surface, ...(s.core_user_id && { "X-Blasto-User-Id": s.core_user_id }) },
+      "X-Blasto-Surface": surface, ...(user && { "X-Blasto-User-Id": user }) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   })

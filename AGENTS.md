@@ -48,6 +48,10 @@ base=$(mktemp) && git show origin/main:spec/service.json > "$base" &&
 node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec ../core/spec/service.blastospec ../vibe/spec/service.blastospec --strict-all
 ```
 
+## Scheduled tasks
+
+Follow [spec/schedules.blasto.json](spec/schedules.blasto.json). Blasto Core owns scheduling and dispatch. Use the authenticated workspace identity, verify schedule ownership and job provenance, and deduplicate chat delivery by run ID.
+
 ## Internationalization
 
 - Follow `spec/i18n.blastospec` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.

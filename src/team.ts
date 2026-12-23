@@ -28,6 +28,9 @@ export interface Room {
   pinned?: boolean
 }
 export interface Message {
+  schedule_name?: string
+  schedule_id?: string
+  schedule_run_id?: string
   human_question?: import("./worksheets.ts").HumanQuestion
   id: string
   thread: string

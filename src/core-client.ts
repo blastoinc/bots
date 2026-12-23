@@ -1,4 +1,5 @@
-import { CoreError, callCore, type Settings } from "./core-connection.ts"
+import { en } from "./i18n/messages.ts"
+import { CoreError, callCore, coreRequest, type Result, type Settings } from "./core-connection.ts"
 
 // The contract shared by core, bots and vibe. Only add optional fields within a version.
 export const API_VERSION = "2026-12-22"
@@ -161,3 +162,60 @@ export function coreClient(s: Settings) {
   }
 }
 export type Core = ReturnType<typeof coreClient>
+
+export interface ScheduleRun {
+  run_id: string
+  schedule_id: string
+  job_id: string | null
+  status: "submitted" | "failed"
+  started_at: string
+  triggered_by: "schedule" | "manual"
+  error?: string
+}
+export interface Schedule {
+  id: string
+  name: string
+  project: string
+  owner_user_id: string
+  source: { kind: string, bot_id: string, workspace_id: string, conversation_id?: string }
+  task: Raw
+  trigger: Raw
+  status: "active" | "paused"
+  last_run: ScheduleRun | null
+  next_run_at: string | null
+}
+export interface ScheduledJob extends Result {
+  owner_user_id?: string
+  schedule_id: string
+  schedule_run_id: string
+  source_context: Schedule["source"]
+}
+
+// Schedules and their jobs always name the user, even the installation owner. Never copy request headers.
+export async function scheduleClient(s: Settings, user: string, surface?: string) {
+  if (!s.core_url || !s.core_token || !/^[\w.@+-]{1,128}$/.test(user) || user.includes(".."))
+    throw new ApiError(503, "scheduleUnavailable", en.scheduleUnavailable)
+  async function request<T>(path: string, method = "GET", body?: object, query?: URLSearchParams): Promise<T> {
+    const response = await coreRequest(s, path, body, 15000, method, query, surface, user)
+    const raw = await response.json<Raw>()
+    if (raw.ok === false) throw new CoreError(en.scheduleFailed, 502, null)
+    return raw.data ?? raw
+  }
+  const remote = await request<CoreCapabilities>("/api/capabilities")
+  if (remote.capabilities?.schedules !== true || remote.capabilities.schedules_api_version !== "v1")
+    throw new ApiError(503, "scheduleUnavailable", en.scheduleUnavailable)
+  const root = "/api/v1/schedules"
+  const path = (id: string) => root + "/" + encodeURIComponent(id)
+  type Single = { schedule: Schedule, run?: ScheduleRun }
+  return {
+    remote,
+    list: (query: URLSearchParams) => request<{ schedules: Schedule[] }>(root, "GET", undefined, query),
+    create: (body: object) => request<Single>(root, "POST", body),
+    get: (id: string) => request<Single>(path(id)),
+    patch: (id: string, body: object) => request<Single>(path(id), "PATCH", body),
+    remove: (id: string) => request<{ deleted: boolean, id: string }>(path(id), "DELETE"),
+    action: (id: string, action: "pause" | "resume" | "run") => request<Single>(path(id) + "/" + action, "POST", {}),
+    runs: (id: string) => request<{ runs: ScheduleRun[] }>(path(id) + "/runs"),
+    job: (id: string) => request<ScheduledJob>("/api/jobs/" + encodeURIComponent(id)),
+  }
+}

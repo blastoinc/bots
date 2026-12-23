@@ -1,3 +1,4 @@
+import { schedulesScript } from "./schedules_ui.ts"
 import { trustDialog, trustScript } from "./trust_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
@@ -445,11 +446,12 @@ function sidebar(){
     '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
   const all=[...state.bots,...state.rooms]
   const pinned=all.filter(x=>x.pinned)
-  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
+  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button><button id="schedules">'+t('schedules')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
     '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
   bindSwitcher()
   guardrails.discover()
+  $('schedules').onclick=()=>schedulesPanel()
   $('newbots').onclick=()=>inspect()
   $('newrooms').onclick=()=>editRoom()
   $('openRemote').onclick=()=>openRemote()
@@ -680,7 +682,7 @@ function attached(m){
 function turn(){
   const {model,provider}=pickedModel()
   // Auto leaves the choice to each bot's own routing settings.
-  return {model,...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})}),...(voice&&{mode:'voice',voice_model:$('voiceModel').value})}
+  return {timezone:deviceZone(),model,...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})}),...(voice&&{mode:'voice',voice_model:$('voiceModel').value})}
 }
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(!Recognition){
@@ -742,7 +744,7 @@ function bubble(m,replies=true){
   const c=bot&&bot.icon.bubble
   const colors=c?' style="'+['light','dark'].map(k=>'--'+k+':'+c[k].background+';--'+k+'-edge:'+c[k].border+';--'+k+'-name:'+c[k].accent).join(';')+'"':''
   const label=m.sender_type==='user'?t('you'):m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
-  const details=[m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
+  const details=[m.schedule_name,m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
   const n=m.reply_count
   return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
     attached(m)+stamp+(details?'<small>'+esc(details)+'</small>':'')+
@@ -1389,7 +1391,7 @@ function workspace(title,body){
   const modal=$('modal')
   modal.classList.add('wide')
   modal.onclose=()=>modal.classList.remove('wide')
-  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" aria-label="Close">×</button></div><small role="alert" id="notice"></small>'+body+'</div>'
+  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" aria-label="'+t('close')+'">×</button></div><small role="alert" id="notice"></small>'+body+'</div>'
   $('dismiss').onclick=()=>modal.close()
   if(!modal.open)modal.showModal()
 }
@@ -1782,6 +1784,7 @@ ${remoteScript}
 return {openRemote,openVault}
 })()
 ${helpScript}
+${schedulesScript}
 ${trustScript}
 load().then(helpCenter.shortcut)
 </script></html>`

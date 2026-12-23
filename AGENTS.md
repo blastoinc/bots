@@ -4,7 +4,7 @@ TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all cod
 
 ## Rules
 
-1. **Read `spec/service.json` before any change.**
+1. **Read `spec/service.blastospec` before any change.**
 2. **Keep contracts backward compatible.** Preserve every `provides`/`consumes` entry. Add only optional or additive fields with sensible defaults. Never remove or break an endpoint or response shape: un-updated Flutter apps must keep working.
 3. **Update the spec in the same PR** as any API, contract, capability, storage-rule or invariant change, then validate it (below). Endpoints noted `Planned:` do not exist yet; update the note when you ship one.
 4. **Keep mobile in sync.** When features or APIs change, `blastoinc/vibe-mobile` and `blastoinc/bots-mobile` must match `blastoinc/vibe` and `blastoinc/bots`.
@@ -17,7 +17,7 @@ TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all cod
 
 ## Collaboration model
 
-Contract: `bots.collaboration.v1` in `spec/service.json` (Planned until shipped).
+Contract: `bots.collaboration.v1` in `spec/service.blastospec` (Planned until shipped).
 
 - **Tenancy:** each user is isolated by default. `system_wide` bot scope is an explicit, revocable opt-in, never the default.
 - **Shared spaces:** humans and bots share spaces, with clear human vs. bot identity and scoped permissions.
@@ -38,19 +38,19 @@ npm test
 
 ```sh
 # Schema
-node "$BLASTO/spec/contracts.mjs" check spec/service.json
+node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec
 
 # Compatibility with main (exit 3 = breaking change); skip only while main has no spec
 base=$(mktemp) && git show origin/main:spec/service.json > "$base" &&
-  node "$BLASTO/spec/contracts.mjs" check spec/service.json --against "$base"
+  node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec --against "$base"
 
 # Cross-repo (exit 4 = mismatch), with sibling checkouts of core and vibe
-node "$BLASTO/spec/contracts.mjs" check spec/service.json ../core/spec/service.json ../vibe/spec/service.json --strict-all
+node "$BLASTO/spec/contracts.mjs" check spec/service.blastospec ../core/spec/service.json ../vibe/spec/service.json --strict-all
 ```
 
 ## Internationalization
 
-- Follow `spec/i18n.json` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
+- Follow `spec/i18n.blastospec` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
 - Use the shared locale and date/time helpers in `src/i18n` for English and Spanish. Never display raw ISO dates, hardcoded English dates or fixed US clocks.
 - Preserve language negotiation and additive API compatibility. Run `npm test` and require the i18n parity and date/time checks to pass.
 

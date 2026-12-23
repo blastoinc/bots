@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { options, backendAction, coreSecrets, deployedUrl, generateToken, plan } from "../scripts/deploy-helpers.mjs"
+import { options, backendAction, coreSecrets, databaseAnswer, databaseQuestion, databaseResource, deployedUrl, generateToken,
+  hasBinding, plan, printable } from "../scripts/deploy-helpers.mjs"
 
 test("bootstrap dry-run plans, flags and existing wiring", () => {
   const config = options(["--dry-run", "--foreman-path", "../agent"])
@@ -37,4 +38,23 @@ test("bootstrap extracts workers.dev URLs and generates independent tokens", () 
   assert.throws(() => deployedUrl("https://developers.cloudflare.com"))
   assert.match(generateToken(), /^[a-f0-9]{64}$/)
   assert.notEqual(generateToken(), generateToken())
+})
+test("bootstrap offers Hyperdrive with MySQL first and keeps D1 and existing bindings", () => {
+  assert.match(databaseQuestion, /1\. Hyperdrive with MySQL \(recommended[^]*2\. D1/)
+  assert.deepEqual(["", "1", "2", "D1", "3"].map(databaseAnswer), ["hyperdrive", "hyperdrive", "d1", "d1", "durable_object"])
+  for (const answer of ["0", "4", "postgres"]) assert.throws(() => databaseAnswer(answer))
+  assert.equal(options(["--database", "d1"]).database, "d1")
+  assert.equal(options([]).database, undefined)
+  assert.throws(() => options(["--database", "postgres"]))
+  assert.match(plan(options([])).join(" "), /MySQL is recommended/)
+  assert.ok(hasBinding('{\n  "hyperdrive": [', "hyperdrive"))
+  assert.ok(!hasBinding('{\n  // "hyperdrive": [', "hyperdrive"))
+  assert.ok(!hasBinding('  "hyperdrive": [', "d1"))
+  assert.ok(databaseResource("d1").includes("DB"))
+  const args = databaseResource("hyperdrive", "mysql://bot:secret@host/bots")
+  assert.ok(args.includes("--caching-disabled"))
+  assert.ok(!printable(args).includes("secret"))
+  assert.ok(!plan(options(["--database", "hyperdrive", "--mysql-url", "mysql://bot:secret@host/bots"])).join(" ").includes("secret"))
+  for (const url of [undefined, "postgres://bot:secret@host/bots"])
+    assert.throws(() => databaseResource("hyperdrive", url), error => !error.message.includes("secret"))
 })

@@ -1,4 +1,4 @@
-import type { Settings } from "./foreman.ts"
+import type { Settings } from "./core-connection.ts"
 import { actionContext, guardDownstream, type ActionContext } from "./trust.ts"
 
 export const providers = ["github", "bitbucket", "origin"] as const

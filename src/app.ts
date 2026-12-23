@@ -2,7 +2,7 @@ import { actionContext, discover, invokeConnector, previewJob, redactJob, submit
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { help } from "./help.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
-import { normalizeLanguage, requestLanguage } from "./i18n/languages.ts"
+import { normalizeLanguage, requestLanguage, type Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
@@ -11,13 +11,18 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
-  handoff, parseDirectives, payload, pinnedFirst, recipients,
+  chatTurn, handoff, parseDirectives, pinnedFirst, recipients,
 } from "./team.ts"
-import { defaults, type Settings, foreman, answer } from "./foreman.ts"
-import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, formatSystemContextPrompt, learn, object } from "./system-context.ts"
+import { HISTORY_LIMIT, type ContextUsage } from "./context-budget.ts"
+import {
+  ATTACHMENT_POLICY, attachmentRecord, attachmentResponse, blank, conversationFiles, inspection, ownsAttachment,
+  readUpload, resolveAttachments, saveAttachment, withImages,
+} from "./attachments.ts"
+import { defaults, type Settings, callCore, answer } from "./core-connection.ts"
+import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
-import { collaborationCapabilities, collaborate, identity, syncParticipant, type Context } from "./sharing.ts"
+import { collaborationCapabilities, collaborate, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
 import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
@@ -27,6 +32,7 @@ import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
 import { botModel, catalog, describe, modelName, voiceCatalog } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 import { VibeBridgeClient } from "./vibe.ts"
+import { labels, same, type Database } from "./database.ts"
 import { defaultStorage, fields, validateStorage, type StorageConfig } from "./storage_config.ts"
 
 export { API_VERSION }
@@ -34,6 +40,8 @@ const capabilities = {
   invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
   in_app_docs: true,
   help_assistant: true,
+  attachments: true,
+  context_budget: true,
   ...contract.capabilities,
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
@@ -91,6 +99,7 @@ const json = Response.json.bind(Response)
 const uuid = () => crypto.randomUUID()
 const messagePrefix = (thread: string, parent?: string) =>
   parent ? "reply/" + thread + "/" + parent + "/" : "msg/" + thread + "/"
+const usageKey = (thread: string, parent?: string) => "usage/" + thread + (parent ? "/" + parent : "")
 const workKey = (thread: string, parent?: string) => "work/" + thread + (parent ? "/" + parent : "")
 const withBubble = (icon: Icon) => ({ ...icon, bubble: bubbleColors(icon.color) })
 function check(ok: unknown, message = en.invalid): asserts ok {
@@ -99,6 +108,14 @@ function check(ok: unknown, message = en.invalid): asserts ok {
 function field(value: unknown, required = false) {
   check(typeof value === "string" && (!required || value.trim()), en.invalidText)
   return required ? value.trim() : value
+}
+// Old records and clients use the same aliases. An explicit empty value clears a setting.
+function normalizeCoreKeys(fields: Record<string, unknown>) {
+  for (const key of ["url", "token", "project", "submit_path"]) {
+    const current = "core_" + key, legacy = "foreman_" + key
+    if (!(current in fields) && legacy in fields) fields[current] = fields[legacy]
+    delete fields[legacy]
+  }
 }
 function tokenName(value?: string): value is `VIBE_${string}_TOKEN` {
   return !!value && /^VIBE_[A-Z0-9_]+_TOKEN$/.test(value)
@@ -121,6 +138,7 @@ export class App {
     private env: Config & LicenseConfig,
     private schedule: (at: number) => Promise<void>,
     private engine?: MigrationEngine,
+    private database?: Database,
   ) {}
 
   async fetch(req: Request) {
@@ -166,8 +184,12 @@ export class App {
     } : this.env
     const browsers = this.browsers.get(context.prefix) ?? new Browsers()
     this.browsers.set(context.prefix, browsers)
-    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers)
+    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers, this.store, context.prefix ? undefined : this.database)
   }
+
+  // Space participants read a file from its uploader's storage. Only the installation owner's
+  // workspace uses the configured backend.
+  private store = (prefix: string) => new ObjectStore(workspaceStorage(this.db, prefix), prefix ? {} : this.env)
 
   // Process one turn per alarm. Persist the job ID between polls and across evictions.
   async alarm() {
@@ -226,6 +248,8 @@ class Workspace {
     private context: Context,
     private setups: Set<string>,
     private browsers: Browsers,
+    private store: (prefix: string) => ObjectStore,
+    private database?: Database,
   ) {
     this.db = workspaceStorage(shared, context.prefix)
   }
@@ -235,16 +259,27 @@ class Workspace {
       .some(([, work]) => (work.context?.prefix ?? "") === this.context.prefix)
   }
 
-  settings(saved: Settings) {
+  private get coreUrl() { return this.env.CORE_URL || this.env.FOREMAN_URL }
+  private get coreToken() { return this.env.CORE_API_TOKEN || this.env.FOREMAN_API_TOKEN }
+
+  private savedTeam(): Team | undefined {
+    const team = this.db.get<Team>("team")
+    if (!team) return
+    const settings = { ...team.settings }
+    normalizeCoreKeys(settings)
+    return { ...team, settings: { ...defaults, ...settings } }
+  }
+
+  settings(saved: Settings = defaults) {
     const token = tokenName(saved.vibe_token) ? this.env[saved.vibe_token] : undefined
-    const pinned = !this.env.FOREMAN_URL && !this.env.FOREMAN_API_TOKEN && this.env.CORE_URL && this.env.CORE_API_TOKEN
+    // A URL override alone must not redirect another server's saved credential.
+    const changedUrl = this.coreUrl && saved.core_url && this.coreUrl !== saved.core_url
     return {
-      ...defaults,
       ...saved,
       vibe_url: this.env.VIBE_URL || saved.vibe_url || "",
       vibe_token: this.env.VIBE_API_TOKEN || token || "",
-      foreman_url: pinned ? this.env.CORE_URL! : this.env.FOREMAN_URL || saved.foreman_url,
-      foreman_token: pinned ? this.env.CORE_API_TOKEN! : this.env.FOREMAN_API_TOKEN || saved.foreman_token,
+      core_url: this.coreUrl || saved.core_url,
+      core_token: this.coreToken || (changedUrl ? "" : saved.core_token),
       push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
     }
   }
@@ -412,21 +447,21 @@ class Workspace {
         progress[key] = value
       }
       if (method === "POST") this.db.put("walkthrough", progress)
-      const settings = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
+      const settings = this.settings(this.savedTeam()?.settings)
       let connected = false
-      if (settings.foreman_url && settings.foreman_token) {
+      if (settings.core_url && settings.core_token) {
         try {
-          const result = await foreman<{ config?: { providers?: object } }>(settings, "/api/config", undefined, 5000)
+          const result = await callCore<{ config?: { providers?: object } }>(settings, "/api/config", undefined, 5000)
           connected = !!Object.keys(result.config?.providers ?? {}).length
         } catch { /* Keep setup available while the backend is offline. */ }
       }
-      const core = this.env.CORE_URL, vibe = this.env.VIBE_URL
+      const core = this.coreUrl, vibe = this.env.VIBE_URL
       return json({
         api_version: "1", capabilities: ["setup_walkthrough", "email_preferences", "email_test", "email_verification", "password_reset", "invites"],
         ...progress, configured, tested,
         steps: [
           { id: "owner", label: "Owner account and authentication", status: owner ? "complete" : "pending" },
-          { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" },
+          this.storageStep(requestLanguage(req, this.db)),
           { id: "email", label: "Cloudflare Email Sending · test acceptance", status: tested ? "complete" : configured ? "pending" : "optional" },
           { id: "worker", label: "Worker and provider · connect in #setup", status: connected ? "complete" : "pending" },
           { id: "services", label: "Blasto Core and Blasto Vibe URLs", status: core && vibe && validUrl(core) && validUrl(vibe) ? "complete" : core || vibe ? "pending" : "optional" },
@@ -437,13 +472,64 @@ class Workspace {
     return json({ error: translator(requestLanguage(req, this.db))("missing") }, { status: 404 })
   }
 
-  private objects = () => new ObjectStore(this.db, this.env)
+  private storageStep(lang: Language) {
+    const status = this.database?.status()
+    if (!status || status.active === "durable_object")
+      return { id: "storage", label: "Storage · Durable Object with SQLite", status: "complete" }
+    const t = translator(lang)
+    return { id: "storage", label: t("databaseStep", { name: t(labels[status.active]) }), status: status.error ? "pending" : "complete" }
+  }
+
+  private objects = () => this.store(this.context.prefix)
 
   private async hydrate(bot: Bot) {
     const files = await Promise.all(bot.files.map(async f => f.object
       ? { ...f, content: new TextDecoder().decode(await this.objects().get(f.object)) }
       : f))
     return { ...bot, files }
+  }
+
+  // Every chat path builds its job here, so prompts, previews and reported usage always agree.
+  private async turn(bot: Bot, bots: Bot[], thread: string, history: Message[], options: TurnOptions) {
+    const { parent } = options
+    const vibe = new VibeBridgeClient(this.db, this.settings(this.savedTeam()?.settings))
+    return chatTurn(await this.hydrate(bot), bots, history, options, vibe.linked(thread), {
+      workspace_id: this.context.workspace,
+      entries: context(this.db).entries,
+      attachments: conversationFiles(this.shared, parent ? [parent, ...history] : history),
+    })
+  }
+
+  // A group reports the bot with the least room left.
+  private async usage(targets: Bot[], ...args: [bots: Bot[], thread: string, history: Message[], options: TurnOptions]) {
+    const all: ContextUsage[] = []
+    for (const bot of targets) all.push((await this.turn(bot, ...args)).context_usage)
+    return all.reduce((a, b) => b.utilization_pct > a.utilization_pct ? b : a)
+  }
+
+  private async attachments(req: Request, url: URL) {
+    const [, id, inspect] = url.pathname.match(/^\/api\/attachments(?:\/([\w-]+)(\/inspect)?)?$/) ?? []
+    if (req.method === "GET" && id === "policy" && !inspect) return json(ATTACHMENT_POLICY)
+    if (req.method === "GET" && id) {
+      const record = attachmentRecord(this.shared, id)
+      // Unknown and private files look the same from outside.
+      if (!record || !(ownsAttachment(record, this.context) ||
+          record.shared_spaces.some(space => spaceAllows(this.shared, this.context, space, "read")))) return
+      const store = this.store(record.prefix)
+      if (inspect) return json(await inspection(this.shared, record, store), { headers: { "Cache-Control": "no-store" } })
+      return attachmentResponse(record, await store.get(record.object), url.searchParams.get("inline") === "1")
+    }
+    if (req.method !== "POST" || url.pathname !== "/api/attachments") return
+    const upload = await readUpload(req)
+    const { space_id, thread_id } = upload
+    check((space_id === undefined || typeof space_id === "string") && (thread_id === undefined || typeof thread_id === "string"),
+      en.attachmentInvalid)
+    if (space_id && !spaceAllows(this.shared, this.context, space_id, "post"))
+      return json({ ok: false, api_version: API_VERSION, error: translator(requestLanguage(req, this.db))("forbidden") }, { status: 403 })
+    const { bots, rooms } = this.team()
+    check(!thread_id || [...bots, ...rooms].some(x => x.id === thread_id), "Unknown thread")
+    const attachment = await saveAttachment(this.shared, this.objects(), this.context, upload, { space_id, thread_id })
+    return json({ attachment }, { status: 201 })
   }
 
   private async storeFile(file: Bot["files"][number]) {
@@ -500,7 +586,7 @@ class Workspace {
       check(data.version === 1, "Unsupported snapshot")
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
-      for (const prefix of ["msg/", "reply/", "replies/", "icon/"])
+      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
       for (const [key, msg] of data.messages) this.db.put(key, msg)
       for (const [key, icon] of data.icons ?? []) this.db.put(key, icon)
@@ -549,7 +635,7 @@ class Workspace {
 
   private team(): Team {
     // Normalize starter and legacy bots in memory. GETs never write.
-    const team = this.db.get<Team>("team") ?? { ...starters(), settings: { ...defaults } }
+    const team = this.savedTeam() ?? { ...starters(), settings: { ...defaults } }
     for (const bot of team.bots) {
       bot.visibility_scope ??= "workspace"
       bot.workspace_id = this.context.workspace
@@ -565,8 +651,8 @@ class Workspace {
 
   // Responses are { ok, api_version, ...fields } or { ok, api_version, error: { code, message } }.
   private async versioned(req: Request, [, resource, botId, id, sub]: RegExpMatchArray) {
-    const team = this.db.get<Team>("team")
-    const s = this.settings(team?.settings ?? defaults)
+    const team = this.savedTeam()
+    const s = this.settings(team?.settings)
     const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
     try {
       const core = coreClient(s)
@@ -577,7 +663,7 @@ class Workspace {
       if (route === "GET capabilities") {
         const remote = await core?.capabilities().catch(() => null)
         // Cores without discovery still count as connected when their state route answers.
-        const connected = !!remote || (!!core && (await foreman(s, "/api/state").then(() => true, () => false)))
+        const connected = !!remote || (!!core && (await callCore(s, "/api/state").then(() => true, () => false)))
         const trust_guardrails = trustFeatures(remote)
         return reply({ service: "bots", capabilities: { ...capabilities, trust_guardrails }, core_connected: connected, core: remote ?? null })
       }
@@ -615,9 +701,9 @@ class Workspace {
       throw notFound()
     } catch (e) {
       const failure = trustFailure(e)
-      if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.foreman_token, true)
+      if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.core_token, true)
       const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
-      const error = { code, message: errorText(e, s.foreman_token) }
+      const error = { code, message: errorText(e, s.core_token) }
       return json({ ok: false, api_version: API_VERSION, error }, { status })
     }
   }
@@ -649,8 +735,8 @@ class Workspace {
       }
       const connector = pathname.match(/^\/api\/connectors\/custom\/([^/]+)\/invoke$/)
       if (pathname.startsWith("/api/trust/") || pathname.startsWith("/api/vcs/") || connector) {
-        const team = this.db.get<Team>("team")
-        const settings = this.settings(team?.settings ?? defaults)
+        const team = this.savedTeam()
+        const settings = this.settings(team?.settings)
         if (connector && method === "POST") {
           const d = await req.json<Raw>()
           check((team?.bots ?? starters().bots).some(b => b.id === d?.bot_id), en.invalid)
@@ -660,15 +746,12 @@ class Workspace {
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
-        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|foreman|core|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
+      if (/^\/api\/attachments(\/|$)/.test(pathname)) return await this.attachments(req, url) ?? missing()
       if (!match) {
-        const s = this.settings(this.db.get<Team>("team")?.settings ?? defaults)
-        if (this.env.CORE_URL) {
-          s.foreman_url = this.env.CORE_URL
-          s.foreman_token = this.env.CORE_API_TOKEN || ""
-        }
+        const s = this.settings(this.savedTeam()?.settings)
         if ((method === "GET" && pathname === "/api/help/docs") || (method === "POST" && pathname === "/api/help/ask"))
           return await help(req, s, lang)
         return await remote(req, this.db, s) ?? missing()
@@ -711,14 +794,26 @@ class Workspace {
           const synced = d.sync_core === true ? (await client.configureStorage(config)).ok : null
           return result({ storage_backend: config.backend, core_synced: synced })
         }
-        const current = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
-        if (id === "config" && method === "GET") return result({ config: current })
+        const database = this.database
+        const databaseStatus = () => {
+          const status = database?.status()
+          return status && { database_status: { ...status, error: status.error && localize(status.error, lang) } }
+        }
+        const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+        const pinned = database?.pinned
+        const current: StorageConfig = pinned && Object.hasOwn(fields.database, pinned.provider) && !same(pinned, saved.database)
+          ? { ...saved, database: pinned as StorageConfig["database"] } : saved
+        if (id === "config" && method === "GET") return result({ config: current, ...databaseStatus() })
         const test = id === "test" && method === "POST"
         if (!test && !(id === "config" && (method === "PUT" || method === "POST"))) return missing()
         const { config, checks } = validateStorage(test && !Object.keys(d).length ? current : d, current)
         if (!config) return json({ ok: false, api_version: API_VERSION, error: "Invalid storage settings", checks }, { status: test ? 200 : 400 })
-        if (!test) this.db.put("storage/config", config)
-        return result({ config, checks })
+        if (test) return result({ config, checks })
+        // Clients send the whole form back, so an unchanged pinned database is not an attempt to switch.
+        const unchanged = JSON.stringify(config.database) === JSON.stringify(current.database)
+        if (database && "database" in d && !(pinned && unchanged)) await database.configure(config.database)
+        this.db.put("storage/config", config)
+        return result({ config, checks, ...databaseStatus() })
       }
       if (route === "vibe" && id === "projects") {
         if (!sub && method === "GET")
@@ -759,9 +854,9 @@ class Workspace {
       }
       const setup = () => {
         const x = this.db.get<Setup>("onboarding")
-        if (!x) return initial(s)
+        if (!x) return initial(s, undefined, !!this.database && !this.database.pinned && !this.database.chosen)
         // A redeploy can supply previously missing credentials.
-        if ((x.step === "url" && s.foreman_url) || (x.step === "token" && s.foreman_token))
+        if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
         return x
       }
@@ -780,7 +875,7 @@ class Workspace {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { foreman_token, vibe_token, push_webhook_url, ...summary } = s
+          const { core_token, vibe_token, push_webhook_url, ...summary } = s
           return json({
             workspace_id: workspace, user_id: user,
             ...metadata,
@@ -798,38 +893,58 @@ class Workspace {
               ...summary,
               preferred_language: this.db.get("preferred_language") ?? null,
               locale: lang,
-              core_url: s.foreman_url,
-              core_project: s.foreman_project,
-              core_submit_path: s.foreman_submit_path,
+              foreman_url: s.core_url,
+              foreman_project: s.core_project,
+              foreman_submit_path: s.core_submit_path,
               has_vibe_token: !!vibe_token,
               vibe_url_locked: !!this.env.VIBE_URL,
               vibe_token_locked: !!this.env.VIBE_API_TOKEN,
-              has_token: !!foreman_token,
+              has_token: !!core_token,
               has_push_webhook: !!push_webhook_url,
-              url_locked: !!(this.env.CORE_URL && this.env.CORE_API_TOKEN || this.env.FOREMAN_URL),
-              token_locked: !!(this.env.CORE_URL && this.env.CORE_API_TOKEN || this.env.FOREMAN_API_TOKEN),
+              url_locked: !!this.coreUrl,
+              token_locked: !!this.coreToken,
             },
           })
         }
         // A light poll for badges, since the full state carries every icon.
         if (route === "state" && id === "unread" && !sub) return json(this.unread())
-        if ((route === "foreman" || route === "core") && id === "test" && !sub) {
+        if ((route === "core" || route === "foreman") && id === "test" && !sub) {
           try {
-            await foreman(s, "/api/state")
+            await callCore(s, "/api/state")
             return json({ ok: true, status: t("connected") })
           } catch (e) {
-            return json({ ok: false, status: localize(errorText(e, s.foreman_token), lang) })
+            return json({ ok: false, status: localize(errorText(e, s.core_token), lang) })
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
           const localized = (m: Message) => m.sender_type === "system" ? { ...m, text: localize(m.text, lang) } : m
           if (parentId) {
             check(parent, "Message not found")
-            return json({ parent, messages: this.messages(id, undefined, parentId).map(localized), thinking: !!busy, vibe: vibe.linked(id) })
+            return json({
+              parent, messages: this.messages(id, undefined, parentId).map(localized), thinking: !!busy, vibe: vibe.linked(id),
+              context_usage: this.db.get<ContextUsage>(usageKey(id, parentId)),
+            })
           }
           const counts = this.replyCounts(id)
           const messages = this.messages(id).map(localized).map((m) => (counts[m.id] ? { ...m, reply_count: counts[m.id] } : m))
-          return json({ messages, thinking: !!busy, vibe: vibe.linked(id) })
+          return json({ messages, thinking: !!busy, vibe: vibe.linked(id), context_usage: this.db.get<ContextUsage>(usageKey(id)) })
+        }
+        if (route === "threads" && sub === "context" && !fileId && (bot || room)) {
+          check(!parentId || parent, "Message not found")
+          const targets = bot ? [bot] : bots.filter(b => room!.members.includes(b.id))
+          check(targets.length, en.addMembers)
+          const model = modelName(searchParams.get("model") ?? undefined)
+          const history = this.messages(id, HISTORY_LIMIT, parent?.id)
+          return result({ context_usage: await this.usage(targets, bots, id, history, { model, parent }) })
+        }
+        // Workers open a bot file here when the prompt holds only part of it.
+        if (route === "bots" && bot && sub === "files" && fileId) {
+          const file = (await this.hydrate(bot)).files.find(f => (f.id ?? f.name) === fileId)
+          if (!file) return missing()
+          return new Response(file.content, { headers: {
+            "Content-Type": "text/plain;charset=utf-8", "Content-Disposition": "attachment",
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+          } })
         }
         return missing()
       }
@@ -841,7 +956,7 @@ class Workspace {
         const step = x.step
         const connecting = !d.action && (step === "url" || step === "token")
         if (connecting) {
-          check(!this.env.FOREMAN_API_TOKEN, en.env)
+          check(!this.coreToken, en.env)
           check(!this.busy(), en.wait)
         }
         this.setups.add(this.context.prefix)
@@ -851,16 +966,19 @@ class Workspace {
             if (step === "token") d.token = value
             else d.text = value
           }
-          const next = await advance(x, s, d, this.env.AI, lang)
+          const next = await advance(x, s, d, this.env.AI, lang, this.database)
           if (next) {
+            if (step === "database" && !d.action && this.database) {
+              const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
+              if (!same(this.database.choice, saved.database))
+                this.db.put("storage/config", { ...saved, database: this.database.choice as StorageConfig["database"] })
+            }
             // Other team edits may have landed during a network call.
-            const latest = this.db.get<Team>("team")
+            const latest = this.savedTeam()
             const target = (latest ?? team).settings
             if (connecting) {
-              if (step === "url") {
-                target.foreman_url = s.foreman_url
-                target.foreman_token = ""
-              } else target.foreman_token = s.foreman_token
+              target.core_url = s.core_url
+              target.core_token = step === "url" ? "" : s.core_token
             }
             if (connecting || !latest) this.db.put("team", latest ?? team)
             this.db.put("onboarding", next)
@@ -882,9 +1000,8 @@ class Workspace {
           }
         }
         check(!this.setups.has(this.context.prefix), en.busy)
-        for (const key of ["url", "token", "project", "submit_path"])
-          if ("core_" + key in d) d["foreman_" + key] = d["core_" + key]
-        for (const key of ["foreman_url", "foreman_token", "foreman_project", "foreman_submit_path", "push_webhook_url"] as const)
+        normalizeCoreKeys(d)
+        for (const key of ["core_url", "core_token", "core_project", "core_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
           if (key in d) settings[key] = d[key]
@@ -902,12 +1019,13 @@ class Workspace {
           if (!d.vibe_token) settings.vibe_token = ""
         }
         if ("voice_model" in d) settings.voice_model = modelName(d.voice_model)
-        check(!settings.foreman_url || validUrl(settings.foreman_url), en.invalidUrl)
-        check(/^\/[\w./-]+$/.test(settings.foreman_submit_path), en.invalidPath)
+        check(!settings.core_url || validUrl(settings.core_url), en.invalidUrl)
+        check(/^\/[\w./-]+$/.test(settings.core_submit_path), en.invalidPath)
         check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
-        if (!this.env.FOREMAN_URL && settings.foreman_url !== s.foreman_url) {
-          check(!this.env.FOREMAN_API_TOKEN, en.env)
-          if (!d.foreman_token) settings.foreman_token = ""
+        if (this.coreUrl && !this.coreToken && d.core_token) settings.core_url = this.coreUrl
+        if (!this.coreUrl && settings.core_url !== s.core_url) {
+          check(!this.coreToken, en.env)
+          if (!d.core_token) settings.core_token = ""
         }
         check(
           !this.busy(),
@@ -915,8 +1033,8 @@ class Workspace {
         )
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
-        if (x && x.step !== "done" && (updated.foreman_url !== s.foreman_url || updated.foreman_token !== s.foreman_token))
-          this.db.put("onboarding", initial(updated, x))
+        if (x && x.step !== "done" && (updated.core_url !== s.core_url || updated.core_token !== s.core_token))
+          this.db.put("onboarding", initial(updated, x, x.step === "database"))
         if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
       }
@@ -961,7 +1079,10 @@ class Workspace {
         check(!busy, en.threadBusy)
         check(d.mode === undefined || d.mode === "chat" || d.mode === "voice", "Invalid mode")
         const reply = d.answer === undefined ? d.text : d.answer
-        const text = field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
+        const attachments = resolveAttachments(this.shared, this.context, d.attachment_ids)
+        const text = attachments.length && blank(reply) ? ""
+          : field(typeof reply === "string" ? reply : decision(parseAnswer(reply)), true)
+        const files = attachments.length ? { attachments } : {}
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, en.addMembers)
         const model = modelName(d.model ?? d.model_override)
@@ -969,12 +1090,11 @@ class Workspace {
         const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
         const guard = actionContext(req, d, "worker")
         if (d.dry_run === true) {
-          const history = this.messages(id, parent ? 78 : 79, parent?.id)
-          history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString() })
-          const prompt = formatSystemContextPrompt(context(this.db).entries, text)
+          const history = this.messages(id, HISTORY_LIMIT - 1, parent?.id)
+          history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString(), ...files })
           const previews = await Promise.all(targets.map(async target => {
-            const body = payload(await this.hydrate(target), bots, history, { model, voice, parent }, vibe.linked(id), prompt)
-            return { ...await previewJob(s, target.id, body, guard), bot_id: target.id }
+            const { body, context_usage } = await this.turn(target, bots, id, history, { model, voice, parent })
+            return { ...await previewJob(s, target.id, body, guard), bot_id: target.id, context_usage }
           }))
           return result({ previews })
         }
@@ -982,7 +1102,9 @@ class Workspace {
           parent_id: parent?.id,
           meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
           voice: voice ? describe(voice) : undefined,
+          ...files,
         })
+        const history = this.messages(id, HISTORY_LIMIT, parent?.id)
         const items = extractAutoLearnedEntries(text, msg.id)
         if (items.length) {
           try {
@@ -1001,17 +1123,24 @@ class Workspace {
           voice,
           parent,
         }
-        if (!s.foreman_url)
+        if (!s.core_url)
           this.add(
             id, en.offline,
             "system", "System", 0, undefined, { parent_id: parent?.id },
           )
         else this.db.put(workKey(id, parent?.id), work)
-        const response = save(msg)
+        this.db.put("team", team)
         const warning = await vibe.record(msg)
         if (warning) this.add(id, warning, "system", "System", 0, undefined, { parent_id: parent?.id })
-        if (s.foreman_url) await this.schedule(work.due)
-        return response
+        if (s.core_url) await this.schedule(work.due)
+        try {
+          const context_usage = await this.usage(targets, bots, id, history, { model, voice, parent })
+          this.db.put(usageKey(id, parent?.id), context_usage)
+          return json({ ...msg, context_usage })
+        } catch {
+          // The turn is already queued, so a usage report must never turn it into an error.
+          return json(msg)
+        }
       }
 
       if (method === "PATCH") {
@@ -1128,11 +1257,13 @@ class Workspace {
         for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
       this.db.delete("replies/" + id)
       this.db.delete("icon/" + id)
+      this.db.delete(usageKey(id))
+      for (const [key] of this.db.list({ prefix: usageKey(id) + "/" })) this.db.delete(key)
       this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
       const failure = trustFailure(e)
-      if (failure) return trustResponse(failure, lang, this.settings(this.db.get<Team>("team")?.settings ?? defaults).foreman_token)
+      if (failure) return trustResponse(failure, lang, this.settings(this.savedTeam()?.settings).core_token)
       return json({ ok: false, api_version: API_VERSION, error: localize(errorText(e), lang) }, { status: 400 })
     }
   }
@@ -1142,7 +1273,7 @@ class Workspace {
     const key = workKey(thread, parent?.id)
     const scope = { parent_id: parent?.id }
     const turn = turns[0]
-    const team = this.db.get<Team>("team")
+    const team = this.savedTeam()
     if (!team) {
       // A rollback may predate setup. Defer this turn without starving other workspaces.
       work.due = Date.now() + 60_000
@@ -1157,12 +1288,15 @@ class Workspace {
     try {
       check(bot, en.removed)
       if (!turn.job) {
-        const history = this.messages(thread, parent ? 79 : 80, parent?.id)
-        const prompt = formatSystemContextPrompt(context(this.db).entries, history.at(-1)?.text)
-        const body = turn.pending?.body ?? payload(await this.hydrate(bot), team.bots, history, work, vibe.linked(thread), prompt)
+        let body = turn.pending?.body
+        if (!body) {
+          const built = await this.turn(bot, team.bots, thread, this.messages(thread, HISTORY_LIMIT, parent?.id), work)
+          this.db.put(usageKey(thread, parent?.id), built.context_usage)
+          body = built.body
+        }
         // An alarm can be redelivered after Core accepted the job but before we saved its ID.
         check(!turn.dispatching, en.trust_uncertain)
-        const submission = await submitJob(s, bot.id, body, () => {
+        const submission = await submitJob(s, bot.id, await withImages(body, this.shared, this.store), () => {
           turn.dispatching = true
           this.db.put(key, work)
         }, turn.pending, work.guard)
@@ -1172,7 +1306,8 @@ class Workspace {
             notice = "human_needed"
             this.add(thread, en.trust_approval_required, "system", "System", turn.hop, undefined, scope)
           }
-          turn.pending = submission.pending
+          // Image data is added again for the approved retry.
+          turn.pending = { ...submission.pending, body }
         } else {
           const job = submission.result.task_ids?.[0]
           check(typeof job === "string" && job && job !== "." && job !== "..", en.noTask)
@@ -1184,7 +1319,7 @@ class Workspace {
       } else {
         const remaining = turn.deadline! - Date.now()
         check(remaining > 0, en.timedOut)
-        const raw = await foreman(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
+        const raw = await callCore(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
         const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob(s, raw) : raw
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         const question = result.status === "needs_human" ? result.human_question : undefined
@@ -1193,7 +1328,7 @@ class Workspace {
           notice = question || result.status === "review" || /planning worksheet.*awaiting input/i.test(report ?? "") ? "human_needed" : "bot_activity"
           turns.shift()
           const { visible, sends } = parseDirectives(
-            redact(report ?? "", s.foreman_token),
+            redact(report ?? "", s.core_token),
           )
           // Prefer the model Blasto Core reports over the requested one.
           const used = typeof result.model === "string" && result.model ? result.model : work.model
@@ -1212,7 +1347,7 @@ class Workspace {
           if (question) {
             const raw = typeof question === "string" ? { question } : question
             const clean: HumanQuestion = JSON.parse(JSON.stringify(raw, (_, v) =>
-              typeof v === "string" ? redact(v, s.foreman_token) : v))
+              typeof v === "string" ? redact(v, s.core_token) : v))
             extra.human_question = { input_type: "text", ...clean }
             await reply(clean.question, turn.hop)
           }
@@ -1230,7 +1365,7 @@ class Workspace {
     } catch (e) {
       notice ??= "worker_health"
       turns.shift()
-      this.add(thread, errorText(trustFailure(e) ?? e, s.foreman_token), "system", "System", turn.hop, undefined, scope)
+      this.add(thread, errorText(trustFailure(e) ?? e, s.core_token), "system", "System", turn.hop, undefined, scope)
     }
     if (turns.length) {
       work.due = Date.now()

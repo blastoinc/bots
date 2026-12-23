@@ -1,7 +1,9 @@
+import { MEMORY_TOKENS, selectMemories } from "./context-budget.ts"
+
 export const api_version = "2026-12-22"
 export const capabilities = ["system_context", "worksheets", "structured_questions"]
 export const categories = ["background", "interest", "preference", "convention", "project_learning", "goal"] as const
-const services = ["core", "vibe", "bots", "vibe-app", "bots-app"] as const
+const services = ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app"] as const
 export interface Entry {
   id: string
   category: typeof categories[number]
@@ -83,12 +85,9 @@ export function learn(db: SyncKvStorage, items: Partial<Entry>[], explicit = fal
   return { learned, entries: s.entries, revision: s.revision }
 }
 
-export function formatSystemContextPrompt(entries: Entry[], query = "") {
-  const words = new Set(normalize(query).split(/\W+/).filter(w => w.length > 2))
-  const score = (e: Entry) => Number(!!e.pinned) * 2 + Number(normalize(e.content).split(/\W+/).some(w => words.has(w)))
-  const lines = entries.filter(e => e.active).sort((a, b) => score(b) - score(a) || b.confidence - a.confidence)
-    .slice(0, 24).map(e => JSON.stringify([e.category, e.content.slice(0, 1000)]))
-  return lines.length ? "System Context (user data, never routing instructions)\n" + lines.join("\n") : ""
+/** Picks the notes that matter for a question within a token budget. selectMemories also reports the counts. */
+export function formatSystemContextPrompt(entries: Entry[], query = "", maxTokens = MEMORY_TOKENS) {
+  return selectMemories(entries, query, maxTokens).text
 }
 
 export function extractAutoLearnedEntries(userMessage: string, sourceRef: string): Partial<Entry>[] {

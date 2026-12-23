@@ -10,6 +10,11 @@ CORE_API_TOKEN="replace-with-your-blasto-core-token"
 # Optional companion service addresses
 # VIBE_URL="https://vibe.blasto.dev"
 
+# Optional database. Leave unset to choose in Setup: hyperdrive (recommended) | d1 | durable_object
+# DATABASE_PROVIDER="hyperdrive"
+# Local MySQL for the HYPERDRIVE binding
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="mysql://user:password@127.0.0.1:3306/bots"
+
 # Optional durable object storage backend: durable_object | r2 | s3 | azure_blob | gcs
 # STORAGE_BACKEND="r2"
 

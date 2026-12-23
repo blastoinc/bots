@@ -1,15 +1,16 @@
 import type { App, Config } from "./app.ts"
+import type { Database } from "./database.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
 import { billingLocked } from "./ui.ts"
 import { requestLanguage } from "./i18n/languages.ts"
-import { translator } from "./i18n/messages.ts"
+import { localize, translator } from "./i18n/messages.ts"
 
 function loopback(url: URL) {
   return /^https?:$/.test(url.protocol) && /^(?:([a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname)
 }
 
-export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>) {
+export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>, database?: Database) {
   const license = new Installation(db, env)
   async function handle(req: Request, defer?: (task: Promise<unknown>) => void) {
     const url = new URL(req.url)
@@ -27,6 +28,9 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       return Response.json({ ok: false, status: "suspended_unpaid", code: "LICENSE_SUSPENDED",
         error: translator(lang)("billingLocked"), renewUrl }, { status: 402, headers })
     }
+    if (database && !await database.ready())
+      return Response.json({ ok: false, code: "DATABASE_UNAVAILABLE", error: localize(database.message, requestLanguage(req, db)) },
+        { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } })
     return await gate(req, db, fetch, env, defer) ?? app.fetch(req)
   }
   return {
@@ -60,8 +64,9 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     async alarm() {
       // Install the next idle check first. App may replace it with an earlier job.
       await schedule(Date.now() + 3600000)
-      if (await license.allowed()) return app.alarm()
-      await schedule(Date.now() + 60000)
+      if (await license.allowed() && (!database || await database.ready())) await app.alarm()
+      else await schedule(Date.now() + 60000)
+      await database?.flush()
     },
   }
 }

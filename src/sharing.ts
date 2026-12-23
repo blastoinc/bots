@@ -1,8 +1,9 @@
 import { actionContext, guardDownstream } from "./trust.ts"
-import type { Settings } from "./foreman.ts"
+import type { Settings } from "./core-connection.ts"
 import { API_VERSION as api_version } from "./core-client.ts"
 import type { Bot } from "./team.ts"
 import { validUrl } from "./onboarding.ts"
+import { type AttachmentRef, blank, resolveAttachments, shareAttachments } from "./attachments.ts"
 
 export interface Context {
   user: string
@@ -82,16 +83,52 @@ function role(value: any): Role {
   return value
 }
 
+function ownership(db: SyncKvStorage, { user, workspace }: Context) {
+  const owns = (x: Owned) => x.owner_user_id === user && x.workspace_id === workspace
+  const project = (key: string) => db.get<Project>("project/" + key)
+  const access = (p?: Project) => p && (owns(p) ? "admin" : p.shares.find(s => s.user_id === user)?.role)
+  return { owns, project, access }
+}
+
+// A bot ID limits the view to what that bot may see. Without one, the signed-in person is the reader.
+function spaceAccess(db: SyncKvStorage, context: Context, botId?: string | null, actor?: Bot) {
+  const { owns, project, access } = ownership(db, context)
+  const human = (s: Space) => s.participants.find(m => m.kind === "human" && m.id === context.user)
+  const visible = (s: Space) => {
+    if (botId != null) {
+      if (!actor) return false
+      if (s.scope === "system_wide") return actor.visibility_scope === "system_wide"
+      return owns(s) && s.participants.some(m => m.bot_id === actor.id)
+    }
+    if (owns(s) || s.scope === "system_wide") return true
+    if (s.scope === "workspace") return s.workspace_id === context.workspace && !!human(s)
+    return !!human(s) || !!(s.project_id && access(project(s.project_id)))
+  }
+  const canPost = (s: Space) => {
+    if (actor && !owns(s)) return false
+    const member = actor ? s.participants.find(m => m.bot_id === actor.id) : human(s)
+    const permission = member?.role ?? (s.scope === "shared" && s.project_id && access(project(s.project_id)))
+    return !!permission && permission !== "viewer"
+  }
+  return { human, visible, canPost }
+}
+
+/** Whether the signed-in person may read a space, or post in it. */
+export function spaceAllows(db: SyncKvStorage, context: Context, id: string, action: "read" | "post") {
+  const space = db.get<Space>("space/" + id)
+  if (!space) return false
+  const { visible, canPost } = spaceAccess(db, context)
+  return visible(space) && (action === "read" || canPost(space))
+}
+
 export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot[], vibeUrl: string | undefined,
   req: Request, [, route, id, sub, target]: RegExpMatchArray, d: Record<string, any>, settings: Settings) {
   const get = req.method === "GET", post = req.method === "POST", remove = req.method === "DELETE"
   const { user, workspace } = context
   const owner = { owner_user_id: user, workspace_id: workspace }
-  const owns = (x: Owned) => x.owner_user_id === user && x.workspace_id === workspace
+  const { owns, project, access } = ownership(db, context)
   const now = new Date().toISOString()
   const list = <T>(prefix: string, limit?: number) => Array.from(db.list<T>({ prefix, reverse: true, limit }), ([, value]) => value)
-  const project = (key: string) => db.get<Project>("project/" + key)
-  const access = (p?: Project) => p && (owns(p) ? "admin" : p.shares.find(s => s.user_id === user)?.role)
 
   function guardMessage(bot_id: string, payload: object) {
     return guardDownstream(settings, "message.send", { workspace_id: workspace, ...payload },
@@ -175,23 +212,7 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const botId = new URL(req.url).searchParams.get("bot_id") ?? req.headers.get("X-Blasto-Bot-Id")
     ?? (sub === "messages" ? d.bot_id ?? d.author?.bot_id : undefined)
   const actor = bots.find(b => b.id === botId)
-  const human = (s: Space) => s.participants.find(m => m.kind === "human" && m.id === user)
-  const visible = (s: Space) => {
-    if (botId != null) {
-      if (!actor) return false
-      if (s.scope === "system_wide") return actor.visibility_scope === "system_wide"
-      return owns(s) && s.participants.some(m => m.bot_id === actor.id)
-    }
-    if (owns(s) || s.scope === "system_wide") return true
-    if (s.scope === "workspace") return s.workspace_id === workspace && !!human(s)
-    return !!human(s) || !!(s.project_id && access(project(s.project_id)))
-  }
-  const canPost = (s: Space) => {
-    if (actor && !owns(s)) return false
-    const member = actor ? s.participants.find(m => m.bot_id === actor.id) : human(s)
-    const permission = member?.role ?? (s.scope === "shared" && s.project_id && access(project(s.project_id)))
-    return !!permission && permission !== "viewer"
-  }
+  const { human, visible, canPost } = spaceAccess(db, context, botId, actor)
   if (get && !id) {
     const spaces = list<Space>("space/").filter(visible).map(s => ({ ...s, can_post: canPost(s) }))
     return json({ spaces })
@@ -255,7 +276,9 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const author = actor
     ? { id: actor.id, kind: "bot", bot_id: actor.id, display_name: actor.name }
     : { id: user, kind: "human", display_name: human(s)?.display_name ?? user }
-  const postBody = { space_id: id, author, content: text(d.content), mentions: strings(d.mentions) }
+  const attachments: AttachmentRef[] = resolveAttachments(db, context, d.attachment_ids)
+  const content = attachments.length && blank(d.content) ? "" : text(d.content)
+  const postBody = { space_id: id, author, content, mentions: strings(d.mentions), ...(attachments.length > 0 && { attachments }) }
   if (actor) {
     const preview = await guardMessage(actor.id, postBody)
     if (preview) return json(preview)
@@ -264,6 +287,7 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   } else if (d.dry_run) return missing()
   const message = { ...postBody, id: crypto.randomUUID(), created_at: now }
   append(db, prefix, message)
+  shareAttachments(db, attachments, id)
   save()
   return json({ message })
 }

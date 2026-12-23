@@ -5,7 +5,7 @@ register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { storageConfig, ObjectStore } = await import("../src/storage.ts")
 const { core, normalizeFleet } = await import("../src/health.ts")
-const { defaults } = await import("../src/foreman.ts")
+const { defaults } = await import("../src/core-connection.ts")
 
 function setup(env = {}) {
   const map = new Map()
@@ -48,7 +48,9 @@ test("only provisioned backends can be selected", async () => {
   await api("storage/config", "PUT", { backend: "gcs" }, 400)
   assert.equal((await api("storage/status")).storage_backend, "durable_object")
   await api("storage/config", "PUT", { backend: "s3" })
-  assert.doesNotMatch(JSON.stringify(await api("storage/status")), /secret|access/)
+  // Capability names legitimately mention secrets.
+  const { capabilities, ...status } = await api("storage/status")
+  assert.doesNotMatch(JSON.stringify(status), /secret|access/)
 })
 
 for (const [backend, config, auth] of [
@@ -135,7 +137,7 @@ test("fleet normalization, version discovery and core actions", async t => {
     if (url.pathname === "/api/health/fleet") return Response.json({ ok: true, data: fleet })
     return Response.json({ ok: true })
   })
-  const client = core({ ...defaults, foreman_url: "https://core.test" })
+  const client = core({ ...defaults, core_url: "https://core.test" })
   assert.equal((await client.capabilities()).capabilities.fleet_health, true)
   const { api } = setup({ FOREMAN_URL: "https://core.test" })
   const health = await api("health/status")

@@ -5,7 +5,7 @@ register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { parseDirectives, recipients, payload } = await import("../src/team.ts")
 const { starters } = await import("../src/seed.ts")
-const { answer } = await import("../src/foreman.ts")
+const { answer } = await import("../src/core-connection.ts")
 
 function setup(env = {}) {
   const map = new Map()
@@ -46,7 +46,7 @@ function setup(env = {}) {
   return { api, client, db, reload: () => { app = new App(db, env, async () => {}) }, writes: () => writes, step: () => app.alarm() }
 }
 const thread = "threads/general/messages"
-const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "test-core-token-7f42" }
+const env = { CORE_URL: "https://control.test", CORE_API_TOKEN: "test-core-token-7f42" }
 test("GETs never persist, schedule or write, including auth failures", async (t) => {
   const { api, writes } = setup(env)
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -54,18 +54,101 @@ test("GETs never persist, schedule or write, including auth failures", async (t)
     return new Response(null, { status: 403 })
   })
   assert.deepEqual((await api()).bots.map((b) => b.name), ["Chief of Staff", "Engineer"]) // shown in memory, not written
-  assert.match((await api("foreman/test")).status, /reachable but token invalid/)
+  assert.match((await api("core/test")).status, /reachable but token invalid/)
   assert.equal(writes(), 0)
   await api("settings", "PUT", {})
   const count = writes()
   const state = await api()
   assert.equal(state.bots.length, 2)
   assert.equal(state.rooms[0].members.length, 2)
-  assert.ok(!JSON.stringify(state).includes(env.FOREMAN_API_TOKEN))
+  assert.ok(!JSON.stringify(state).includes(env.CORE_API_TOKEN))
   assert.deepEqual(await api(thread), { messages: [], thinking: false })
   await api("foreman/test")
   assert.equal(writes(), count)
 })
+test("legacy Core settings stay readable and migrate only on a team write", async t => {
+  const { api, db, writes, reload } = setup()
+  const legacy = {
+    foreman_url: "https://saved.test", foreman_token: "saved-token",
+    foreman_project: "demo", foreman_submit_path: "/custom/submit",
+  }
+  db.put("team", { ...starters(), settings: legacy })
+  const count = writes()
+  const { settings } = await api()
+  for (const key of ["url", "project", "submit_path"]) {
+    assert.equal(settings["core_" + key], legacy["foreman_" + key])
+    assert.equal(settings["foreman_" + key], settings["core_" + key])
+  }
+  assert.equal(settings.has_token, true)
+  assert.doesNotMatch(JSON.stringify(settings), /saved-token|foreman_token|core_token/)
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(String(url), "https://saved.test/api/state?project=demo")
+    assert.equal(init.headers.Authorization, "Bearer " + legacy.foreman_token)
+    return Response.json({})
+  })
+  const current = await api("core/test")
+  assert.ok(current.ok)
+  assert.deepEqual(await api("foreman/test"), current)
+  assert.equal(writes(), count)
+  await api("settings", "PUT", { max_hops: 3 })
+  reload()
+  const saved = db.get("team").settings
+  for (const key of ["url", "token", "project", "submit_path"]) {
+    assert.equal(saved["core_" + key], legacy["foreman_" + key])
+    assert.ok(!("foreman_" + key in saved))
+  }
+  assert.ok((await api("core/test")).ok)
+})
+
+test("Core keys win over legacy request and storage fields, including empty tokens", async () => {
+  const { api, db } = setup()
+  const legacy = {
+    foreman_url: "https://old.test", foreman_token: "old-token",
+    foreman_project: "old", foreman_submit_path: "/old",
+  }
+  const current = { core_url: "https://new.test", core_token: "", core_project: "new", core_submit_path: "/new" }
+  db.put("team", { ...starters(), settings: { ...current, ...legacy } })
+  const { settings } = await api()
+  assert.equal(settings.foreman_url, current.core_url)
+  assert.equal(settings.has_token, false)
+  assert.doesNotMatch(JSON.stringify(settings), /old-token|foreman_token|core_token/)
+  await api("settings", "PUT", legacy)
+  assert.equal(db.get("team").settings.core_token, legacy.foreman_token)
+  assert.equal(db.get("team").settings.core_submit_path, legacy.foreman_submit_path)
+  await api("settings", "PUT", { ...current, ...legacy })
+  for (const [key, value] of Object.entries(current)) assert.equal(db.get("team").settings[key], value)
+  await api("settings", "PUT", { core_token: "another-token" })
+  await api("settings", "PUT", { foreman_url: "https://other.test" })
+  assert.equal((await api()).settings.has_token, false)
+})
+
+test("Core environment overrides prefer current names and fall back per field", async t => {
+  const old = { FOREMAN_URL: "https://legacy.test", FOREMAN_API_TOKEN: "legacy-token" }
+  const calls = []
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url.origin, init.headers.Authorization])
+    return Response.json({})
+  })
+  for (const config of [old, { ...old, CORE_URL: env.CORE_URL }, { ...old, CORE_API_TOKEN: env.CORE_API_TOKEN }, { ...env, ...old }]) {
+    const { api, db } = setup(config)
+    const { settings } = await api()
+    assert.ok(settings.url_locked && settings.token_locked)
+    assert.ok((await api("core/test")).ok)
+    assert.deepEqual(calls.at(-1), [config.CORE_URL || old.FOREMAN_URL, "Bearer " + (config.CORE_API_TOKEN || old.FOREMAN_API_TOKEN)])
+    await api("settings", "PUT", { max_hops: 2 })
+    assert.equal(db.get("team").settings.core_token, "")
+  }
+})
+
+test("a URL override cannot redirect a saved token to a different Core", async () => {
+  const { api, db } = setup({ CORE_URL: env.CORE_URL })
+  db.put("team", { ...starters(), settings: { foreman_url: "https://old.test", foreman_token: "old-token" } })
+  assert.equal((await api()).settings.has_token, false)
+  await api("settings", "PUT", { foreman_token: "replacement" })
+  assert.equal(db.get("team").settings.core_url, env.CORE_URL)
+  assert.equal((await api()).settings.has_token, true)
+})
+
 test("bot and file CRUD, room membership cleanup and no reseeding", async () => {
   const { api } = setup()
   const bot = await api("bots", "POST", { name: "Writer" })
@@ -153,7 +236,7 @@ test("alarm polls real job shape, dispatches handoff, rejects self and unknown, 
     { status: "completed", report: "@Engineer: repeat" },
   ]
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(init.headers.Authorization, "Bearer " + env.FOREMAN_API_TOKEN)
+    assert.equal(init.headers.Authorization, "Bearer " + env.CORE_API_TOKEN)
     assert.equal(url.search, "?project=demo")
     if (url.pathname === "/api/capabilities") return Response.json({ capabilities: {} })
     if (init.method === "POST") {
@@ -287,7 +370,7 @@ test("API keys are hashed, rotatable, revocable and independent of Blasto Core",
   assert.equal((await request("/api/security")).status, 401)
   const key = await generate()
   assert.notEqual(db.get("apiKey"), key)
-  assert.equal(await use(env.FOREMAN_API_TOKEN), 401)
+  assert.equal(await use(env.CORE_API_TOKEN), 401)
   assert.equal(await use(key), 200)
   const next = await generate()
   assert.equal(await use(key), 401)
@@ -397,7 +480,7 @@ test("Setup resumes at the saved step and stores the token only in settings", as
   })
   assert.equal((await read()).step, "url")
   assert.equal(writes(), 0)
-  const token = "private-foreman-credential"
+  const token = "private-core-credential"
   const masked = await reply("https://control.test")
   assert.equal(masked.step, "token")
   reload()
@@ -407,7 +490,7 @@ test("Setup resumes at the saved step and stores the token only in settings", as
   assert.equal(calls[0].auth, "Bearer " + token)
   assert.equal(calls[0].path, "/api/state")
   assert.equal(calls[0].method, "GET")
-  assert.equal(db.get("team").settings.foreman_token, token)
+  assert.equal(db.get("team").settings.core_token, token)
   assert.ok(prompts.length)
   assert.ok(!JSON.stringify([await api(), db.get("onboarding"), prompts]).includes(token))
   const before = writes()
@@ -440,7 +523,7 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   const { reply, read, calls, api } = concierge(t, env)
   assert.equal((await read()).step, "verify")
   await reply("Verify")
-  assert.equal(calls[0].auth, "Bearer " + env.FOREMAN_API_TOKEN)
+  assert.equal(calls[0].auth, "Bearer " + env.CORE_API_TOKEN)
   await reply("Skip")
   const required = await reply("Skip")
   await assert.rejects(reply("Finish"), /suggested replies/)
@@ -473,7 +556,7 @@ test("Setup maps multiple providers to Blasto Core options and keeps existing CL
 })
 
 test("Setup stays at the masked token step on verification failure without echoing errors", async t => {
-  const { api, db, writes } = setup({ FOREMAN_URL: env.FOREMAN_URL })
+  const { api, db, writes } = setup({ CORE_URL: env.CORE_URL })
   const token = "bad-private-token"
   t.mock.method(globalThis, "fetch", async () => { throw Error(token) })
   const before = await api()

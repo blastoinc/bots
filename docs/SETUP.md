@@ -2,6 +2,19 @@
 
 Start with one workspace and a test conversation. You can explore the interface before connecting a model or enabling email.
 
+## Install without technical knowledge
+
+The Blasto stack installer ([`blastoinc/stack-installer`](https://github.com/blastoinc/stack-installer)) handles the technical setup, in a graphical app or on the command line. You need to know at most your domain. You never paste keys, tokens or a database address.
+
+When the installer asks where to keep your data, choose one of these:
+
+- **Hyperdrive with MySQL (recommended).** It is more reliable than D1.
+- **D1.** It is fine for many cases.
+
+If you are unsure, keep the recommended choice. You can switch later. Afterwards, open your Bots address, enter your invite code and create the owner account. Setup does not ask about the database again. It does ask which AI provider and model your bots should use, but never for that provider's key.
+
+The installer is still in development. Until it is available, ask the person who manages your hosting to follow the manual steps below. They are also the reference for [what the installer sets](#what-the-installer-sets).
+
 ## 1. Understand what runs where
 
 ```text
@@ -33,11 +46,28 @@ Before starting Wrangler, remove the two placeholder backend variables from the 
 
 ## 3. Deploy the Worker and database
 
+This section is for administrators who deploy by hand.
+
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
 3. Restrict access to the deployment during registration. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
 4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
+
+### What the installer sets
+
+An installer or script must supply these values itself and never ask the user for them. Setup then skips the database question and offers **Verify** instead of asking for the Core URL and token.
+
+| Purpose | Cloudflare | Node or Docker |
+| --- | --- | --- |
+| Database choice | `DATABASE_PROVIDER` set to `hyperdrive` (recommended) or `d1` | `STORAGE_BACKEND=mysql` |
+| Database connection | Binding `HYPERDRIVE` or `DB` | `DATABASE_URL` |
+| Blasto Core | Secrets `CORE_URL` and `CORE_API_TOKEN` | The same names |
+| Owner invites | Secret `BLASTO_INVITE_SERVICE_SECRET` | The same name |
+| License | Secrets `BLASTO_LICENSE_KEY` and `LICENSE_ED25519_PUBLIC_KEY` | The same names |
+| Domain | A custom domain route on the Worker | `PUBLIC_URL` and a TLS proxy |
+
+On Cloudflare, `npm run deploy:cloudflare -- --database hyperdrive` runs without prompts when `DATABASE_URL`, `CORE_URL` and `CORE_API_TOKEN` are in its environment. Use `--database d1` without `DATABASE_URL` for D1. Pass `--database` on every later run too, so that the choice stays fixed. The command does not set the domain, invite or license values.
 
 Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
 
@@ -45,7 +75,7 @@ For optional object storage, provision a private R2, S3 or GCS bucket or an Azur
 
 ## 4. Connect a provider and companion services
 
-Open **#setup**. If the deployment does not set a database, choose one first. Hyperdrive with MySQL is recommended. Supply the Blasto Core URL and its admin token, or verify the existing connection. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
+Open **#setup**. If the deployment does not set a database, choose one first. Hyperdrive with MySQL is recommended. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 
 Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. Send a short DM to confirm a real model can answer.
 

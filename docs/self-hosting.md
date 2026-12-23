@@ -1,5 +1,8 @@
 # Self-hosting Blasto Bots
 
+This guide is for administrators. For a guided install that needs at most your
+domain, see [Install without technical knowledge](SETUP.md#install-without-technical-knowledge).
+
 ## Provision the installation
 
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use

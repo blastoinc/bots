@@ -2,6 +2,8 @@
 
 For Node, Docker, local HTTP and required license provisioning, see [Self-hosting](docs/self-hosting.md).
 
+Not technical? See [Install without technical knowledge](docs/SETUP.md#install-without-technical-knowledge). You need to know at most your domain, and you never paste keys. The rest of this page is for administrators and developers.
+
 Start with the [setup walkthrough and architecture guide](docs/SETUP.md) for deployment, mobile pairing and Cloudflare Email Sending.
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. Its data can live in MySQL through Hyperdrive, in D1 or in the Durable Object itself. No UI build. The MySQL driver is the only runtime dependency.
@@ -35,11 +37,6 @@ npm run deploy:cloudflare
 ```
 
 **Open the printed Blasto Bots URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
-
-The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to connect Blasto Core. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
-
-```sh
-npm run deploy:cloudflare -- --dry-run
 
 The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to supply the Blasto Core URL and token. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 
@@ -272,7 +269,7 @@ Every installation offers the same two standard choices. **Hyperdrive with MySQL
 | D1 | `d1` | `DB` | Nothing else |
 | Built-in storage | `durable_object` | None | Nothing else |
 
-Create the database, add its binding to `wrangler.jsonc` and deploy with one command:
+The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) is meant to offer the first two choices and do the rest, so users never handle a database address or key. To do it by hand, create the database, add its binding to `wrangler.jsonc` and deploy with one command:
 
 ```sh
 DATABASE_URL='mysql://user:password@host:3306/bots' npm run deploy:cloudflare -- --database hyperdrive

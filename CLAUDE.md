@@ -39,3 +39,7 @@ Follow Blasto Core `spec/trust-guardrails.blasto.json` v1. Check each workspace 
 Keep BlastoSpec v5 discovery flags `invite_only_signup` and `waitlist_enabled` synchronized with the Worker. Redeem invites through Blasto Admin only for initial owner creation. Preserve existing login and recovery flows. Limit public signup CORS to the two waitlist routes. Use `BLASTO_INVITE_CODES` only in offline tests.
 
 Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual.
+
+## Core sign-in
+
+`src/core-sso.ts` replaces the local owner account only when `CORE_SSO_URL` is set. Leave standalone sign-in unchanged. Confirm access with Core introspection at sign-in and at most every 15 seconds, and refuse requests while Core is unavailable. Set `X-Blasto-User-Id` in the gate for everyone except Core owners and API key holders. Never accept local owner credentials while Core sign-in is on. Never log tokens, passwords or `CORE_SSO_CLIENT_SECRET`.

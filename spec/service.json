@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 5,
+  "revision": 6,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -18,7 +18,7 @@
       "Never remove or rename endpoints, fields or capabilities, or change response shapes or types.",
       "New request fields are optional with sensible defaults; new response fields are additive.",
       "Flat JSON responses stay flat. The declared envelope applies only to endpoints returning data:object.",
-      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/login, /api/logout, /api/security, /auth/github) are protected by these same rules.",
+      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/security, /auth/github) are protected by these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
@@ -80,7 +80,7 @@
       ],
       "invariants": [
         "Every endpoint declared with auth other than none authorizes the caller on the server.",
-        "RBAC and MFA are target requirements: today every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
+        "With CORE_SSO_URL set, Blasto Core enforces MFA and the Blasto Bots role of each user. Otherwise RBAC and MFA are target requirements: every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
         "Once MFA is enabled, no session is issued until the challenge succeeds.",
         "Browser writes require the same origin except between loopback origins in explicit local mode.",
         "Secrets and provider credentials are never returned to clients, logged or committed; a newly generated API key is shown once."
@@ -109,6 +109,11 @@
     {
       "id": "invite-only-signup",
       "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
+      "severity": "must"
+    },
+    {
+      "id": "core-sso",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
       "severity": "must"
     },
     {
@@ -359,6 +364,112 @@
           },
           "response_fields": {},
           "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup. Missing credentials or Admin 401 or 503 return 503 INVITE_SERVICE_UNAVAILABLE. Preserve 429 RATE_LIMITED and Retry-After."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "none",
+          "response_fields": {
+            "authenticated": {
+              "type": "boolean"
+            },
+            "setup_required": {
+              "type": "boolean"
+            },
+            "sso_enabled": {
+              "type": "boolean"
+            },
+            "sso_login_url": {
+              "type": "string|null"
+            },
+            "user": {
+              "type": "object"
+            }
+          },
+          "notes": "Public sign-in status. With Blasto Core sign-in, user holds sub, username, email, role and permissions of the current session."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/login",
+          "auth": "none",
+          "response_fields": {},
+          "notes": "Requires CORE_SSO_URL. Returns 302 to Blasto Core /authorize with state, nonce and S256 PKCE and sets a five-minute state cookie."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/callback",
+          "auth": "none",
+          "request_fields": {
+            "code": {
+              "type": "string",
+              "required": false
+            },
+            "state": {
+              "type": "string",
+              "required": true
+            },
+            "error": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "response_fields": {},
+          "notes": "Requires CORE_SSO_URL. Query parameters from Blasto Core. Returns 302 to / with a session cookie, or an HTML page with 400, 401, 403 (no Blasto Bots access) or 503."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sso/backchannel-logout",
+          "auth": "none",
+          "request_fields": {
+            "logout_token": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "notes": "Requires CORE_SSO_URL. Form or JSON from Blasto Core. The signed logout+jwt authorizes the call and ends every local session of its sid."
+        },
+        {
+          "method": "POST",
+          "path": "/api/login",
+          "auth": "none",
+          "request_fields": {
+            "username": {
+              "type": "string",
+              "required": true
+            },
+            "password": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "token": {
+              "type": "string"
+            }
+          },
+          "notes": "Sets the session cookie. A local owner receives an empty object. With CORE_SSO_URL set, uses the Blasto Core password grant and adds ok and token, which also works as a bearer. Returns 401 for wrong credentials, 403 without Blasto Bots access or when two-factor authentication is needed and 503 when Blasto Core is unavailable."
+        },
+        {
+          "method": "POST",
+          "path": "/api/logout",
+          "auth": "none",
+          "response_fields": {
+            "ok": {
+              "type": "boolean"
+            },
+            "logout_url": {
+              "type": "string"
+            }
+          },
+          "notes": "Clears the session cookie. A local owner must be signed in and receives an empty object. With CORE_SSO_URL set, revokes the Blasto Core session and adds ok and logout_url. Browsers open logout_url to finish global sign-out."
         },
         {
           "method": "POST",
@@ -2211,6 +2322,39 @@
     }
   ],
   "consumes": [
+    {
+      "service": "core",
+      "interface": "core.sso.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/authorize"
+        },
+        {
+          "method": "GET",
+          "path": "/logout"
+        },
+        {
+          "method": "GET",
+          "path": "/.well-known/jwks.json"
+        },
+        {
+          "method": "POST",
+          "path": "/token"
+        },
+        {
+          "method": "POST",
+          "path": "/introspect"
+        },
+        {
+          "method": "POST",
+          "path": "/revoke"
+        }
+      ],
+      "fallback_behavior": "Used only when CORE_SSO_URL is set. Refuse access with 503 while Blasto Core is unavailable, keep sessions for when it returns and never fall back to local credentials. Without CORE_SSO_URL use the local owner account."
+    },
     {
       "service": "core",
       "interface": "core.trust.v1",

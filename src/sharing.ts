@@ -11,16 +11,19 @@ export interface Context {
 }
 
 const identifier = (v: unknown): v is string => typeof v === "string" && /^[\w.@+-]{1,128}$/.test(v)
-export function identity(req: Request, db: SyncKvStorage): Context {
-  // The gate authenticates one installation owner. Keep that account's
-  // original storage keys across username changes and upgrades.
+// The installation owner. Keep that account's original storage keys across username changes and upgrades.
+export function principal(db: SyncKvStorage) {
   const owner = db.get<{ user_id?: string; username: string }>("owner")
   const account = owner?.user_id ?? owner?.username
-  const principal = identifier(account) ? account : "default"
-  const user = req.headers.get("X-Blasto-User-Id") ?? principal
+  return identifier(account) ? account : "default"
+}
+export function identity(req: Request, db: SyncKvStorage): Context {
+  // The gate authenticates the installation owner, or sets the header for other Blasto Core users.
+  const owner = principal(db)
+  const user = req.headers.get("X-Blasto-User-Id") ?? owner
   const workspace = req.headers.get("X-Blasto-Workspace-Id") ?? "default"
   if (!identifier(user) || !identifier(workspace)) throw Error("Invalid workspace or user")
-  const prefix = user === principal && workspace === "default" ? "" : "tenant/" + user + "/" + workspace + "/"
+  const prefix = user === owner && workspace === "default" ? "" : "tenant/" + user + "/" + workspace + "/"
   return { user, workspace, prefix }
 }
 

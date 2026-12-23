@@ -15,6 +15,9 @@
   //   { "binding": "BUCKET", "bucket_name": "bots" }
   // ],
   // Optional VIBE_URL and secret VIBE_API_TOKEN connect a remote Vibe service.
+  // Optional Blasto Core sign-in: set CORE_SSO_URL in "vars" and CORE_SSO_CLIENT_SECRET as a secret.
+  // A service binding keeps server calls to Core on Cloudflare. See docs/SETUP.md.
+  // "services": [{ "binding": "CORE", "service": "<core-worker-name>" }],
   // Database: npm run deploy:cloudflare -- --database hyperdrive (recommended) or --database d1 adds the binding here.
   // Hyperdrive needs a MySQL database. Create its configuration with --caching-disabled.
   // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }],

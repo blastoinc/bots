@@ -29,10 +29,10 @@ export const teamDomain = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareacce
 type Key = JsonWebKey & { kid: string }
 let cache: { issuer: string; until: number; keys: Key[] } | undefined
 
-function decode(part: string) {
+export function decode(part: string) {
   return Uint8Array.from(atob(part.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0))
 }
-const parse = (part: string) => JSON.parse(new TextDecoder().decode(decode(part)))
+export const parse = (part: string) => JSON.parse(new TextDecoder().decode(decode(part)))
 
 export async function verifyAccess(config: Access, jwt: string, http: typeof fetch) {
   try {

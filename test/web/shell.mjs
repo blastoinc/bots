@@ -43,7 +43,14 @@ async function open(t, { page = html("en"), phone = false, reply = () => undefin
     .replace(/<link rel="stylesheet"[^>]*>/, ""), {
     url: "https://bots.test/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
     beforeParse(window) {
-      window.matchMedia = query => ({ matches: query.includes("min-width") && !phone, addEventListener() {} })
+      const media = new Map()
+      window.matchMedia = query => {
+        if (!media.has(query)) {
+          const list = { matches: query.includes("min-width") && !phone, addEventListener(type, fn) { if (type === "change") list.onchange = fn } }
+          media.set(query, list)
+        }
+        return media.get(query)
+      }
       window.ResizeObserver = class { observe() {} }
       window.structuredClone = structuredClone
       window.CSS = { escape: String }
@@ -101,8 +108,9 @@ test("the phone sheet holds navigation and tools, locks scrolling and returns fo
   document.querySelector(".blasto-nav-backdrop").click()
   assert.equal(sheet.hidden, true)
   menu.click()
-  $("workers").click()
+  $("settings").click()
   assert.equal(sheet.hidden, true, "Choosing a page closes the sheet")
+  $("workers").click()
   assert.equal($("workers").getAttribute("aria-current"), "page")
   assert.equal($("topTitle").textContent, en.workers)
   assert.deepEqual(errors, [])
@@ -115,6 +123,52 @@ test("wide screens keep navigation in the page", async t => {
   assert.equal($("logout").parentElement, document.querySelector("header"))
 })
 
+test("settings keeps an unsent draft and restores chat navigation", async t => {
+  const { $, window } = await workspace(t)
+  $("nav").querySelector('[data-open]:not([data-open="setup"])')?.click()
+  if ($("composer").hidden) {
+    $("newbots").click()
+    $("panel").querySelector("form").elements.name.value = "Ada"
+    $("panel").querySelector(".primary").click()
+    await until(() => !$("composer").hidden, "direct chat")
+  }
+  $("draft").value = "Keep this draft"
+  $("settingsGear").click()
+  await until(() => $("settingsHome"), "Settings view")
+  assert.equal($("nav").hidden, true)
+  $("backToChat").click()
+  await until(() => !$("composer").hidden, "chat restored")
+  assert.equal($("nav").hidden, false)
+  assert.equal($("draft").value, "Keep this draft")
+  window.matchMedia("(min-width: 768px)").matches = false
+  $("settingsGear").click()
+  await until(() => $("settingsHome"), "Settings after resize")
+  window.matchMedia("(min-width: 768px)").onchange?.({ matches: false })
+  assert.equal($("nav").hidden, false, "Phone layout keeps the chat list available")
+})
+
+test("the unread filter follows live unread counts", async t => {
+  let unread = { total: 0, threads: {}, replies: {} }
+  const { $ } = await workspace(t, { reply: ({ path }) =>
+    path === "/api/state/unread" ? Response.json(unread) : undefined })
+  for (const name of ["Ada", "Bea"]) {
+    $("newbots").click()
+    $("panel").querySelector("form").elements.name.value = name
+    $("panel").querySelector(".primary").click()
+    await until(() => $("nav").textContent.includes(name), name)
+    for (const dialog of $("panel").ownerDocument.querySelectorAll("dialog")) dialog.close()
+  }
+  const ada = Array.from($("nav").querySelectorAll("[data-open]")).find(b => b.textContent.includes("Ada"))
+  const bea = Array.from($("nav").querySelectorAll("[data-open]")).find(b => b.textContent.includes("Bea"))
+  ada.click()
+  await until(() => !$("composer").hidden, "direct chat")
+  $("nav").querySelector("[data-filter=unread]").click()
+  assert.equal($("nav").querySelector(`[data-open="${bea.dataset.open}"]`), null)
+  unread = { total: 1, threads: { [bea.dataset.open]: 1 }, replies: {} }
+  for (let i = 0; i < 80 && !$("nav").querySelector(`[data-open="${bea.dataset.open}"]`); i++) await wait(100)
+  assert.ok($("nav").querySelector(`[data-open="${bea.dataset.open}"]`), "Unread chat appears without changing filters")
+})
+
 test("appearance follows the Core profile, saves changes and reports a local save", async t => {
   let synced = true
   const { $, document, calls, toasts } = await workspace(t, { reply: ({ path, method, body }) =>
@@ -123,16 +177,16 @@ test("appearance follows the Core profile, saves changes and reports a local sav
   await until(() => root.dataset.theme === "dark", "profile theme")
   assert.equal(calls.filter(c => c.method === "PUT").length, 0, "Reading the profile does not write it back")
   $("settings").click()
-  const control = await until(() => $("modal").querySelector("[data-blasto-theme-value=light]"), "Appearance control")
-  assert.match($("modal").querySelector("[data-blasto-theme-value=system]").textContent, /System.*Light/)
+  const home = await until(() => $("settingsHome"), "Settings view")
+  const control = await until(() => home.querySelector("[data-blasto-theme-value=light]"), "Appearance control")
+  assert.match(home.querySelector("[data-blasto-theme-value=system]").textContent, /System.*Light/)
   control.click()
   assert.equal(root.dataset.theme, "light")
   assert.equal(control.getAttribute("aria-pressed"), "true")
   await until(() => toasts().includes(en.themeSaved), "synced notice")
   assert.deepEqual(calls.find(c => c.path === "/api/profile/theme" && c.method === "PUT").body, { theme_preference: "light" })
-  assert.equal($("modal").querySelector("form").dataset.formState, undefined, "The theme saves itself")
   synced = false
-  $("modal").querySelector("[data-blasto-theme-value=system]").click()
+  home.querySelector("[data-blasto-theme-value=system]").click()
   await until(() => toasts().includes(en.themeLocal), "local notice")
 })
 

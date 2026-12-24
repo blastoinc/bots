@@ -32,15 +32,59 @@ ${pageHead}
 <style>
 ${baseStyle}
 /* The canvas stays put. Only the conversation, the navigation and dialogs scroll. */
-:root{--main-h:calc(100dvh - var(--blasto-topbar-h) - env(safe-area-inset-top,0px));--blue:var(--blasto-info-text)}
+:root,:root[data-theme=light]{
+ --main-h:calc(100dvh - var(--blasto-topbar-h) - env(safe-area-inset-top,0px));
+ --blue:#2563eb;--rail:348px;
+ --blasto-bg:#f7f8fa;--blasto-bg-sunken:#f4f5f7;--blasto-surface:#fff;--blasto-surface-raised:#fff;
+ --blasto-surface-alt:#fbfbfc;--blasto-surface-hover:#f4f5f7;--blasto-surface-glass:#fbfbfc;
+ --blasto-topbar-bg:#fff;--blasto-ink:#111827;--blasto-muted:#6b7280;--blasto-line:#e7e9ee;
+ --blasto-line-strong:#dfe2e8;--blasto-card-line:#e7e9ee;--blasto-topbar-line:#e7e9ee;
+ --blasto-accent:#6d28d9;--blasto-accent-strong:#6d28d9;--blasto-accent-hover:#5b21b6;
+ --blasto-accent-soft:#f3effe;--blasto-accent-text:#6d28d9;--blasto-on-accent:#fff;
+ --blasto-module-accent:#6d28d9;--blasto-module-soft:#f3effe;--blasto-module-accent-text:#6d28d9;
+ --blasto-canvas-gradient:#f7f8fa;--blasto-header-wash:#fff;--blasto-primary-fill:#6d28d9;
+ --blasto-primary-fill-hover:#5b21b6;--blasto-shadow-card:0 1px 2px rgba(17,24,39,.04);
+ --blasto-shadow-raised:0 6px 24px rgba(17,24,39,.07),0 1px 2px rgba(17,24,39,.04);
+ --good:#059669;--warn:#b45309;--bad:#b42318
+}
+:root[data-theme=dark]{
+ --blue:#60a5fa;--blasto-bg:#0b0c10;--blasto-bg-sunken:#15161e;--blasto-surface:#15161e;
+ --blasto-surface-raised:#1b1c26;--blasto-surface-alt:#101117;--blasto-surface-hover:#1b1c26;
+ --blasto-surface-glass:#101117;--blasto-topbar-bg:#101117;--blasto-ink:#e7e8ee;--blasto-muted:#8b8fa3;
+ --blasto-line:#23242f;--blasto-line-strong:#2c2e3b;--blasto-card-line:#23242f;--blasto-topbar-line:#23242f;
+ --blasto-accent:#8b7cf6;--blasto-accent-strong:#8b7cf6;--blasto-accent-hover:#a99bff;
+ --blasto-accent-soft:#1c1a2e;--blasto-accent-text:#a99bff;--blasto-on-accent:#0b0c10;
+ --blasto-module-accent:#8b7cf6;--blasto-module-soft:#1c1a2e;--blasto-module-accent-text:#a99bff;
+ --blasto-canvas-gradient:#0b0c10;--blasto-header-wash:#101117;--blasto-primary-fill:#8b7cf6;
+ --blasto-primary-fill-hover:#a99bff;--blasto-shadow-card:none;
+ --blasto-shadow-raised:0 0 0 3px rgba(139,124,246,.06);
+ --good:#34d399;--warn:#fbbf24;--bad:#fb7185
+}
+@media(prefers-color-scheme:dark){
+ :root:not([data-theme=light]){
+  --blue:#60a5fa;--blasto-bg:#0b0c10;--blasto-bg-sunken:#15161e;--blasto-surface:#15161e;
+  --blasto-surface-raised:#1b1c26;--blasto-surface-alt:#101117;--blasto-surface-hover:#1b1c26;
+  --blasto-surface-glass:#101117;--blasto-topbar-bg:#101117;--blasto-ink:#e7e8ee;--blasto-muted:#8b8fa3;
+  --blasto-line:#23242f;--blasto-line-strong:#2c2e3b;--blasto-card-line:#23242f;--blasto-topbar-line:#23242f;
+  --blasto-accent:#8b7cf6;--blasto-accent-strong:#8b7cf6;--blasto-accent-hover:#a99bff;
+  --blasto-accent-soft:#1c1a2e;--blasto-accent-text:#a99bff;--blasto-on-accent:#0b0c10;
+  --blasto-module-accent:#8b7cf6;--blasto-module-soft:#1c1a2e;--blasto-module-accent-text:#a99bff;
+  --blasto-canvas-gradient:#0b0c10;--blasto-header-wash:#101117;--blasto-primary-fill:#8b7cf6;
+  --blasto-primary-fill-hover:#a99bff;--blasto-shadow-card:none;
+  --blasto-shadow-raised:0 0 0 3px rgba(139,124,246,.06);
+  --good:#34d399;--warn:#fbbf24;--bad:#fb7185
+ }
+}
+html,body{background:var(--blasto-bg);color:var(--blasto-ink)}
 header,.row,main,form,.stack{display:flex;gap:10px}
 header,.row{align-items:center}
 strong,h2{font-family:var(--blasto-font-heading);font-size:18px;margin:0 auto 0 0}
 h3{font-family:var(--blasto-font-heading);font-size:16px;margin:0}
 hr{width:100%;border:0;border-top:1px solid var(--line)}
-main{height:var(--main-h);gap:0}
-#nav,aside{padding:18px;width:250px;overflow:auto;background:var(--blasto-surface-glass);border-right:1px solid var(--line)}
-aside{width:min(360px,36%);border-right:0;border-left:1px solid var(--line)}
+main{height:var(--main-h);gap:0;background:var(--blasto-bg)}
+#nav,aside{padding:16px 14px 12px;width:var(--rail);overflow:auto;background:var(--blasto-surface-alt);border-right:1px solid var(--line);display:flex;flex-direction:column}
+#nav[hidden],#settingsNav[hidden]{display:none}
+aside{width:min(360px,36%);border-right:0;border-left:1px solid var(--line);background:var(--blasto-surface)}
 .stack,form{flex-direction:column}
 form>*,.stack>*{min-width:0}
 .row>button,.row>.button{flex-shrink:0;max-width:100%}
@@ -52,35 +96,52 @@ label input:not([type=checkbox]),label textarea,label select{display:block;margi
 label:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);cursor:pointer}
 label:has(>input[type=checkbox])>input{flex:none}
 small{display:block}
-section{flex:1;min-width:0;padding:20px max(16px,4vw)}
-#log{flex:1;overflow:auto;padding:12px 0}
-.thinking{color:var(--blasto-accent-text)}
-nav .nav-item{font-size:14px;min-height:44px;margin:2px 0}
+section{flex:1;min-width:0;padding:0;background:var(--blasto-surface);display:flex;flex-direction:column}
+#chatPane{min-height:0}
+#titleRow,#vibe,#live{padding:14px 28px 0}
+#titleRow{min-height:68px;border-bottom:1px solid var(--line);padding-bottom:12px}
+#log{flex:1;overflow:auto;padding:24px 28px 10px}
+.thinking{color:var(--blasto-accent-text);padding:0 28px}
+.thinking .step{display:flex;align-items:center;gap:9px;font-size:13.5px}
+.thinking .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--blasto-accent-soft);border-top-color:var(--blue);flex:none}
+nav .nav-item{font-size:13.5px;min-height:44px;margin:2px 0;justify-content:flex-start;text-align:left;border-color:transparent;background:transparent;box-shadow:none}
 nav .nav-item small{font-weight:400}
 nav label,nav select{margin-bottom:8px}
-nav p{margin:16px 0 4px}
-.bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-card)}
+nav p,.nav-group{margin:14px 8px 6px;font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.nav-tools{display:flex;gap:8px;margin:10px 0}
+.nav-tools input{flex:1;min-height:38px;border-radius:10px}
+#newChat{width:38px;min-width:38px;padding:0;border-radius:10px;background:var(--blasto-ink);color:var(--blasto-bg);border-color:transparent}
+.filters{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.filters button{min-height:28px;padding:0 10px;border-radius:999px;border-color:transparent;background:transparent;color:var(--muted);font-size:12.5px;font-weight:500}
+.filters button[aria-pressed=true]{background:var(--blasto-bg-sunken);color:var(--ink)}
+#navList{flex:1;overflow:auto;min-height:0}
+.railfoot{display:flex;align-items:center;gap:9px;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
+.railfoot #settings{flex:1;justify-content:flex-start}
+.bubble{max-width:min(780px,92%);width:fit-content;margin:0 0 18px;padding:12px 16px;white-space:pre-wrap;background:var(--blasto-bg-sunken);border:1px solid transparent;border-radius:14px;box-shadow:none}
+.bubble.bot,.bubble.handoff{background:transparent;border-color:transparent;padding-left:0;max-width:min(780px,100%)}
 .bubble form{margin-top:10px;white-space:normal}
-.user{margin-left:auto;background:var(--blasto-accent-soft);border-color:transparent}
+.user{margin-left:auto;background:var(--blasto-bg-sunken);border-color:transparent}
 .badge{display:inline-block;max-width:100%;padding:2px 10px;background:var(--blasto-info-bg);color:var(--blue);border:1px solid var(--blasto-info-border);border-radius:var(--blasto-radius-pill);font-size:12px}
 .badge.warn{background:var(--blasto-danger-bg);color:var(--bad);border-color:var(--blasto-danger-border)}
 .waitlist-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
 .waitlist-row>div{flex:1 1 12em;min-width:0}
 .waitlist-row input{margin-top:4px}
-.license{border:1px solid var(--line);border-radius:var(--blasto-radius-card);padding:14px;margin-top:14px}
+.license{border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px}
 .license .row{flex-wrap:wrap}
 .tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);background:var(--tint);border-color:var(--edge)}
 :root[data-theme=dark] .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}}
 .tint>b{color:var(--name)}
-.handoff{border-left:3px solid var(--blue)}
+.handoff{border-left:3px solid var(--blue);padding-left:12px}
 .icon{width:26px;height:26px;border-radius:7px;object-fit:cover;vertical-align:middle;flex-shrink:0}
 .icon.big{width:56px;height:56px;border-radius:14px}
 .bubble .icon{margin-right:8px}
 .icons{display:flex;flex-shrink:0}
 .icons .icon+.icon{margin-left:-12px}
-.item{display:flex;align-items:center}
-.item [data-open]{flex:1 1 0;gap:9px}
+.item{display:flex;align-items:center;border-radius:10px}
+.item [data-open]{flex:1 1 0;gap:9px;border-radius:10px}
+.item [data-open].selected,.item [data-open][aria-current=page]{background:var(--blasto-surface);box-shadow:0 0 0 1px var(--line),var(--blasto-shadow-card);position:relative}
+.item [data-open].selected:before,.item [data-open][aria-current=page]:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--blasto-accent)}
 .item [data-pin]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent;opacity:.55}
 .item [data-pin]:hover,.item [data-pin]:focus-visible,.item [data-pin][aria-pressed=true]{opacity:1}
 .bubble small{margin-top:6px}
@@ -92,7 +153,7 @@ nav p{margin:16px 0 4px}
 .bar select{width:auto;max-width:100%}
 .bar button,.bar select{padding:5px 12px;font-size:13px}
 #replies button{max-width:100%}
-.selected:not(.nav-item),[aria-pressed=true]:not([data-pin],.theme-segmented>*,.segmented>*){background:var(--blasto-accent-soft);color:var(--blasto-accent-text);border-color:var(--blasto-accent)}
+.selected:not(.nav-item),[aria-pressed=true]:not([data-pin],.theme-segmented>*,.segmented>*,.filters>*){background:var(--blasto-accent-soft);color:var(--blasto-accent-text);border-color:var(--blasto-accent)}
 #panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(480px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;padding:22px;background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--blasto-radius-lg);box-shadow:var(--blasto-shadow-overlay)}
@@ -122,11 +183,13 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
 #snapshot{max-height:160px;overflow:auto;white-space:pre-wrap}
 #snapshot:empty{display:none}
 .chip button{min-width:44px;min-height:36px;border:0;background:none;padding:0}
-.dropping #composer{outline:2px dashed var(--accent);outline-offset:6px;border-radius:10px}
+.dropping #composer{outline:2px dashed var(--accent);outline-offset:6px;border-radius:18px}
 .files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .file{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;padding:8px 10px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;text-decoration:none;font-size:13px}
 .file img{max-width:min(220px,100%);max-height:160px;border-radius:7px}
 .file small{margin:0}
+#composer,#setupChat{margin:8px 28px 22px;padding:14px 14px 10px;border:1px solid var(--blasto-line-strong);border-radius:18px;background:var(--blasto-surface);box-shadow:var(--blasto-shadow-raised)}
+#composer textarea,#setupChat input{border:0;background:transparent;box-shadow:none;padding:4px 6px}
 #contextMeter{position:relative;font-size:13px;color:var(--muted)}
 #contextMeter summary{display:flex;align-items:center;gap:6px;list-style:none;color:inherit}
 #contextMeter i{display:block;width:44px;height:5px;background:var(--line);border-radius:5px;overflow:hidden}
@@ -134,19 +197,33 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
 [data-level=medium] #contextBar{background:var(--warn)}
 [data-level=high] #contextBar{background:var(--bad)}
 #contextDetails{position:absolute;bottom:44px;left:0;width:max-content;max-width:min(80vw,320px);padding:10px 12px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--blasto-shadow-raised);z-index:1}
-#log .card{max-width:640px;margin:14px 0}
+#log .card{max-width:640px;margin:14px 0;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--blasto-surface)}
 .limited{max-width:560px}
 .diskBar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
 .diskBar div{height:100%;background:var(--good)}
 .low .diskBar div{background:var(--bad)}
+#settingsNav{width:260px;flex:none;padding:18px 12px;background:var(--blasto-surface-alt);border-right:1px solid var(--line);overflow:auto}
+#settingsNav h2{padding:0 10px 14px;font-size:20px}
+#settingsNav .back{justify-content:flex-start;border:0;background:none;color:var(--muted);padding:4px 10px 14px}
+#settingsNav .slabel{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:16px 10px 6px}
+#settingsHome{padding:8px 0}
+#settingsHome .sect{margin-top:18px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--blasto-surface)}
+#settingsHome .sect h3{padding:14px 18px;border-bottom:1px solid var(--line)}
+#settingsHome .sect .pad{padding:14px 18px}
 #navSheet nav{width:auto;padding:0;border:0;background:none;overflow:visible}
 #navSheet .nav-item{min-height:48px;font-size:15px}
 #sheetTools{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+#settingsGear{width:36px;min-width:36px;padding:0}
+@media(max-width:1023px){#nav,aside{width:min(340px,42vw)}#settingsNav{width:220px}}
 @media(max-width:767px){
- main>section{padding:12px max(12px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+ main>section{padding:0 max(0px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(0px,env(safe-area-inset-left))}
  #title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
- #titleRow{flex-wrap:wrap}
+ #titleRow{flex-wrap:wrap;padding:12px}
+ #log,.thinking{padding-left:12px;padding-right:12px}
+ #composer,#setupChat{margin:8px 12px 16px}
  aside,#browser{position:fixed;inset:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px)) 0 0;width:auto;background:var(--blasto-surface-raised);z-index:90;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+ #settingsNav{width:100%;border-right:0;border-bottom:1px solid var(--line);max-height:38vh}
+ main{flex-direction:column}
  .bubble{max-width:94%}
  dialog{padding:16px}
  dialog>form>.actions{margin:0 -16px -16px;padding:12px 16px}
@@ -170,19 +247,20 @@ ${pageBody}
 <header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
 <button type="button" class="icon-btn" id="account" aria-controls="navSheet" aria-label="${t("account")}"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="8" r="4"/><path d="M3.5 19a7.5 7.5 0 0 1 15 0"/></svg></button>
 <button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
-<nav class="blasto-topbar-nav"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div></div></nav>
+<nav class="blasto-topbar-nav"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button type="button" class="icon-btn" id="settingsGear" aria-label="${t("settings")}" title="${t("settings")}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div></nav>
 <button id="logout">${t("logout")}</button></header>
 ${navSheet(t)}
 <main>
 <nav id="nav"></nav>
-<section class="stack">
+<nav id="settingsNav" hidden aria-label="${t("settings")}"></nav>
+<section class="stack" id="chatPane">
 <div class="row" id="titleRow"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
 <div class="row wrap" id="vibe" hidden>
 <button id="pick">${t("linkVibe")}</button><button id="createVibe">${t("createVibe")}</button>
 <small id="context"></small></div>
 <div id="live" hidden></div>
 <div id="log"></div>
-<div id="thinking" class="thinking" hidden>${t("thinking")}</div>
+<div id="thinking" class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span id="thinkingLabel">${t("thinking")}</span></div></div>
 <form id="setupChat" hidden>
 <div id="replies" class="row wrap"></div>
 <div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
@@ -260,11 +338,13 @@ function applyLanguage(lang){
   $('helpOpen').ariaLabel=$('helpOpen').querySelector('span').textContent=t('helpOpen')
   $('menu').ariaLabel=$('sheetTitle').textContent=t('menu')
   $('account').ariaLabel=t('account')
+  $('settingsGear').ariaLabel=$('settingsGear').title=t('settings')
+  $('settingsNav').ariaLabel=t('settings')
   $('logout').textContent=t('logout')
   $('sheetClose').ariaLabel=$('closeBrowser').ariaLabel=t('close')
   appearance.localize()
   $('reply').ariaLabel=t('reply')
-  $('thinking').textContent=t('thinking')
+  $('thinkingLabel').textContent=t('thinking')
   $('draft').placeholder=t('message')
   $('attach').ariaLabel=$('attach').title=t('attachFiles')
   drawFiles()
@@ -273,7 +353,7 @@ function applyLanguage(lang){
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
-let state,current,room,timer,version=0,last='',newest='',voice=false,listening
+let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom=''
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
 let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
@@ -311,10 +391,12 @@ async function appBadge(n){
   }catch{}
 }
 function badges(unread){
+  const changed=JSON.stringify(state.unread)!==JSON.stringify(unread)
   state.unread=unread
   document.querySelectorAll('[data-unread]').forEach(el=>el.textContent=unreadText(el.dataset.unread))
   document.title=(unread.total?'('+unread.total+') ':'')+'Blasto Bots'
   appBadge(unread.total)
+  if(changed&&navFilter==='unread'&&$('navList'))drawNavList()
 }
 // Mark the open conversation or reply thread as read, unless the tab is in the background.
 async function viewed(unread,parent){
@@ -403,8 +485,10 @@ async function spaces(id,botId=$('viewAs')?.value){
     state.bots.map(b=>'<option value="'+b.id+'" '+(botId===b.id?'selected':'')+'>Bot · '+esc(b.name)+'</option>').join('')+
     '</select></label><p>SHARED SPACES</p>'+items.map(x=>
     '<button data-space="'+x.id+'"><span>'+esc(x.name)+'<small>'+esc(x.scope.replace('_',' '))+'</small></span></button>'
-  ).join('')+'<button id="createSpace">+ New space</button><hr><button id="vibeActivity">Blasto Vibe</button>'
+  ).join('')+'<button id="createSpace">+ New space</button><hr><button type="button" id="settings">'+t('settings')+'</button>'
+  if(!$('vibeActivity'))drawSettingsNav()
   bindSwitcher()
+  $('settings').onclick=()=>openSettings()
   markNav($('nav').querySelector('[data-space="'+CSS.escape(current?.id||'')+'"]'))
   $('viewAs').onchange=()=>spaces()
   $('createSpace').hidden=!!botId
@@ -502,31 +586,30 @@ async function load(id=current?.id){
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
-function sidebar(){
-  const item=x=>'<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
+function chatItem(x){
+  return '<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
     '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
+}
+function matchesNav(x){
+  const q=navQuery.trim().toLowerCase()
+  if(q&&!(x.name+' '+(x.description||'')+' '+(x.role||'')).toLowerCase().includes(q))return false
+  if(navFilter==='bots')return !x.members
+  if(navFilter==='rooms')return !!x.members
+  if(navFilter==='pinned')return !!x.pinned
+  if(navFilter==='unread')return !!(state.unread.threads[x.id]||state.unread.replies[x.id])
+  return true
+}
+function drawNavList(){
   const all=[...state.bots,...state.rooms]
-  const pinned=all.filter(x=>x.pinned)
-  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button><button id="schedules">'+t('schedules')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
-    ['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="waitlist">'+t('waitlistTitle')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
-  bindSwitcher()
-  guardrails.discover()
-  $('schedules').onclick=()=>schedulesPanel()
-  $('newbots').onclick=()=>inspect()
-  $('newrooms').onclick=()=>editRoom()
-  $('openRemote').onclick=()=>openRemote()
-  $('workers').onclick=workers
-  $('vcs').onclick=sourceControl
-  $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
-  $('systemContext').onclick=()=>contextPanel()
-  $('plans').onclick=worksheets
-  $('waitlist').onclick=()=>waitlistPanel()
-  $('settings').onclick=settings
-  $('settings').insertAdjacentHTML('afterend','<button id="aiKeys">'+t('aiKeys')+'</button>')
-  $('aiKeys').onclick=openAiKeys
-  $('security').onclick=security
-  $('health').onclick=health
+  const shown=all.filter(matchesNav)
+  const pinned=shown.filter(x=>x.pinned)
+  const rest=shown.filter(x=>!x.pinned)
+  $('navList').innerHTML=(pinned.length?'<p class="nav-group">'+t('pinned')+'</p>'+pinned.map(chatItem).join(''):'')+
+    ['bots','rooms'].map(k=>{
+      const rows=rest.filter(x=>k==='rooms'?x.members:!x.members)
+      return rows.length?'<p class="nav-group">'+t(k)+'</p>'+rows.map(chatItem).join(''):''
+    }).join('')+(shown.length?'':'<p>'+t('noMatches')+'</p>')
+  navItems()
   markNav(navButton(current?.id))
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
   $('nav').querySelectorAll('[data-pin]').forEach(b=>onAction(b,'save',async()=>{
@@ -537,12 +620,106 @@ function sidebar(){
     Array.from($('nav').querySelectorAll('[data-pin]')).find(y=>y.dataset.pin===x.id)?.focus()
   },{pendingLabel:'…',successLabel:'✓',toast:()=>t('saved')}))
 }
+function drawSettingsNav(){
+  $('settingsNav').innerHTML='<button type="button" class="back" id="backToChat">'+t('backToChat')+'</button><h2>'+t('settings')+'</h2>'+
+    '<button type="button" id="appearanceNav">'+t('appearance')+'</button>'+
+    '<button type="button" id="workspaceSettings">'+t('workspaceSettings')+'</button>'+
+    '<p class="slabel">'+t('bots')+'</p>'+
+    '<button type="button" id="newbots">+ '+t('newBot')+'</button><button type="button" id="newrooms">+ '+t('newRoom')+'</button>'+
+    '<button type="button" id="schedules">'+t('schedules')+'</button>'+
+    '<button type="button" id="aiKeys">'+t('aiKeys')+'</button>'+
+    '<p class="slabel">'+t('settingsTools')+'</p>'+
+    '<button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button>'+
+    '<button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button>'+
+    '<button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button>'+
+    '<p class="slabel">'+t('members')+'</p>'+
+    '<button id="security">'+t('security')+'</button><button id="waitlist">'+t('waitlistTitle')+'</button>'+
+    '<button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button>'+
+    '<button type="button" id="licenseNav">'+t('licenseTitle')+'</button>'
+  navItems()
+  $('backToChat').onclick=()=>select(current?.id||state.bots[0]?.id||'setup')
+  $('appearanceNav').onclick=()=>openSettings('appearance')
+  $('workspaceSettings').onclick=settings
+  $('licenseNav').onclick=()=>openSettings('license')
+  $('schedules').onclick=()=>schedulesPanel()
+  $('newbots').onclick=()=>inspect()
+  $('newrooms').onclick=()=>editRoom()
+  $('openRemote').onclick=()=>openRemote()
+  $('workers').onclick=workers
+  $('vcs').onclick=sourceControl
+  $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
+  $('systemContext').onclick=()=>contextPanel()
+  $('plans').onclick=worksheets
+  $('waitlist').onclick=()=>waitlistPanel()
+  $('aiKeys').onclick=openAiKeys
+  $('security').onclick=security
+  $('health').onclick=health
+  $('vibeActivity').onclick=vibe
+  guardrails.discover()
+}
+function showSettingsChrome(on){
+  inSettings=on
+  $('settingsNav').hidden=!on
+  $('nav').hidden=on&&wide.matches
+}
+wide.addEventListener('change',()=>showSettingsChrome(inSettings))
+function openSettings(section='appearance'){
+  if(!leaveForms())return
+  clearTimeout(timer)
+  version++
+  last=newest=''
+  showSettingsChrome(true)
+  pageTitle(t('settings'))
+  $('panel').hidden=true
+  closeBrowser()
+  $('composer').hidden=$('setupChat').hidden=$('edit').hidden=$('liveBrowser').hidden=true
+  $('thinking').hidden=true
+  $('vibe').hidden=true
+  watch(version)
+  if(section==='license'){
+    $('log').innerHTML='<div id="settingsHome"><div class="sect"><h3>'+t('licenseTitle')+'</h3><div class="pad" id="licenseHost"></div></div></div>'
+    licensePanel($('licenseHost'))
+    markNav($('licenseNav'))
+    return
+  }
+  $('log').innerHTML='<div id="settingsHome"><div class="shead"><h2>'+t('appearance')+'</h2><p>'+t('themeHelp')+'</p></div>'+
+    '<div class="sect"><h3 id="appearanceTitle">'+t('appearance')+'</h3><div class="pad appearance"><span id="themeLabel">'+t('theme')+'</span>'+
+    '<div data-blasto-theme-control aria-labelledby="appearanceTitle themeLabel"></div></div><small class="pad">'+t('themeHelp')+'</small></div>'+
+    '<div class="sect"><h3>'+t('workspaceSettings')+'</h3><div class="pad"><button type="button" id="openWorkspace">'+t('workspaceSettings')+'</button></div></div>'+
+    '<div class="sect"><h3>'+t('licenseTitle')+'</h3><div class="pad"><button type="button" id="openLicense">'+t('licenseTitle')+'</button></div></div></div>'
+  BlastoUI.syncThemeControls()
+  $('openWorkspace').onclick=settings
+  $('openLicense').onclick=()=>openSettings('license')
+  markNav($('appearanceNav'))
+}
+function sidebar(){
+  const keep=navQuery
+  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button>'+
+    '<div class="nav-tools"><input id="navSearch" type="search" value="'+esc(keep)+'" placeholder="'+esc(t('searchChats'))+'" aria-label="'+esc(t('searchChats'))+'">'+
+    '<button type="button" id="newChat" aria-label="'+esc(t('newChat'))+'" title="'+esc(t('newChat'))+'">+</button></div>'+
+    '<div class="filters" role="group" aria-label="'+esc(t('chatFilters'))+'">'+
+    [['all','filterAll'],['bots','bots'],['rooms','rooms'],['unread','filterUnread'],['pinned','filterPinned']].map(([id,key])=>
+      '<button type="button" data-filter="'+id+'" aria-pressed="'+(navFilter===id)+'">'+t(key)+'</button>').join('')+'</div>'+
+    '<div id="navList"></div>'+
+    '<div class="railfoot"><button type="button" id="settings">'+t('settings')+'</button></div>'
+  drawSettingsNav()
+  bindSwitcher()
+  drawNavList()
+  $('navSearch').oninput=e=>{navQuery=e.target.value;drawNavList()}
+  $('nav').querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{navFilter=b.dataset.filter;sidebar()})
+  $('newChat').onclick=()=>inspect()
+  $('settings').onclick=()=>openSettings()
+  $('settingsGear').onclick=()=>openSettings()
+  if(inSettings)showSettingsChrome(true)
+}
 const navButton=id=>Array.from($('nav').querySelectorAll('[data-open]')).find(b=>b.dataset.open===id)
 function select(id){
   clearTimeout(timer)
   version++
   last=newest=''
-  const changed=current?.id!==id
+  if(id)showSettingsChrome(false)
+  const previous=current?.id
+  const changed=previous!==id
   current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
   markNav(navButton(id))
@@ -554,10 +731,14 @@ function select(id){
   $('liveBrowser').hidden=!current||!!room||id==='setup'
   if(changed){
     hush()
-    $('draft').value=''
-    $('model').value='auto'
-    $('speedMode').value=''
-    clearFiles()
+    if(!id)parkedFrom=previous||''
+    else if(previous||id!==parkedFrom){
+      $('draft').value=''
+      $('model').value='auto'
+      $('speedMode').value=''
+      clearFiles()
+    }
+    if(id)parkedFrom=''
   }
   usageSeen=''
   $('contextMeter').hidden=true
@@ -1651,15 +1832,15 @@ function showSheet(w){
     return run(button,action==='submit'?'send':action==='export'?'load':'save',()=>save(action),{form,toast:action!=='export'})
   }
 }
-function licensePanel(){
+function licensePanel(root=$('modal')){
   const panel=document.createElement('div')
   panel.className='license stack'
-  panel.innerHTML='<div class="row"><strong>License &amp; Trial</strong></div><div class="licenseStatus"></div>'+
-    '<form><label>License key<input name="license_key" type="password" autocomplete="off" placeholder="BLASTO-…" required></label>'+
-    '<button>Activate License Key</button></form>'+
-    '<form><label>Email address<input name="email" type="email" autocomplete="email" required></label>'+
-    '<label>Invitation code<input name="code" autocomplete="off" required></label><button>Redeem Code</button></form>'
-  $('modal').append(panel)
+  panel.innerHTML='<div class="row"><strong>'+t('licenseTitle')+'</strong></div><div class="licenseStatus"></div>'+
+    '<form><label>'+t('licenseKey')+'<input name="license_key" type="password" autocomplete="off" placeholder="BLASTO-…" required></label>'+
+    '<button>'+t('licenseActivate')+'</button></form>'+
+    '<form><label>'+t('licenseEmail')+'<input name="email" type="email" autocomplete="email" required></label>'+
+    '<label>'+t('licenseCode')+'<input name="code" autocomplete="off" required></label><button>'+t('licenseRedeem')+'</button></form>'
+  root.append(panel)
   const host=panel.querySelector('.licenseStatus')
   function show(s){
     report(host,{kind:s.valid?'success':'danger',

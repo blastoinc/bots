@@ -140,7 +140,6 @@ export const userAccess = ({ core_role, role, permissions }: CoreUser): UserAcce
   core_role: core_role ?? "", role: role ?? "", permissions: permissions.filter(p => p.startsWith("bots:")).slice(0, 1000),
 })
 const allowed = (user: CoreUser) => userAccess(user).allowed
-export const canWrite = (user: CoreUser) => userAccess(user).write
 export const publicUser = ({ sub, username, email, role, permissions }: CoreUser) =>
   ({ sub, username, email, role, permissions })
 

@@ -5,6 +5,7 @@ const subjects = {
   security_alert: "Security alert",
   invite: "Workspace invitation",
   notification: "Workspace update",
+  waitlist_approved: "Waitlist approved",
 }
 type Kind = keyof typeof subjects
 export const notices = {

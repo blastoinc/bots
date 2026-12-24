@@ -248,7 +248,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
       : fail(t(message), status)
   const get = method === "GET"
   const post = method === "POST"
-  const admin = signup(env, http, lang)
+  const admin = signup(env, http, lang, db)
   const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
   const waitlistCors = {
     "Access-Control-Allow-Origin": "*",

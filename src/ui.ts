@@ -59,6 +59,8 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap}
 .user{margin-left:auto;background:var(--ink);color:var(--card)}
 .badge{display:inline-block;background:var(--bg);padding:2px 9px;border-radius:20px;color:var(--blue)}
+.waitlist-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.waitlist-row input{margin-top:4px}
 .license{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
 .license .row{flex-wrap:wrap}
 .license .badge{color:var(--accent);font-weight:600}
@@ -448,7 +450,7 @@ function sidebar(){
   const pinned=all.filter(x=>x.pinned)
   $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button><button id="schedules">'+t('schedules')+'</button>'+(pinned.length?'<p>'+t('pinned')+'</p>'+pinned.map(item).join(''):'')+
     ['bots','rooms'].map(k=>'<p>'+t(k).toUpperCase()+'</p>'+state[k].filter(x=>!x.pinned).map(item).join('')+
-    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
+    '<button id="new'+k+'">+ '+(k==='bots'?t('newBot'):t('newRoom'))+'</button>').join('')+'<hr><button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button><button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button><button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button><button id="walk">'+(state.walkthrough_dismissed?t('reopen'):'')+t('walkthrough')+'</button><button id="waitlist">'+t('waitlistTitle')+'</button><button id="settings">'+t('settings')+'</button><button id="security">'+t('security')+'</button>'
   bindSwitcher()
   guardrails.discover()
   $('schedules').onclick=()=>schedulesPanel()
@@ -460,6 +462,7 @@ function sidebar(){
   $('walk').onclick=()=>walkthrough(state.walkthrough_dismissed?{dismissed:false}:undefined)
   $('systemContext').onclick=()=>contextPanel()
   $('plans').onclick=worksheets
+  $('waitlist').onclick=()=>waitlistPanel()
   $('settings').onclick=settings
   $('security').onclick=security
   $('health').onclick=health
@@ -1702,6 +1705,59 @@ async function recoveryPanel(root,notice=''){
       }catch(error){await recoveryPanel(root,error.message)}
     })
   }catch(error){root.textContent=error.message}
+}
+async function waitlistPanel(page=1){
+  const data=await api('waitlist?page='+page+'&limit=20')
+  const selected=new Set()
+  const pending=data.requests.filter(row=>row.status==='pending')
+  const rows=data.requests.map(row=>{
+    const open=row.status==='pending'
+    return '<div class="waitlist-row">'+(open?'<input type="checkbox" data-wait="'+esc(row.id)+'" aria-label="'+esc(t('waitlistSelectRow',{name:row.name}))+'">':'<span></span>')+
+      '<div><strong>'+esc(row.name)+'</strong><small>'+esc(row.email)+(row.company?' · '+esc(row.company):'')+'</small>'+
+      '<small>'+esc(row.status==='approved'?t('waitlistApproved'):t('waitlistPendingStatus'))+' · '+esc(formatDateTime(row.created_at))+'</small></div>'+
+      (open?'<button type="button" data-approve="'+esc(row.id)+'">'+t('waitlistApprove')+'</button>':'')+'</div>'
+  }).join('')||'<p>'+t('waitlistEmpty')+'</p>'
+  workspace(t('waitlistTitle'),
+    '<div class="row"><label><input type="checkbox" id="waitlistAll"'+(pending.length?'':' disabled')+'> '+t('waitlistSelectAll')+'</label>'+
+    '<span class="badge" id="waitlistCount">'+t('waitlistSelected',{count:0})+'</span>'+
+    '<button type="button" id="waitlistBulk" disabled>'+t('waitlistApproveSelected')+'</button></div>'+
+    '<div id="waitlistRows">'+rows+'</div>'+
+    '<div class="row"><button type="button" id="waitlistPrev"'+(data.has_prev?'':' disabled')+'>'+t('waitlistPrev')+'</button>'+
+    '<small>'+t('waitlistPage',{page:data.page,pages:data.total_pages})+' · '+t('waitlistTotal',{count:data.total})+'</small>'+
+    '<button type="button" id="waitlistNext"'+(data.has_next?'':' disabled')+'>'+t('waitlistNext')+'</button></div>')
+  const notice=text=>{$('notice').textContent=text}
+  const refresh=()=>{
+    $('waitlistCount').textContent=t('waitlistSelected',{count:selected.size})
+    $('waitlistBulk').disabled=!selected.size
+    $('waitlistAll').checked=pending.length>0&&pending.every(row=>selected.has(row.id))
+  }
+  const emailNote=status=>status==='sent'?t('waitlistEmailSent'):status==='error'?t('waitlistEmailError'):t('waitlistEmailSkipped')
+  $('modal').querySelectorAll('[data-wait]').forEach(box=>{
+    box.onchange=()=>{box.checked?selected.add(box.dataset.wait):selected.delete(box.dataset.wait);refresh()}
+  })
+  $('waitlistAll').onchange=()=>{
+    selected.clear()
+    $('modal').querySelectorAll('[data-wait]').forEach(box=>{box.checked=$('waitlistAll').checked;if(box.checked)selected.add(box.dataset.wait)})
+    refresh()
+  }
+  $('modal').querySelectorAll('[data-approve]').forEach(button=>{
+    button.onclick=async()=>{
+      try{
+        const result=await api('waitlist/'+button.dataset.approve+'/approve','POST',{})
+        await waitlistPanel(page)
+        notice(emailNote(result.email))
+      }catch(error){notice(error.message)}
+    }
+  })
+  $('waitlistBulk').onclick=async()=>{
+    try{
+      const result=await api('waitlist/approve','POST',{ids:[...selected]})
+      await waitlistPanel(page)
+      notice(t('waitlistBulkDone',{approved:result.approved.length,skipped:result.skipped.length,failed:result.failed.length,emails:result.emails_sent}))
+    }catch(error){notice(error.message)}
+  }
+  $('waitlistPrev').onclick=()=>waitlistPanel(page-1)
+  $('waitlistNext').onclick=()=>waitlistPanel(page+1)
 }
 async function settings(){
   const [mail,prefs]=await Promise.all([api('email/status'),api('notifications/email/preferences')])

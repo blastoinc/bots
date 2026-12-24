@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 11,
+  "revision": 12,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -647,6 +647,54 @@
             }
           },
           "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400. When Turnstile is enforced, require a valid cf-turnstile-response for action waitlist."
+        },
+        {
+          "method": "GET",
+          "path": "/api/waitlist",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "status": { "type": "string", "required": false },
+            "page": { "type": "integer", "required": false },
+            "limit": { "type": "integer", "required": false },
+            "offset": { "type": "integer", "required": false }
+          },
+          "response_fields": {
+            "requests": { "type": "array" },
+            "total": { "type": "integer" },
+            "page": { "type": "integer" },
+            "page_size": { "type": "integer" },
+            "total_pages": { "type": "integer" },
+            "has_next": { "type": "boolean" },
+            "has_prev": { "type": "boolean" }
+          },
+          "notes": "Installation owner only. Lists waitlist requests stored after a successful public signup. Optional status filters pending or approved. Omit page, limit and offset to return every matching request. Otherwise page is 1-based, limit defaults to 20 and caps at 100, and offset overrides page. Always includes total, page, page_size, total_pages, has_next and has_prev. Tenant workspaces receive 403."
+        },
+        {
+          "method": "POST",
+          "path": "/api/waitlist/{id}/approve",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "request": { "type": "object" },
+            "email": { "type": "string" },
+            "skipped": { "type": "boolean" }
+          },
+          "notes": "Installation owner only. Approves one pending waitlist request and emails the applicant with a sign-in link. email is sent, skipped or error. Missing EMAIL configuration skips delivery and still approves. Already approved requests return skipped true without sending again. Unknown ids return 404. Tenant workspaces receive 403."
+        },
+        {
+          "method": "POST",
+          "path": "/api/waitlist/approve",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "ids": { "type": "array", "required": true }
+          },
+          "response_fields": {
+            "approved": { "type": "array" },
+            "skipped": { "type": "array" },
+            "failed": { "type": "array" },
+            "emails_sent": { "type": "integer" },
+            "email_errors": { "type": "integer" }
+          },
+          "notes": "Installation owner only. Approves each pending waitlist id and emails each newly approved applicant. Unknown ids go to failed. Already approved or duplicate ids go to skipped. Email failures do not undo approval and increment email_errors. Empty or oversized id lists return 400. Tenant workspaces receive 403."
         },
         {
           "method": "GET",

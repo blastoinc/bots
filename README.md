@@ -379,7 +379,7 @@ Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name 
 
 ### Appearance and shared UI
 
-Open Settings and choose System, Light or Dark under Appearance. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+The default view is Chat. The left sidebar lists bots and threads, with search, filters and New chat. Open Settings from the gear or the sidebar for workspace, bots, channels, schedules, AI providers, members, appearance and license. Choose System, Light or Dark under Appearance. Light uses Clean Studio surfaces and Dark uses Midnight IDE surfaces. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
 
 Colors, buttons, notices and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the `ui` folder from `blastoinc/branding` and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`.
 

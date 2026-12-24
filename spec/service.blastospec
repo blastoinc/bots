@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 17,
+  "revision": 18,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -145,7 +145,7 @@
     },
     {
       "id": "theme-preference",
-      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads the versioned /blasto-ui.css. Light is 06 Iridescent Horizon and dark is 03 Dusk Atelier, with the bots module accent. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
+      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads the versioned /blasto-ui.css. Light follows Clean Studio: crisp light surfaces, subtle borders and a violet accent. Dark follows Midnight IDE: deep charcoal and slate surfaces with crisp contrast. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
       "severity": "must"
     },
     {
@@ -156,6 +156,11 @@
     {
       "id": "mobile-navigation",
       "rule": "Below 768px the web app has a sticky 56px top bar and one navigation sheet with pages, apps, help, language and theme. Sign out stays at the far right of the top bar while signed in. The sheet locks scrolling, closes on Escape, backdrop or selection and returns focus. No page scrolls sideways at 320px, inputs use at least 16px text, touch targets are 44px and layouts respect safe areas.",
+      "severity": "must"
+    },
+    {
+      "id": "chat-first-layout",
+      "rule": "The default web view is Chat. A left sidebar about 340 to 360px wide lists bots and threads, with search, quick filters and New chat. The conversation pane keeps message bubbles, attachment previews, tool and thinking indicators, and a floating composer. Bot, workspace, channel, schedule, AI provider, member, appearance and license management live in Settings, opened from the top bar gear or the sidebar. The Blasto app switcher pill stays in the top bar. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {

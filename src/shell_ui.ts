@@ -222,8 +222,11 @@ $('account').addEventListener('click',()=>$('sheetTools').scrollIntoView({block:
 $('nav').addEventListener('click',e=>{
   if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
 },true)
+$('settingsNav')?.addEventListener('click',e=>{
+  if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
+},true)
 function markNav(button){
-  for(const item of $('nav').querySelectorAll('.nav-item')){
+  for(const item of document.querySelectorAll('#nav .nav-item, #settingsNav .nav-item')){
     item.classList.toggle('selected',item===button)
     if(item===button)item.setAttribute('aria-current','page')
     else item.removeAttribute('aria-current')
@@ -231,6 +234,7 @@ function markNav(button){
 }
 function navItems(){
   $('nav').querySelectorAll('button:not([data-pin])').forEach(b=>b.classList.add('nav-item'))
+  $('settingsNav')?.querySelectorAll('button').forEach(b=>b.classList.add('nav-item'))
 }
 function pageTitle(text){
   $('title').textContent=text

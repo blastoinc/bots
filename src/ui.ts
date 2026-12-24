@@ -353,7 +353,7 @@ function applyLanguage(lang){
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
-let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all'
+let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom=''
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
 let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
@@ -391,10 +391,12 @@ async function appBadge(n){
   }catch{}
 }
 function badges(unread){
+  const changed=JSON.stringify(state.unread)!==JSON.stringify(unread)
   state.unread=unread
   document.querySelectorAll('[data-unread]').forEach(el=>el.textContent=unreadText(el.dataset.unread))
   document.title=(unread.total?'('+unread.total+') ':'')+'Blasto Bots'
   appBadge(unread.total)
+  if(changed&&navFilter==='unread'&&$('navList'))drawNavList()
 }
 // Mark the open conversation or reply thread as read, unless the tab is in the background.
 async function viewed(unread,parent){
@@ -658,15 +660,22 @@ function drawSettingsNav(){
 function showSettingsChrome(on){
   inSettings=on
   $('settingsNav').hidden=!on
-  if(wide.matches)$('nav').hidden=on
+  $('nav').hidden=on&&wide.matches
 }
+wide.addEventListener('change',()=>showSettingsChrome(inSettings))
 function openSettings(section='appearance'){
   if(!leaveForms())return
-  showSettingsChrome(true)
-  select(null)
+  clearTimeout(timer)
+  version++
+  last=newest=''
   showSettingsChrome(true)
   pageTitle(t('settings'))
+  $('panel').hidden=true
+  closeBrowser()
   $('composer').hidden=$('setupChat').hidden=$('edit').hidden=$('liveBrowser').hidden=true
+  $('thinking').hidden=true
+  $('vibe').hidden=true
+  watch(version)
   if(section==='license'){
     $('log').innerHTML='<div id="settingsHome"><div class="sect"><h3>'+t('licenseTitle')+'</h3><div class="pad" id="licenseHost"></div></div></div>'
     licensePanel($('licenseHost'))
@@ -709,7 +718,8 @@ function select(id){
   version++
   last=newest=''
   if(id)showSettingsChrome(false)
-  const changed=current?.id!==id
+  const previous=current?.id
+  const changed=previous!==id
   current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
   markNav(navButton(id))
@@ -721,10 +731,14 @@ function select(id){
   $('liveBrowser').hidden=!current||!!room||id==='setup'
   if(changed){
     hush()
-    $('draft').value=''
-    $('model').value='auto'
-    $('speedMode').value=''
-    clearFiles()
+    if(!id)parkedFrom=previous||''
+    else if(previous||id!==parkedFrom){
+      $('draft').value=''
+      $('model').value='auto'
+      $('speedMode').value=''
+      clearFiles()
+    }
+    if(id)parkedFrom=''
   }
   usageSeen=''
   $('contextMeter').hidden=true

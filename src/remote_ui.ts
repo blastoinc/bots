@@ -1,30 +1,29 @@
 export const remoteDialogs = String.raw`
 <style>
-#remote{width:min(1280px,100vw);max-width:100vw;max-height:100dvh;padding:12px}
+#remote{width:min(1280px,100vw);max-height:100dvh;padding:12px}
 #remote .row,#vault .row{gap:6px;flex-wrap:wrap;margin-block:6px}
 #remote select,#remote input{flex:1;min-width:9em}
-#remote button{min-height:42px;padding:7px 10px}
+#remote .row button{padding:7px 12px}
 #stage{height:clamp(230px,56dvh,850px);background:#171719;color:white;overflow:hidden;touch-action:none;position:relative;border-radius:12px;user-select:none}
 #surface{position:absolute;transform-origin:0 0;background:#27272a;display:grid;place-items:center}
 #screen{position:absolute;width:100%;height:100%;pointer-events:none}
 #pointer{position:absolute;width:16px;height:16px;border:2px solid white;box-shadow:0 0 0 2px #111;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
 #zoom{position:absolute;bottom:6px;left:6px;color:var(--ink);opacity:.94}
 #strip{position:absolute;right:0;top:0;width:38px;height:74%;background:#ffffff20;display:grid;place-items:center}
-#remote details,#promptBox{padding:10px;border:1px solid var(--line);border-radius:10px;margin-top:6px}
-#remote summary{cursor:pointer;font-weight:600}
+#remote details,#promptBox{padding:4px 12px;border:1px solid var(--line);border-radius:10px;margin-top:6px}
+#remote summary{font-weight:600}
+#controller{flex:1 1 220px;min-width:0}
+#controller .status-strip{margin:0}
 #promptBox{border-color:var(--accent)}
-#remote [aria-pressed=true]{background:var(--blue);color:var(--card)}
-#remoteError,#vaultError{color:var(--bad)}
-@media(max-width:600px){#remote{padding:6px;font-size:14px}#remote button{padding:6px}#stage{height:44dvh}}
+@media(max-width:600px){#remote{width:100vw;height:100dvh;border:0;border-radius:0;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));font-size:14px}#stage{height:44dvh}}
 </style>
 <dialog id="remote" aria-label="Remote Computer and Browser Control">
-<div class="row"><strong>Remote Computer &amp; Browser Control</strong><button id="closeRemote">Close</button></div>
+<div class="row"><strong>Remote Computer &amp; Browser Control</strong><button id="closeRemote" class="icon-btn" aria-label="Close">✕</button></div>
 <div class="row"><select id="sessions" aria-label="Remote session"></select><button id="newSession">New session</button>
 <button id="desktop">Full Desktop</button><button id="remoteBrowser">Browser</button><select id="windows" aria-label="Window Picker"></select></div>
 <form id="navigate"><div class="row"><input id="remoteAddress" type="url" placeholder="https://…" aria-label="Remote URL" required><button>Go</button></div></form>
-<div class="row"><span class="badge" id="controller"></span><button id="take" class="primary">Take Over</button><button id="release">Hand Back to AI</button><button id="pause">Pause AI</button></div>
+<div class="row"><div id="controller"></div><button id="take" class="primary">Take Over</button><button id="release">Hand Back to AI</button><button id="pause">Pause AI</button></div>
 <small id="preview" hidden>Standalone preview · Remote actions are simulated. Use test credentials only.</small>
-<div id="remoteError" role="alert"></div>
 <div id="promptBox" hidden role="alert"><strong>Security Key / Passkey</strong><p id="rp"></p>
 <div class="row"><button id="useKey" class="primary">Use Security Key / Passkey</button><button id="cancelKey">Cancel</button><button id="takeKey">Take Over</button></div></div>
 <div id="stage"><div id="surface">Waiting for frame…<img id="screen" hidden alt="Remote screen"><div id="pointer"></div></div>
@@ -34,14 +33,13 @@ export const remoteDialogs = String.raw`
 <details><summary>Keyboard &amp; Shortcuts</summary><form id="typeForm"><div class="row"><input id="typing" autocomplete="off" autocapitalize="off" aria-label="Remote text"><button>Send</button></div></form><div class="row" id="shortcuts"></div></details>
 <details id="drawer"><summary>Passwords &amp; Security Keys</summary><div id="matches"></div><small id="fillStatus" role="status"></small></details>
 </dialog>
-<dialog id="vault"><div class="row"><strong>Blasto Bots · Settings</strong><button id="closeVault">Close</button></div>
-<div id="vaultError" role="alert"></div>
-<h2>1Password Connector</h2><p id="connection"></p>
+<dialog id="vault"><div class="row"><strong>Blasto Bots · Settings</strong><button id="closeVault" class="icon-btn" aria-label="Close">✕</button></div>
+<h2>1Password Connector</h2><div id="connection"></div>
 <form id="connect">
 <label>Mode<select name="mode"><option value="connect">Connect</option><option value="service_account">Service Account</option></select></label>
 <label>Connect URL<input name="connect_url" type="url" required></label>
 <label>Connect or Service Account token<input type="password" name="token" autocomplete="new-password" required></label>
-<button class="primary">Configure 1Password</button></form><button id="disconnect">Disconnect</button>
+<button class="primary">Configure 1Password</button></form><button id="disconnect" class="btn-danger">Disconnect</button>
 <hr><h2>Core Secrets</h2><div id="logins"></div>
 <form id="addLogin"><label>Name<input name="name" required></label><label>Website URL<input name="url" type="url"></label><label>App<input name="app"></label>
 <label>Username<input name="username" autocomplete="off"></label><label>Password<input name="password" type="password" autocomplete="new-password"></label>
@@ -58,44 +56,69 @@ function button(label,action){
 }
 async function openVault(){
   if(!$('vault').open)$('vault').showModal()
-  $('vaultError').textContent=''
-  const status=await api(connector+'/status')
-  $('connection').textContent=(status.configured?'Configured':'Disconnected')+(status.preview?' · Preview only. Use test data.':'')
-  $('logins').replaceChildren()
-  for(const item of (await api('secrets')).secrets){
-    const row=document.createElement('div')
+  showLoading($('connection'))
+  try{await drawVault()}
+  catch(error){showFailed($('connection'),error,openVault)}
+}
+async function drawVault(){
+  const [status,{secrets}]=await Promise.all([api(connector+'/status'),api('secrets')])
+  report($('connection'),{kind:status.configured?'success':'neutral',label:status.configured?'Configured':'Disconnected',
+    summary:status.preview?'Preview only. Use test data.':''})
+  $('logins').replaceChildren(...secrets.map(item=>{
+    const row=document.createElement('div'),name=document.createElement('span'),remove=document.createElement('button')
     row.className='row'
-    row.append(item.name+' · '+(item.username||item.url||item.app||''),button('Delete',async()=>{
+    name.textContent=item.name+' · '+(item.username||item.url||item.app||'')
+    name.style.cssText='flex:1 1 12em;min-width:0'
+    remove.textContent=t('delete')
+    remove.className='btn-danger'
+    onAction(remove,'delete',async()=>{
+      if(!confirm(t('confirmDelete')))return CANCELLED
       await api('secrets/'+encodeURIComponent(item.id),'DELETE')
       await openVault()
-    }))
-    $('logins').append(row)
-  }
+    })
+    row.append(name,remove)
+    return row
+  }))
 }
-$('closeVault').onclick=()=>$('vault').close()
-$('vault').onclose=()=>{ $('connect').reset(); $('addLogin').reset(); connectorMode() }
+$('closeVault').onclick=()=>closeDialog($('vault'))
+$('vault').onclose=()=>{
+  for(const id of ['connect','addLogin']){
+    $(id).reset()
+    BlastoUI.setFormDirty($(id),false)
+  }
+  connectorMode()
+}
 function connectorMode(){
   const field=$('connect').elements.connect_url
   field.disabled=$('connect').elements.mode.value!=='connect'
   field.parentElement.hidden=field.disabled
 }
 $('connect').elements.mode.onchange=connectorMode
-for(const [name,path] of [['connect',connector+'/configure'],['addLogin','secrets']]){
-  $(name).onsubmit=async e=>{
+for(const [name,verb,path] of [['connect','connect',connector+'/configure'],['addLogin','create','secrets']]){
+  const form=track($(name))
+  form.onsubmit=e=>{
     e.preventDefault()
-    const data=Object.fromEntries(new FormData(e.target))
+    const data=Object.fromEntries(new FormData(form))
     if(data.mode==='service_account'){data.service_account_token=data.token;delete data.token}
-    e.target.reset()
-    connectorMode()
-    await api(path,'POST',data)
-    await openVault()
+    // Secrets leave the page as soon as they are sent. The rest stays, so only the secrets are entered again.
+    form.querySelectorAll('[type=password]').forEach(x=>x.value='')
+    return run(e.submitter||form.querySelector('.primary'),verb,async()=>{
+      await api(path,'POST',data)
+      form.reset()
+      connectorMode()
+      await openVault()
+    },{form,retry:false})
   }
 }
-$('disconnect').onclick=async()=>{ await api(connector,'DELETE'); await openVault() }
+onAction($('disconnect'),'work',async()=>{
+  if(!confirm(t('confirmDisconnect')))return CANCELLED
+  await api(connector,'DELETE')
+  await openVault()
+})
 
 const stage=$('stage'), surface=$('surface'), screenImage=$('screen')
 let base='',generation=0,session={},width=1280,height=720,scale=1,tx=0,ty=0,fitting=true
-let cursor={nx:.5,ny:.5},mode='direct',locked=false,challenge,frameURL
+let cursor={nx:.5,ny:.5},mode='direct',locked=false,challenge,frameURL,frameError=''
 function renderSurface(){
   const dx=Math.max(0,(width*scale-stage.clientWidth)/2)
   const dy=Math.max(0,(height*scale-stage.clientHeight)/2)
@@ -254,11 +277,12 @@ async function credentials(){
       row.className='row'
       row.append((source==='core_secrets'?'Core Secrets':'1Password')+' · '+item.name+' '+(item.username||''))
       for(const [label,fields] of Object.entries({'Fill User':['username'],'Fill Password':['password'],'Fill Both':['username','password'],'Fill TOTP':['totp']})){
-        const b=button(label,async()=>{
-          if(current!==base||target!==(session.url||session.app))return
+        const b=button(label)
+        onAction(b,'send',async()=>{
+          if(current!==base||target!==(session.url||session.app))return CANCELLED
           const result=await api(current+'/fill-credential','POST',{source,fields,vault_id:item.vault_id,[source==='1password'?'item_id':'secret_id']:item.id})
           $('fillStatus').textContent=result.preview?'Preview fill recorded':'Fill requested'
-        })
+        },{once:true,toast:false})
         b.disabled=fields.includes('totp')&&item.has_totp===false
         row.append(b)
       }
@@ -267,7 +291,15 @@ async function credentials(){
   }
   if(!$('matches').childNodes.length)$('matches').textContent='No matching logins'
 }
-$('drawer').ontoggle=()=>{if($('drawer').open)credentials()}
+async function findLogins(){
+  showLoading($('matches'))
+  try{await credentials()}
+  catch(error){
+    $('matches').replaceChildren()
+    showFailed($('matches'),error,findLogins)
+  }
+}
+$('drawer').ontoggle=()=>{if($('drawer').open)findLogins()}
 function updateSession(data){
   const old=session
   session=data.session||data
@@ -277,38 +309,48 @@ function updateSession(data){
     if(fitting)fit()
   }
   $('preview').hidden=!session.preview
-  $('controller').textContent=session.controller==='human'?'You Have Control':session.ai_paused||session.controller==='paused'?'Paused':'AI Controlling'
-  $('pause').textContent=session.controller==='paused'?'Resume AI':'Pause AI'
+  const human=session.controller==='human',paused=session.ai_paused||session.controller==='paused'
+  report($('controller'),{kind:frameError?'warning':human?'success':paused?'neutral':'info',
+    label:human?'You Have Control':paused?'Paused':'AI Controlling',summary:frameError})
+  if(!$('pause').dataset.state)$('pause').textContent=session.controller==='paused'?'Resume AI':'Pause AI'
   if(old.url!==session.url||old.app!==session.app){
     $('remoteAddress').value=session.url||''
-    if($('drawer').open)credentials()
+    if($('drawer').open)findLogins()
   }
 }
 async function control(action){
   const current=base
-  if(!current)return
+  if(!current)return CANCELLED
   unlock()
   const result=await api(current+'/control','POST',{action})
   if(current===base)updateSession(result)
 }
-$('take').onclick=$('takeKey').onclick=()=>control('takeover')
-$('release').onclick=()=>control('release_to_ai')
-$('pause').onclick=()=>control(session.controller==='paused'?'resume_ai':'pause_ai')
+// Session commands are never repeated once the remote computer may have them.
+const remoteAction={once:true,toast:false}
+onAction($('take'),'connect',()=>control('takeover'),remoteAction)
+onAction($('takeKey'),'connect',()=>control('takeover'),remoteAction)
+onAction($('release'),'send',()=>control('release_to_ai'),remoteAction)
+onAction($('pause'),'update',()=>control(session.controller==='paused'?'resume_ai':'pause_ai'),{...remoteAction,resetMs:0})
 async function focusRemote(data){
   const current=base
-  if(!current)return
+  if(!current)return CANCELLED
   unlock()
   const result=await api(current+'/focus','POST',data)
   if(current===base){updateSession(result);fit()}
 }
-$('desktop').onclick=()=>focusRemote({mode:'desktop'})
-$('remoteBrowser').onclick=()=>focusRemote({mode:'browser',url:$('remoteAddress').value})
-$('windows').onchange=e=>focusRemote({window_id:e.target.value})
-$('navigate').onsubmit=e=>{e.preventDefault();$('remoteBrowser').click()}
+const browse=()=>focusRemote({mode:'browser',url:$('remoteAddress').value})
+onAction($('desktop'),'load',()=>focusRemote({mode:'desktop'}),remoteAction)
+onAction($('remoteBrowser'),'load',browse,remoteAction)
+$('windows').onchange=async e=>{
+  e.target.disabled=true
+  try{await focusRemote({window_id:e.target.value})}
+  finally{e.target.disabled=false}
+}
+onSubmit($('navigate'),'load',browse,remoteAction)
 function registration(c){return ['create','register'].includes(c.type)}
 async function respond(action){
   const c=challenge,current=base
-  if(!c)return
+  if(!c)return CANCELLED
   let credential
   if(action==='approve'){
     if(!window.PublicKeyCredential||!navigator.credentials)throw Error('Passkeys require a supported browser and secure context.')
@@ -325,12 +367,12 @@ async function respond(action){
     const result=await navigator.credentials[create?'create':'get']({publicKey:PublicKeyCredential[parse](options)})
     credential=result.toJSON()
   }
-  if(base!==current||challenge?.id!==c.id)return
+  if(base!==current||challenge?.id!==c.id)return CANCELLED
   await api(current+'/webauthn/challenges/'+encodeURIComponent(c.id)+'/respond','POST',{action,credential})
   if(base===current&&challenge?.id===c.id){challenge=null;$('promptBox').hidden=true}
 }
-$('useKey').onclick=()=>respond('approve')
-$('cancelKey').onclick=()=>respond('cancel')
+onAction($('useKey'),'approve',()=>respond('approve'),remoteAction)
+onAction($('cancelKey'),'cancel',()=>respond('cancel'),remoteAction)
 async function refresh(g){
   if(g!==generation)return
   try{
@@ -344,6 +386,8 @@ async function refresh(g){
     challenge=keys.challenges.find(c=>c.status==='pending'&&(!c.expires_at||Date.parse(c.expires_at)>Date.now()))
     $('promptBox').hidden=!challenge
     if(challenge)$('rp').textContent=(registration(challenge)?'Register':'Sign In')+' · '+(challenge.rp_id||challenge.rpId)+' · '+challenge.origin
+  }catch(error){
+    if(g===generation)report($('controller'),{kind:'danger',label:t('connectionLost'),summary:error.message})
   }finally{if(g===generation)setTimeout(()=>refresh(g),1500)}
 }
 async function frames(g){
@@ -372,7 +416,10 @@ async function frames(g){
     width=f.width||session.viewport?.width||img.naturalWidth
     height=f.height||session.viewport?.height||img.naturalHeight
     if(fitting)fit();else renderSurface()
+    frameError=''
     delay=session.preview?500:40
+  }catch(error){
+    if(g===generation)frameError=error.message
   }finally{if(g===generation)setTimeout(()=>frames(g),delay)}
 }
 function resetRemote(){
@@ -385,7 +432,7 @@ function resetRemote(){
   $('promptBox').hidden=screenImage.hidden=true
   $('matches').replaceChildren()
   $('fillStatus').textContent=''
-  $('remoteAddress').value=$('typing').value=$('remoteError').textContent=''
+  $('remoteAddress').value=$('typing').value=frameError=''
   if(frameURL)URL.revokeObjectURL(frameURL)
   screenImage.removeAttribute('src')
 }
@@ -397,9 +444,14 @@ function switchSession(id){
   refresh(generation)
   frames(generation)
 }
-async function openRemote(create=false){
-  $('nav').classList.remove('open')
+async function openRemote(){
   if(!$('remote').open)$('remote').showModal()
+  showLoading($('controller'))
+  const g=generation
+  try{await connect()}
+  catch(error){if(g===generation)showFailed($('controller'),error,openRemote)}
+}
+async function connect(create=false){
   const g=generation
   const {sessions}=await api('remote-sessions')
   if(g!==generation)return
@@ -411,7 +463,7 @@ async function openRemote(create=false){
   $('sessions').replaceChildren(...sessions.map(s=>new Option(s.name||s.title||s.id,s.id)))
   switchSession(sessions[0].id)
 }
-$('newSession').onclick=()=>openRemote(true)
+onAction($('newSession'),'start',()=>connect(true),remoteAction)
 $('sessions').onchange=e=>switchSession(e.target.value)
 $('closeRemote').onclick=()=>$('remote').close()
 $('remote').onclose=resetRemote

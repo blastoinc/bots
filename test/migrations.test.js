@@ -67,7 +67,7 @@ const crash = "recovery/crash-report"
 
 test("Settings includes working JavaScript and Blasto recovery controls", () => {
   const html = render()
-  new Function(html.split("<script>")[1].split("</script>")[0])
+  new Function(html.split("<script>").at(-1).split("</script>")[0])
   for (const label of ["Blasto Bots", "Create Snapshot", "Run Migrations", "Rollback"]) assert.ok(html.includes(label))
   assert.doesNotMatch(html, /Agent Foreman|Foreman Team|blasto333/i)
 })

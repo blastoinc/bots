@@ -782,7 +782,7 @@ test("generated login, signup and workspace scripts parse", async () => {
   const { html: renderHtml, loginPage } = await import("../src/ui.ts")
   const html = renderHtml("en")
   for (const page of [html, loginPage(true,false), loginPage(false,true)])
-    new Function(page.split("<script>")[1].split("</script>")[0])
+    new Function(page.split("<script>").at(-1).split("</script>")[0])
 })
 
 test("task alarms notify a verified owner without forwarding private job data", async t => {

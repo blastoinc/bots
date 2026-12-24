@@ -31,7 +31,7 @@ test("login and setup pages include a hidden high-contrast error banner", () => 
     assertBanner(html)
     assert.match(html, /showAuthError/)
     assert.match(html, /loginNetwork|Could not reach the server|No se pudo conectar/)
-    new Function(html.split("<script>")[1].split("</script>")[0])
+    new Function(html.split("<script>").at(-1).split("</script>")[0])
   }
   assert.match(loginPage(false, false, "en"), new RegExp(en.loginNetwork.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
   assert.match(loginPage(false, false, "es"), new RegExp(es.loginNetwork.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
@@ -46,7 +46,7 @@ test("failed login renders the prominent red banner with the error text", () => 
 test("SSO refusals use the same prominent banner and escape the message", () => {
   const hidden = ssoPage("en")
   assertBanner(hidden)
-  new Function(hidden.match(/<script>([\s\S]+)<\/script>/)[1])
+  new Function(hidden.split("<script>").at(-1).split("</script>")[0])
 
   const denied = ssoPage("en", en.ssoDenied, "https://core.test/logout")
   assertBanner(denied, { visible: true, message: en.ssoDenied })

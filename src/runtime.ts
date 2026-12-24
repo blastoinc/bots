@@ -4,6 +4,7 @@ import { appSwitcher, switcherIcon } from "./app-switcher.ts"
 import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
+import { css, js } from "./blasto-ui.ts"
 import { billingLocked } from "./ui.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { localize, translator } from "./i18n/messages.ts"
@@ -12,11 +13,22 @@ function loopback(url: URL) {
   return /^https?:$/.test(url.protocol) && /^(?:([a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname)
 }
 
+const assets: Record<string, [string, string] | undefined> = {
+  "/blasto-ui.css": [css, "text/css"],
+  "/blasto-ui.js": [js, "text/javascript"],
+}
+
 export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>, database?: Database) {
   const license = new Installation(db, env)
   async function handle(req: Request, defer?: (task: Promise<unknown>) => void) {
     const url = new URL(req.url)
     if (url.pathname === "/healthz" && req.method === "GET") return Response.json({ ok: true })
+    // Public brand files, also needed by the sign-in and renewal pages.
+    const asset = req.method === "GET" && assets[url.pathname]
+    if (asset) return new Response(asset[0], { headers: {
+      "Content-Type": asset[1] + "; charset=utf-8", "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=" + (url.search ? "31536000, immutable" : "3600"),
+    } })
     const manifest = await license.authorize()
     if (!manifest) {
       const lang = requestLanguage(req, db)

@@ -480,7 +480,7 @@ test("errors and user messages are not unread", async (t) => {
 })
 
 test("browser script parses and only looks up elements that exist", () => {
-  const script = html.match(/<script>([\s\S]*)<\/script>/)[1]
+  const script = html.split("<script>").at(-1).split("</script>")[0]
   new Function(script)
   for (const id of ["model", "modelInfo", "speedMode", "aiKeysDialog", "voice", "voiceBar", "voiceModel", "voiceInfo", "mic", "aloud", "avatar"])
     assert.ok(html.includes('id="' + id + '"'), id)
@@ -495,7 +495,7 @@ test("the picker keeps offline providers visible and only sends explicit turn ov
     { ...local, provider: "blocked", allowed: false },
   ] }
   const fields = { model: { value: "auto" }, speedMode: { value: "" } }
-  const script = html.match(/<script>([\s\S]*)<\/script>/)[1]
+  const script = html.split("<script>").at(-1).split("</script>")[0]
   const helpers = script.slice(script.indexOf("const statusLabel="), script.indexOf("const unreadText="))
   const turn = script.slice(script.indexOf("function turn(){"), script.indexOf("const Recognition="))
   const picker = new Function("state", "$", "t", "esc", "deviceZone", "voice",

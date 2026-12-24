@@ -3,6 +3,7 @@ import { actionContext, discover, invokeConnector, previewJob, redactJob, safety
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
 import { help } from "./help.ts"
 import { aiKeyRoute, aiKeys, canManageGlobalAiKeys } from "./ai-keys.ts"
+import { profileTheme, themePath } from "./theme.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage, type Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
@@ -213,6 +214,7 @@ export class App {
         const workspace = this.workspace(context)
         const key = path.match(aiKeyRoute)
         if (key) return await aiKeys(req, workspace.connection(), lang, key, this.env)
+        if (path === themePath) return await profileTheme(req, workspace.connection(), lang, this.env)
         const response = await workspace.fetch(req)
         if ((read && path === "/api/state") || (req.method === "PUT" && path === "/api/settings"))
           this.ackWalkthrough(workspace, context.prefix, defer)

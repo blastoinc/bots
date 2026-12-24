@@ -1,13 +1,12 @@
 export const trustDialog = String.raw`
 <style>
-#trust,#review{background:var(--bg);max-height:90dvh}
 #trust .row label{flex:1;min-width:130px}
 #trust pre,#review pre{white-space:pre-wrap;overflow:auto;max-height:28dvh}
 #trust details{padding:8px 0}
-#trustStatus{position:sticky;top:0;background:var(--bg);color:var(--bad)}
-#trust .stop{background:var(--bad);color:var(--card)}
+#trustStatus{position:sticky;top:0;z-index:1;background:var(--blasto-surface-raised)}
 #trust .limits{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #trust .limits label{min-width:0}
+@media(max-width:639px){#trust .limits{grid-template-columns:1fr}}
 </style>
 <dialog id="trust" class="wide" aria-labelledby="trustTitle"></dialog>
 <dialog id="review" class="wide" aria-labelledby="reviewTitle"></dialog>`
@@ -32,7 +31,7 @@ const guardrails=(()=>{
   const risks=['read','write_reversible','high_risk']
   const metrics=['spend_usd','tokens','tool_calls','outbound_actions']
   const periods=['daily','monthly']
-  const actionButton=(key,id='')=>'<button type="button" data-command="'+key+'" data-id="'+esc(id)+'">'+esc(name(key))+'</button>'
+  const actionButton=(key,id='')=>'<button type="button"'+(key==='deny'?' class="btn-danger"':/^(approve|approveRun|run)$/.test(key)?' class="primary"':'')+' data-command="'+key+'" data-id="'+esc(id)+'">'+esc(name(key))+'</button>'
   const section=(title,body)=>'<details><summary>'+esc(name(title))+'</summary>'+body+'</details>'
   const approval=a=>heading(a.action,name(a.risk_tier),a.bot_id,a.user,a.surface,formatDateTime(a.created_at))+pretty(a.preview)
   const decision=d=>card(heading(d.bot_id,d.action,name(d.risk_tier),name(d.decision==='deny'?'denied':d.decision),d.code&&d.code!==d.decision&&name(d.code))+
@@ -43,10 +42,10 @@ const guardrails=(()=>{
   const bot=()=>$('trustBot').value
   function show(title,html,choices=''){
     if(review.open)throw Error(t('trust_approval_required'))
-    review.innerHTML='<div class="row"><h2 id="reviewTitle">'+title+'</h2><button>'+t('close')+'</button></div>'+html+choices
+    review.innerHTML='<div class="row"><h2 id="reviewTitle">'+title+'</h2><button class="icon-btn" aria-label="'+t('close')+'">✕</button></div>'+html+(choices&&'<div class="action-group">'+choices+'</div>')
     review.showModal()
     return new Promise(resolve=>{
-      review.onclick=e=>{if(e.target.closest('button'))review.close(e.target.dataset.command||'')}
+      review.onclick=e=>{const b=e.target.closest('button');if(b)review.close(b.dataset.command||'')}
       review.returnValue=''
       review.onclose=()=>{review.replaceChildren();resolve(review.returnValue)}
     })
@@ -59,7 +58,7 @@ const guardrails=(()=>{
   }
   async function draft(){
     const text=$('draft').value.trim(),files=pending,v=version
-    if((!text&&!files.length)||$('send').disabled||current?.kind==='shared_space')return
+    if((!text&&!files.length)||$('send').disabled||current?.kind==='shared_space')return CANCELLED
     const path=thread(),body={text,...turn(),dry_run:true}
     Object.assign(body,await uploadFiles(files,{thread_id:current.id}))
     const {previews}=await api(path,'POST',body)
@@ -90,8 +89,8 @@ const guardrails=(()=>{
     return {scope,...(['bot','store','org'].includes(scope)&&{scope_id:id})}
   }
   function emergency(){
-    return '<div class="row"><button type="button" class="stop" data-command="pauseBot">'+t('trust_pauseBot')+'</button>'+
-      '<button type="button" class="stop" data-command="pauseAll">'+t('trust_pauseAll')+'</button></div>'+
+    return '<div class="row"><button type="button" class="btn-danger-confirm" data-command="pauseBot">'+t('trust_pauseBot')+'</button>'+
+      '<button type="button" class="btn-danger-confirm" data-command="pauseAll">'+t('trust_pauseAll')+'</button></div>'+
       section('moreStops','<form id="pauseForm" class="row">'+fields(t('trust_scope'),'stopScope',['user','store','org'])+
         input(t('trust_scopeId'),'target')+'<button>'+t('trust_pause')+'</button></form>')+'<div id="stops"></div>'
   }
@@ -137,17 +136,19 @@ const guardrails=(()=>{
         input(t('trust_connectorId'),'connector','','text','required')+input(t('trust_action'),'action','','text','required')+payload+
         '<button>'+t('trust_preview')+'</button><div id="connectorResult"></div></form>'):'')
   }
-  function status(message){if(panel.open)$('trustStatus').textContent=message}
+  function status(error){if(panel.open)report($('trustStatus'),{kind:'danger',label:t('loadFailed'),summary:error.message})}
   async function refresh(load=false){
     if(!panel.open)return
     clearTimeout(timer)
     const generation=++epoch
+    if(load)showLoading($('trustStatus'))
     const render=async(flag,path,id,markup)=>{
       if(!features[flag])return
       try{
         const result=await call(path)
-        if(generation===epoch)$(id).innerHTML=markup(result)
-      }catch(e){if(generation===epoch){$(id).replaceChildren();status(e.message)}}
+        // Leave a section alone while one of its buttons is working or showing an error.
+        if(generation===epoch&&!$(id).querySelector('[aria-busy=true],.action-error:not([hidden])'))$(id).innerHTML=markup(result)
+      }catch(e){if(generation===epoch){$(id).replaceChildren();status(e)}}
     }
     const reads=[
       render('kill_switch','kill-switch','stops',d=>{
@@ -172,33 +173,35 @@ const guardrails=(()=>{
         policies=d.policies
         fillCaps()
         save.disabled=false
-      }).catch(e=>{if(generation===epoch)status(e.message)}))
+      }).catch(e=>{if(generation===epoch)status(e)}))
     }
     await Promise.all(reads)
+    if(generation===epoch&&panel.open&&$('trustStatus').strip&&BlastoUI.statusStrip.get($('trustStatus').strip).kind==='info')$('trustStatus').replaceChildren()
     if(generation===epoch&&panel.open)timer=setTimeout(()=>refresh(),15000)
   }
   async function command(key,id){
     if(key==='json'||key==='csv')return download(key)
     if(key==='undo'){
       await call('audit/'+idPath(id)+'/undo',{})
-      await search()
+      search().catch(status)
     }
     if(key==='approve'||key==='deny')await decide(id,key)
     if(key==='pauseBot'||key==='pauseAll'){
       const result=await call('kill-switch/pause',scopeInput(key==='pauseBot'?'bot':'tenant',bot()))
-      status(t('trust_drained',{jobs:number(result.drained.jobs),approvals:number(result.drained.approvals),leases:number(result.drained.leases)}))
-      return refresh()
+      redraw()
+      return t('trust_drained',{jobs:number(result.drained.jobs),approvals:number(result.drained.approvals),leases:number(result.drained.leases)})
     }
     if(key==='reset'||key==='resume'){
       const reason=prompt(t('trust_reason'))?.trim()
-      if(!reason)return
+      if(!reason)return CANCELLED
       if(reason.length>1000)throw Error(t('trust_reason'))
       if(key==='reset')await call('breakers/'+idPath(id)+'/reset',{reason})
       else await call('kill-switch/resume',{...scopeInput(stops[id].scope,stops[id].scope_id),reason})
     }
-    status(t('trust_done'))
-    await refresh()
+    redraw()
   }
+  // The action already succeeded. Refresh after its button settles, and report refresh errors apart from it.
+  const redraw=load=>setTimeout(()=>refresh(load))
   function parse(value){
     try{return JSON.parse(value)}catch{throw Error(t('trust_invalid_request'))}
   }
@@ -213,57 +216,63 @@ const guardrails=(()=>{
         for(const m of metrics)if(d[p+m]!=='')body[p][m]=Number(d[p+m])
       }
       await call('caps',body,'PUT')
-      status(t('trust_done'))
-      return refresh(true)
+      BlastoUI.setFormDirty(form,'saved')
+      return redraw(true)
     }
     if(form.id==='pauseForm'){
       const scope=$('stopScope').value
       if(scope!=='user'&&!d.target.trim())throw Error(t('trust_invalid_request'))
       await call('kill-switch/pause',scopeInput(scope,d.target.trim()))
-      return refresh()
+      return redraw()
     }
     if(form.id==='redactForm'){
       let value=d.sample
       try{value=JSON.parse(value)}catch{}
+      const out=form.lastElementChild
+      out.innerHTML=pretty((await call('redact',{value})).value)
       form.reset()
-      form.lastElementChild.innerHTML=pretty((await call('redact',{value})).value)
     }
     if(form.id==='dryForm'){
       const result=await call('dry-run',{action:d.action,risk_tier:$('dryRisk').value,bot_id:bot(),task_id:d.task_id||undefined,
         payload:parse(d.payload),usage:parse(d.usage)})
-      form.lastElementChild.innerHTML=decision(result)
+      $('dryResult').innerHTML=decision(result)
     }
     if(form.id==='connectorForm'){
       if(['.','..'].includes(d.connector))throw Error(t('trust_invalid_request'))
       const path='connectors/custom/'+idPath(d.connector)+'/invoke'
       const body={action:d.action,bot_id:bot(),task_id:crypto.randomUUID(),payload:parse(d.payload)}
-      if(await preview(path,body))form.lastElementChild.innerHTML=pretty(await api(path,'POST',body))
+      if(!await preview(path,body))return CANCELLED
+      $('connectorResult').innerHTML=pretty(await api(path,'POST',body))
     }
   }
-  async function perform(button,operation){
-    if(button.disabled)return
-    button.disabled=true
-    status('')
-    try{await operation()}catch(e){status(e.message)}finally{button.disabled=false}
-  }
+  const commandVerbs={approve:'approve',deny:'deny',undo:'restore',pauseBot:'pause',pauseAll:'pause',resume:'resume',reset:'restore',json:'load',csv:'load'}
+  const formVerbs={auditForm:'load',capsForm:'save',pauseForm:'pause',redactForm:'check',dryForm:'check',connectorForm:'send'}
   panel.onclick=e=>{
     const button=e.target.closest('[data-command]')
-    if(button)perform(button,()=>command(button.dataset.command,button.dataset.id))
+    if(!button)return
+    const {command:key,id}=button.dataset
+    run(button,commandVerbs[key],()=>command(key,id),{once:true,toast:message=>key!=='json'&&key!=='csv'&&(message||t('trust_done'))})
   }
   panel.onsubmit=e=>{
     e.preventDefault()
-    perform(e.submitter||e.target.querySelector('button'),()=>submit(e.target))
+    const form=e.target,verb=formVerbs[form.id]
+    run(e.submitter||form.querySelector('button'),verb,()=>submit(form),{once:true,
+      ...(form.dataset.tracked&&{form}),toast:()=>!['load','check'].includes(verb)&&t('trust_done')})
   }
   panel.onclose=()=>{epoch++;clearTimeout(timer);panel.replaceChildren()}
   function open(){
-    $('nav').classList.remove('open')
-    panel.innerHTML='<div class="row"><h2 id="trustTitle">'+t('trust_title')+'</h2><button id="trustClose">'+t('close')+'</button></div>'+
-      '<div role="status" id="trustStatus"></div><label>'+t('trust_bot')+'<select id="trustBot">'+
+    panel.innerHTML='<div class="row"><h2 id="trustTitle">'+t('trust_title')+'</h2><button id="trustClose" class="icon-btn" aria-label="'+t('close')+'">✕</button></div>'+
+      '<div id="trustStatus"></div><label>'+t('trust_bot')+'<select id="trustBot">'+
       state.bots.map(b=>'<option value="'+esc(b.id)+'" '+(current?.id===b.id?'selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select></label>'+
       (features.kill_switch?emergency():'')+'<div id="approvals"></div><div id="usage"></div>'+
       (features.hard_caps?limits():'')+'<div id="breakers"></div>'+(features.audit?audit():'')+tools()
-    $('trustClose').onclick=()=>panel.close()
-    $('trustBot').onchange=()=>refresh(true)
+    $('trustClose').onclick=()=>closeDialog(panel)
+    let selected=bot()
+    $('trustBot').onchange=()=>{
+      if(!leaveForms(panel)){$('trustBot').value=selected;return}
+      selected=bot()
+      return refresh(true)
+    }
     if(features.kill_switch){
       panel.querySelector('[data-command="pauseBot"]').disabled=!bot()
       const target=$('pauseForm').elements.namedItem('target')
@@ -273,7 +282,13 @@ const guardrails=(()=>{
     }
     if(features.hard_caps){
       if(!bot())$('capScope').options[0].remove()
-      $('capScope').onchange=fillCaps
+      let scope=$('capScope').value
+      $('capScope').onchange=()=>{
+        if(!leaveForms($('capsForm'))){$('capScope').value=scope;return}
+        scope=$('capScope').value
+        fillCaps()
+      }
+      track($('capsForm'))
     }
     panel.showModal()
     refresh(true)
@@ -290,7 +305,7 @@ const guardrails=(()=>{
     button.onclick=open
     $('dryDraft').textContent=t('trust_dry')
     $('dryDraft').hidden=!features.dry_run
-    $('dryDraft').onclick=draft
+    onAction($('dryDraft'),'check',draft,{toast:false})
   }
   async function preview(path,body){
     if(!features.dry_run)return true

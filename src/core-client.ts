@@ -62,6 +62,27 @@ export interface CoreCapabilities {
 }
 export type Raw = Record<string, any>
 
+export const AI_KEY_PROVIDERS = ["openai", "anthropic", "xai", "gemini", "openrouter", "azure_openai"] as const
+type KeyProvider = typeof AI_KEY_PROVIDERS[number]
+export interface KeyStatus {
+  ok: true
+  scope: "user" | "global"
+  provider: KeyProvider
+  configured: boolean
+  source: "user" | "global" | "none"
+  hint: string | null
+  global_configured: boolean
+  user_override: boolean
+}
+const keyAliases = new Map<string, KeyProvider>([
+  ["codex", "openai"], ["claude", "anthropic"], ["grok", "xai"], ["google", "gemini"], ["azure-openai", "azure_openai"],
+])
+function keyProvider(value: unknown) {
+  if (typeof value !== "string") return
+  const name = value.toLowerCase()
+  return keyAliases.get(name) ?? AI_KEY_PROVIDERS.find(provider => provider === name)
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -124,6 +145,34 @@ export function coreClient(s: Settings) {
   const one = (raw: Raw) => session(raw.session ?? raw)
   const getSession = async (id: string) => one(await call(root + "/" + id))
   return {
+    async aiKey(scope: KeyStatus["scope"], name: string, method: "GET" | "PUT" | "DELETE", key?: unknown): Promise<KeyStatus> {
+      const provider = keyProvider(name)
+      if (!provider) throw new ApiError(400, "invalidProvider", en.invalidProvider)
+      const api_key = typeof key === "string" ? key.trim() : ""
+      if (method === "PUT" && (!api_key || api_key.length > 8192 || /[\s\x00-\x1f\x7f]/.test(api_key)))
+        throw new ApiError(400, "aiKeyInvalid", en.aiKeyInvalid)
+      const unavailable = (status = 502) => new ApiError(status, "aiKeysUnavailable", en.aiKeysUnavailable)
+      if (!s.core_token) throw unavailable(503)
+      // Core errors can echo submitted credentials. Discard all upstream messages and bodies.
+      const path = "/api/ai/keys/" + scope + "/" + provider
+      const raw = await callCore<Raw | null>(s, path, method === "PUT" ? { api_key } : undefined, 15000, method).catch(e => {
+        const status = e instanceof CoreError ? e.status : 502
+        if (status === 403) throw new ApiError(403, "aiKeyDenied", en.aiKeyDenied)
+        if (status === 400 && method === "PUT") throw new ApiError(400, "aiKeyInvalid", en.aiKeyInvalid)
+        throw unavailable([404, 405, 501, 503].includes(status) ? 503 : 502)
+      })
+      const data = raw?.data ?? raw
+      if (raw?.ok !== true || data?.ok === false || data?.scope !== scope || keyProvider(data.provider) !== provider ||
+          typeof data.configured !== "boolean" || typeof data.global_configured !== "boolean" ||
+          typeof data.user_override !== "boolean" || !["user", "global", "none"].includes(data.source))
+        throw unavailable()
+      const hint = data.configured && typeof data.hint === "string" && /^\*{4}[\w.+/=-]{4}$/.test(data.hint) &&
+        !(api_key && data.hint.includes(api_key)) ? data.hint : null
+      return {
+        ok: true, scope, provider, configured: data.configured, source: data.source, hint,
+        global_configured: data.global_configured, user_override: data.user_override,
+      }
+    },
     askHelp: (input: object) => call("/api/help/ask", input),
     async capabilities(): Promise<CoreCapabilities> {
       const raw = await call("/api/capabilities")

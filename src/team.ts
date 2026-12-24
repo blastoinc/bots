@@ -4,7 +4,8 @@ import type { Context } from "./vibe.ts"
 import type { AttachmentRef } from "./attachments.ts"
 import type { Entry } from "./system-context.ts"
 import { buildContext, headings, type ContextFile } from "./context-budget.ts"
-import { compatible, describe, type ModelInfo } from "./models.ts"
+import { compatible, describe, migrateModel, type ModelInfo, type SpeedMode } from "./models.ts"
+import type { Settings } from "./core-connection.ts"
 
 export interface Bot {
   visibility_scope?: "workspace" | "system_wide"
@@ -16,7 +17,13 @@ export interface Bot {
   role: string
   system_instructions: string
   files: { id: string; name: string; content: string; object?: Pointer }[]
-  routing: { difficulty: "auto" | "low" | "medium" | "high"; provider?: string; model?: string; smart_routing?: boolean }
+  routing: {
+    difficulty: "auto" | "low" | "medium" | "high"
+    provider?: string
+    model?: string
+    smart_routing?: boolean
+    speed_mode?: SpeedMode
+  }
   pinned?: boolean
 }
 // Shown as "Groups" in the UI.
@@ -73,6 +80,7 @@ export interface TurnOptions {
   model?: string
   provider?: string
   smart_routing?: boolean
+  speed_mode?: SpeedMode
   voice?: string
   parent?: Message
 }
@@ -128,16 +136,30 @@ const picked = (value?: string) => {
   return name && name !== "auto" ? name : undefined
 }
 
+// Apply profile defaults only at use time. Editing a bot must never pin an inherited selection.
+export function withDefaults(bot: Bot, settings: Settings): Bot {
+  const { routing } = bot
+  const inherit = !picked(routing.model) && !picked(routing.provider)
+  return { ...bot, routing: {
+    ...routing,
+    ...(inherit && { model: picked(settings.default_model), provider: picked(settings.default_provider) }),
+    speed_mode: routing.speed_mode ?? settings.speed_mode,
+  } }
+}
+
 // Core selects the model unless the message or the bot names a provider or model.
-function route({ routing }: Bot, options: TurnOptions) {
+export function routeTurn(routing: Bot["routing"], options: TurnOptions) {
   const override = picked(options.model)
   const chosen = picked(options.provider)
   const own = picked(routing.provider)
-  const model = override ?? (chosen && chosen !== own ? undefined : picked(routing.model))
+  const selected = override ?? (chosen && chosen !== own ? undefined : picked(routing.model))
+  const model = selected && migrateModel(selected)
   const provider = chosen ?? (override && !compatible(own ?? "", override) ? undefined : own)
   const smart = options.smart_routing ?? routing.smart_routing ?? (model || provider ? undefined : true)
+  const speed_mode = options.speed_mode ?? routing.speed_mode
   return {
     difficulty: routing.difficulty, provider, model,
+    ...(speed_mode && { speed_mode }),
     // An explicit model already wins, so only an opt-out matters alongside it.
     ...(smart !== undefined && !(smart && model) && { auto_model_selection: smart }),
   }
@@ -149,7 +171,7 @@ const byteLength = (text: string) => new TextEncoder().encode(text).length
 export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context,
                          context: Partial<TurnContext> = {}, notes = "") {
   const { workspace_id = bot.workspace_id ?? "default", entries, attachments = [] } = context
-  const routing = route(bot, options)
+  const routing = routeTurn(bot.routing, options)
   const files = bot.files.map((f): { file: ContextFile; job: JobFile } => {
     const id = f.id ?? f.name, size_bytes = byteLength(f.content)
     return {

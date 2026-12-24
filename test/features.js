@@ -186,6 +186,45 @@ test("chat model overrides reach Blasto Core while auto lets Core choose", async
   assert.equal(payload(bot, [bot], [], { model: "gpt-5" }).provider, undefined)
 })
 
+test("message, bot and profile speed preferences keep automatic routing independent", async t => {
+  const { api, finish, rejects, tasks, db } = setup(t)
+  async function send(options = {}) {
+    const message = await api("threads/chief/messages", "POST", { text: "Hi", ...options })
+    await finish()
+    const { title, prompt, kind, ...routing } = tasks.at(-1)
+    assert.equal(message.context_usage.model, routing.model ?? "auto")
+    return routing
+  }
+  const auto = { difficulty: "auto", auto_model_selection: true }
+  await api("settings", "PUT", { speed_mode: "fast" })
+  assert.deepEqual(await send(), { ...auto, speed_mode: "fast" })
+  await api("bots/chief", "PUT", { routing: { speed_mode: "speed" } })
+  assert.deepEqual(await send({ model: "auto" }), { ...auto, speed_mode: "speed" })
+  assert.deepEqual(await send({ speed_mode: "standard" }), { ...auto, speed_mode: "standard" })
+  assert.deepEqual(await send({ smart_routing: false }), { ...auto, auto_model_selection: false, speed_mode: "speed" })
+  await api("settings", "PUT", { default_model: "gpt-5-codex", default_provider: "codex" })
+  assert.equal(db.get("team").settings.default_model, "gpt-6.3-astra")
+  assert.deepEqual(await send(), { difficulty: "auto", provider: "codex", model: "gpt-6.3-astra", speed_mode: "speed" })
+  const bot = await api("bots/chief", "PUT", { routing: { provider: "claude", model: "claude-3-5-sonnet" } })
+  assert.equal(bot.routing.model, "claude-sonnet-5-6")
+  assert.equal(bot.routing.speed_mode, "speed")
+  assert.deepEqual(await send(), { difficulty: "auto", provider: "claude", model: "claude-sonnet-5-6", speed_mode: "speed" })
+  assert.deepEqual(await send({ model: "gpt-4o-mini", speed_mode: "fast", mode: "voice", voice_model: "gpt-4o-realtime-preview" }),
+    { difficulty: "auto", model: "gpt-6-luna", speed_mode: "fast", mode: "voice", voice_model: "gpt-4o-realtime-preview" })
+  await api("bots/chief", "PUT", { routing: { model: "", provider: "", speed_mode: null } })
+  await api("settings", "PUT", { default_model: "auto", speed_mode: null })
+  assert.deepEqual(await send(), auto)
+  await api("settings", "PUT", { default_provider: "gemini" })
+  assert.deepEqual(await send(), { difficulty: "auto", provider: "gemini" })
+  assert.deepEqual(await send({ model: "gpt-4.1" }), { difficulty: "auto", model: "gpt-6.2-sol" })
+  for (const value of ["deep", "turbo", true, 42]) {
+    await rejects(/speed mode/, "settings", "PUT", { speed_mode: value })
+    await rejects(/speed mode/, "bots/chief", "PUT", { routing: { speed_mode: value } })
+    await rejects(/speed mode/, "threads/chief/messages", "POST", { text: "Hi", speed_mode: value })
+  }
+  assert.equal(db.get("work/chief"), undefined)
+})
+
 test("voice turns use the override, then the configured voice model, then auto", async (t) => {
   const { api, rejects, finish, tasks } = setup(t)
   const path = "threads/chief/voice"
@@ -260,7 +299,7 @@ test("groups can be created, edited and answer with one or several bots", async 
   await api(path, "POST", { text: "@Engineer only you" })
   await finish()
   assert.deepEqual(tasks.map((x) => x.title), ["Chief of Staff · Chat", "Engineer · Chat", "Engineer · Chat"])
-  assert.deepEqual(tasks.map((x) => x.model), ["gpt-5", "gpt-5", undefined])
+  assert.deepEqual(tasks.map((x) => x.model), ["gpt-6.2-sol", "gpt-6.2-sol", undefined])
   const parent = (await api(path)).messages.find((m) => m.sender_type === "bot")
   assert.equal(parent.bot_id, "chief")
   await api(path, "POST", { text: "@Engineer thoughts?", parent_id: parent.id })
@@ -443,6 +482,33 @@ test("errors and user messages are not unread", async (t) => {
 test("browser script parses and only looks up elements that exist", () => {
   const script = html.match(/<script>([\s\S]*)<\/script>/)[1]
   new Function(script)
-  for (const id of ["model", "modelInfo", "voice", "voiceBar", "voiceModel", "voiceInfo", "mic", "aloud", "avatar"])
+  for (const id of ["model", "modelInfo", "speedMode", "aiKeysDialog", "voice", "voiceBar", "voiceModel", "voiceInfo", "mic", "aloud", "avatar"])
     assert.ok(html.includes('id="' + id + '"'), id)
+})
+
+test("the picker keeps offline providers visible and only sends explicit turn overrides", () => {
+  const models = modelChoices()
+  const local = models.find(m => m.model === "gpt-6-luna")
+  const state = { models, speed_modes: local.speed_modes, core_models: [
+    { ...local, provider: "codex", status: "offline", online: false, connected: false },
+    { ...local, provider: "second", status: "online", online: true, connected: true },
+    { ...local, provider: "blocked", allowed: false },
+  ] }
+  const fields = { model: { value: "auto" }, speedMode: { value: "" } }
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1]
+  const helpers = script.slice(script.indexOf("const statusLabel="), script.indexOf("const unreadText="))
+  const turn = script.slice(script.indexOf("function turn(){"), script.indexOf("const Recognition="))
+  const picker = new Function("state", "$", "t", "esc", "deviceZone", "voice",
+    helpers + turn + "return { modelOptions, options, speedOptions, turn }")(
+      state, id => fields[id], key => key, String, () => "UTC", false)
+  const choices = picker.options(picker.modelOptions(), "auto")
+  assert.match(choices, /codex\|gpt-6-luna[^<]*aiOffline/)
+  assert.match(choices, /second\|gpt-6-luna[^<]*aiOnline/)
+  assert.doesNotMatch(choices, /blocked/)
+  assert.deepEqual(picker.turn(), { timezone: "UTC", model: "auto" })
+  fields.speedMode.value = "speed"
+  assert.deepEqual(picker.turn(), { timezone: "UTC", model: "auto", speed_mode: "speed" })
+  fields.model.value = "second|gpt-6-luna"
+  assert.deepEqual(picker.turn(), { timezone: "UTC", model: "gpt-6-luna", provider: "second", smart_routing: false, speed_mode: "speed" })
+  assert.doesNotMatch(picker.speedOptions("fast", ["standard", "fast"]), /value="speed"/)
 })

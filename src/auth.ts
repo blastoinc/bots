@@ -7,6 +7,7 @@ import {
   sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, validateSession, type SsoConfig,
 } from "./core-sso.ts"
 import { principal } from "./sharing.ts"
+import { aiKeyRoute, aiKeySessions } from "./ai-keys.ts"
 import { address, send, type EmailConfig } from "./email.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
@@ -169,6 +170,11 @@ async function newKey(db: SyncKvStorage) {
 
 type Denied = (code: "forbidden" | "unauthorized", status: number, message?: Key) => Response
 
+function targetsAnotherAccount(req: Request, path: string, db: SyncKvStorage) {
+  const user = req.headers.get("X-Blasto-User-Id")
+  return aiKeyRoute.test(path) && user !== null && user !== principal(db)
+}
+
 /** Replaces the local owner account while CORE_SSO_URL is set. Returns the request to serve for other Core users. */
 async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env: SsoConfig, lang: Language,
   read: (name: string) => string, denied: Denied): Promise<Response | Request | undefined> {
@@ -220,13 +226,18 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
     db.delete("apiKey")
     return ok()
   }
-  if (session && !["GET", "HEAD"].includes(method) && path !== "/api/help/ask" && !canWrite(session))
+  if (installation_owner || !session)
+    return targetsAnotherAccount(req, path, db) ? denied("forbidden", 403) : undefined
+  const personalKey = (method === "PUT" || method === "DELETE") && path.match(aiKeyRoute)?.[1] === "user"
+  if (!["GET", "HEAD"].includes(method) && path !== "/api/help/ask" && !personalKey && !canWrite(session))
     return denied("forbidden", 403, "ssoReadOnly")
-  if (installation_owner || !session) return
   // Everyone else works in their own tenant, whatever user ID the client sent. Core IDs never contain a plus sign.
   const headers = new Headers(req.headers)
   headers.set("X-Blasto-User-Id", (session.sub === principal(db) ? "core+" : "") + session.sub)
-  return new Request(req, { headers })
+  const admitted = new Request(req, { headers })
+  const admin = session.core_role === "admin" || session.role === "admin" || session.permissions.includes("bots:admin")
+  aiKeySessions.set(admitted, admin ? "admin" : "user")
+  return admitted
 }
 
 const turnstileCsp = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://challenges.cloudflare.com"
@@ -367,6 +378,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   if (get && path === "/api/auth/session")
     return ok({ authenticated: !!authorized, setup_required: !owner, sso_enabled: false, sso_login_url: null })
   if (!authorized || !owner) return denied("unauthorized", 401)
+  if (targetsAnotherAccount(req, path, db)) return denied("forbidden", 403)
   if (post && path === "/api/auth/verify-email/request") {
     if (!owner.email) return fail(t("saveEmail"))
     if (owner.verified) return ok({ ok: true })

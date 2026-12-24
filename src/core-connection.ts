@@ -1,4 +1,5 @@
 import { en, translator } from "./i18n/messages.ts"
+import type { SpeedMode } from "./models.ts"
 
 export const defaults = {
   vibe_url: "",
@@ -9,11 +10,14 @@ export const defaults = {
   core_submit_path: "/api/tasks/submit",
   max_hops: 5,
   poll_timeout_s: 180,
+  default_model: "auto",
+  default_provider: "",
   voice_model: "auto",
   push_webhook_url: "",
 }
 type VibeSettings = "vibe_url" | "vibe_token"
 export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>> & {
+  speed_mode?: SpeedMode
   // Resolved at runtime, never saved or returned to clients.
   core_user_id?: string
   core_binding?: Fetcher

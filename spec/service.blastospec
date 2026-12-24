@@ -18,7 +18,7 @@
       "Never remove or rename endpoints, fields or capabilities, or change response shapes or types.",
       "New request fields are optional with sensible defaults; new response fields are additive.",
       "Flat JSON responses stay flat. The declared envelope applies only to endpoints returning data:object.",
-      "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/security, /auth/github) are protected by these same rules.",
+      "Protect all shipped routes including /api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/security and /auth/github under these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "After GET /api/state or PUT /api/settings on an authenticated workspace with a Core URL and token, Bots verifies Core with GET /api/state and posts {\"client\":\"bots\"} to Core POST /api/setup/walkthrough/progress once per Core connection. The call is fire-and-forget. A 404, timeout or network error never fails startup, login or settings. GET requests stay read-only.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
@@ -136,7 +136,7 @@
     },
     {
       "id": "core-sso",
-      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions and setting or clearing the caller's own AI provider keys. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
       "severity": "must"
     },
     {
@@ -177,6 +177,16 @@
     {
       "id": "visible-resolved-model",
       "rule": "The resolved model, family and speed are always visible, including when selection is auto.",
+      "severity": "must"
+    },
+    {
+      "id": "ai-model-routing",
+      "rule": "Normalize known legacy chat model aliases in saved bot routing, user settings and onboarding providers on read. Persist the canonical identifiers on the next write to each record. Preserve custom names, voice models, auto routing and pending approved requests. Keep offline providers and models visible. A speed_mode preference alone never selects a model or disables the router. Resolve speed_mode in order from the turn, bot and user, otherwise defer to Blasto Core.",
+      "severity": "must"
+    },
+    {
+      "id": "ai-provider-keys",
+      "rule": "Only Blasto Core stores provider API keys. Use the authenticated workspace identity for personal overrides. When an SSO user's workspace has neither a Core URL nor a token, personal key calls may use the installation's complete Core connection with the authenticated user ID and no tenant project. Never combine installation credentials with a tenant URL. Global access requires owner or administrator privileges and Core authorization. The effective source is user, global or none. Return only status fields and a masked hint or null with Cache-Control no-store. Never log or store submitted keys in Bots, echo Core error bodies or pass caller-supplied principal overrides.",
       "severity": "must"
     },
     {
@@ -393,6 +403,9 @@
         "in_app_docs",
         "help_assistant",
         "smart_routing",
+        "ai_models",
+        "speed_modes",
+        "ai_keys",
         "attachments",
         "context_budget"
       ],
@@ -731,7 +744,7 @@
             "service": { "type": "string" },
             "capabilities": { "type": "object" }
           },
-          "notes": "Flat discovery includes invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true, conditionally includes capabilities.trust_guardrails from the authenticated workspace connection, and includes capabilities.in_app_docs and capabilities.help_assistant, both true. The data envelope remains planned."
+          "notes": "Flat discovery includes invite_only_signup, waitlist_enabled, invite_codes, waitlist, in_app_docs, help_assistant, ai_models, speed_modes and ai_keys, all true under capabilities. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
         },
         {
           "method": "GET",
@@ -779,18 +792,122 @@
           "path": "/api/state",
           "auth": "bearer_or_session",
           "response_fields": {
-            "models": { "type": "array", "description": "Picker list, auto first, one entry per model name. Falls back to suggestions when Core reports no catalog. Entries have model, name, family, speed, provider (null when unknown), tiers, connected (null when Core has not reported it) and allowed." },
-            "core_models": { "type": "array", "description": "Every model of every Core provider, same entry fields. A name repeats when several providers serve it. Empty when Core is offline or older." },
-            "providers": { "type": "array", "description": "Core providers with provider, type, connected and default_model. Empty when Core is offline or older." }
+            "models": { "type": "array", "description": "One entry per model with auto first. Entries include model, name, family, speed, provider, tiers, connected, allowed, online, status, speed_mode and speed_modes. Unknown provider, connected, online and status may be null. Include offline choices and use suggestions when no catalog is available." },
+            "core_models": { "type": "array", "description": "All configured models, including offline and disallowed entries. A name repeats when several providers serve it." },
+            "providers": { "type": "array", "description": "Configured providers with provider, type, connected, default_model, online, status, speed_mode and speed_modes." },
+            "auto_model_selection": { "type": "boolean", "description": "Blasto Core router preference, default true." },
+            "speed_modes": { "type": "array", "description": "Available modes from standard, fast and speed." },
+            "model_aliases": { "type": "object", "description": "Legacy model IDs mapped to canonical IDs." },
+            "can_manage_global_ai_keys": { "type": "boolean", "description": "The caller has the local role required to request global key access. Core may still deny it." },
+            "bots": { "type": "array", "description": "Each bot's active_model describes the effective model, family and speed after applying profile defaults. It may include provider and speed_mode." },
+            "settings": { "type": "object", "description": "Workspace settings include default_model (auto by default), default_provider (empty by default) and optional speed_mode." },
+            "onboarding": { "type": "object", "description": "The model step includes speed_modes alongside the provider's model suggestions." }
           },
-          "notes": "Implemented. Flat response with further workspace fields. Reads Core GET /api/config with a 3 second limit and a 30 second in-memory cache per workspace. Never returns Core config or credentials."
+          "notes": "Flat workspace response. Uses the same catalog as GET /api/ai/models. Never expose Core config or credentials."
+        },
+        {
+          "method": "GET", "path": "/api/ai/models", "auth": "bearer_or_session",
+          "response_fields": {
+            "providers": { "type": "array", "description": "Each provider has provider, type, connected, online, status (online or offline), default_model (nullable), speed_mode, speed_modes and models. Each nested model includes model, tiers, family, speed (fast, standard or deep), allowed, online, status, speed_mode and speed_modes." },
+            "auto_model_selection": { "type": "boolean" },
+            "speed_modes": { "type": "array", "description": "standard, fast and speed. These preferences are independent of the model's speed classification." },
+            "model_aliases": { "type": "object" },
+            "models": { "type": "array", "description": "Same flat picker list as GET /api/state." },
+            "core_models": { "type": "array", "description": "All configured entries as in GET /api/state, including those with allowed false." }
+          },
+          "notes": "Built-in chat models include gpt-6-luna, gpt-6.2-sol, gpt-6.3-astra, claude-haiku-5-5, claude-sonnet-5-6, claude-opus-5-5, claude-opus-5-6, grok-4.20-0309-non-reasoning, grok-4.20-0309-reasoning, grok-4.3, grok-4.7, gemini-3.5-flash-lite, gemini-4-neon, gemini-4-carbon and gemini-4-fable."
+        },
+        {
+          "method": "GET", "path": "/api/ai/keys/user/{provider}", "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {"type": "boolean"}, "scope": {"type": "string"}, "provider": {"type": "string"},
+            "configured": {"type": "boolean"}, "source": {"type": "string"}, "hint": {"type": "string|null"},
+            "global_configured": {"type": "boolean"}, "user_override": {"type": "boolean"}
+          },
+          "notes": "Return the effective key status. A personal override takes precedence over the global default. Both scopes accept openai, anthropic, xai, gemini, openrouter and azure_openai. Resolve codex, claude, grok, google and azure-openai to canonical names. A successful key request returns these flat fields. Key errors include ok false, code and localized error text."
+        },
+        {
+          "method": "PUT", "path": "/api/ai/keys/user/{provider}", "auth": "bearer_or_session",
+          "request_fields": {"api_key": {"type": "string", "required": true}},
+          "response_fields": {
+            "ok": {"type": "boolean"}, "scope": {"type": "string"}, "provider": {"type": "string"},
+            "configured": {"type": "boolean"}, "source": {"type": "string"}, "hint": {"type": "string|null"},
+            "global_configured": {"type": "boolean"}, "user_override": {"type": "boolean"}
+          },
+          "notes": "Set or replace the caller's personal key in Core and return the effective status."
+        },
+        {
+          "method": "DELETE", "path": "/api/ai/keys/user/{provider}", "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {"type": "boolean"}, "scope": {"type": "string"}, "provider": {"type": "string"},
+            "configured": {"type": "boolean"}, "source": {"type": "string"}, "hint": {"type": "string|null"},
+            "global_configured": {"type": "boolean"}, "user_override": {"type": "boolean"}
+          },
+          "notes": "Clear only the caller's personal override. Return the global default status if configured, otherwise source none."
+        },
+        {
+          "method": "GET", "path": "/api/ai/keys/global/{provider}", "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {"type": "boolean"}, "scope": {"type": "string"}, "provider": {"type": "string"},
+            "configured": {"type": "boolean"}, "source": {"type": "string"}, "hint": {"type": "string|null"},
+            "global_configured": {"type": "boolean"}, "user_override": {"type": "boolean"}
+          },
+          "notes": "Owner or administrator only, subject to Core authorization. Return the global default status for the provider."
+        },
+        {
+          "method": "PUT", "path": "/api/ai/keys/global/{provider}", "auth": "bearer_or_session",
+          "request_fields": {"api_key": {"type": "string", "required": true}},
+          "response_fields": {
+            "ok": {"type": "boolean"}, "scope": {"type": "string"}, "provider": {"type": "string"},
+            "configured": {"type": "boolean"}, "source": {"type": "string"}, "hint": {"type": "string|null"},
+            "global_configured": {"type": "boolean"}, "user_override": {"type": "boolean"}
+          },
+          "notes": "Owner or administrator only, subject to Core authorization. Set or replace the global default in Core."
+        },
+        {
+          "method": "DELETE", "path": "/api/ai/keys/global/{provider}", "auth": "bearer_or_session",
+          "response_fields": {
+            "ok": {"type": "boolean"}, "scope": {"type": "string"}, "provider": {"type": "string"},
+            "configured": {"type": "boolean"}, "source": {"type": "string"}, "hint": {"type": "string|null"},
+            "global_configured": {"type": "boolean"}, "user_override": {"type": "boolean"}
+          },
+          "notes": "Owner or administrator only, subject to Core authorization. Clear the global default without deleting personal overrides."
+        },
+        {
+          "method": "PUT", "path": "/api/settings", "auth": "bearer_or_session",
+          "request_fields": {
+            "default_model": { "type": "string", "required": false, "description": "Chat model for this user's workspace, initially auto. Takes precedence over the chat_model and model aliases." },
+            "default_provider": { "type": "string", "required": false, "description": "Core provider name. Empty allows automatic selection." },
+            "speed_mode": { "type": "string", "required": false, "description": "standard, fast or speed. Inherits from Core when unset." }
+          },
+          "response_fields": {"ok": {"type": "boolean"}},
+          "notes": "Selecting a new model without a provider resets the provider to automatic. A provider alone limits routing to that provider. A null or empty speed_mode restores inheritance. Existing Core and Blasto Vibe connection, language, voice and notification settings remain supported."
+        },
+        {
+          "method": "POST", "path": "/api/onboarding", "auth": "bearer_or_session",
+          "request_fields": {
+            "revision": { "type": "number", "required": false },
+            "text": { "type": "string", "required": false },
+            "speed_mode": { "type": "string", "required": false, "description": "Optional provider preference on the model step." }
+          },
+          "response_fields": {"ok": {"type": "boolean"}},
+          "notes": "Use the current setup revision for replies. Preserve token, structured answer, restart and sync flows. The model step accepts custom IDs alongside catalog suggestions."
+        },
+        {
+          "method": "POST", "path": "/api/bots", "auth": "bearer_or_session",
+          "request_fields": {
+            "name": { "type": "string", "required": true },
+            "routing": { "type": "object", "required": false, "description": "Same routing fields as PUT /api/bots/{id}, including optional speed_mode." }
+          },
+          "response_fields": {"id": {"type": "string"}, "routing": {"type": "object"}, "active_model": {"type": "object"}},
+          "notes": "Returns the created bot as flat JSON."
         },
         {
           "method": "PUT",
           "path": "/api/bots/{id}",
           "auth": "bearer_or_session",
           "request_fields": {
-            "routing": { "type": "object", "required": false, "description": "difficulty (auto, low, medium, high), provider, model and smart_routing, all optional and merged with saved values. smart_routing null restores the default." }
+            "routing": { "type": "object", "required": false, "description": "difficulty (auto, low, medium, high), provider, model, smart_routing and speed_mode (standard, fast, speed), all optional and merged with saved values. A null smart_routing or speed_mode restores its default." }
           },
           "response_fields": {
             "id": { "type": "string" },
@@ -949,9 +1066,29 @@
         },
         {
           "method": "POST", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
-          "request_fields": {"text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."}, "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."}, "parent_id": {"type": "string", "required": false}, "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing."}, "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."}, "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."}, "dry_run": {"type": "boolean", "required": false}},
+          "request_fields": {
+            "text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."},
+            "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."},
+            "parent_id": {"type": "string", "required": false},
+            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing."},
+            "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."},
+            "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."},
+            "speed_mode": {"type": "string", "required": false, "description": "Override the bot's mode for this turn with standard, fast or speed."},
+            "dry_run": {"type": "boolean", "required": false}
+          },
           "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "meta": {"type": "object"}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
           "notes": "Flat message JSON. Also accepts answer, mode and voice_model. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage."
+        },
+        {
+          "method": "POST", "path": "/api/threads/{id}/voice", "auth": "bearer_or_session",
+          "request_fields": {
+            "model": {"type": "string", "required": false},
+            "provider": {"type": "string", "required": false},
+            "voice_model": {"type": "string", "required": false},
+            "smart_routing": {"type": "boolean", "required": false},
+            "speed_mode": {"type": "string", "required": false}
+          },
+          "notes": "Uses the same message fields and flat response as POST /api/threads/{id}/messages with voice enabled. Chat model migration preserves voice model IDs."
         },
         {
           "method": "GET", "path": "/api/threads/{id}/context", "auth": "bearer_or_session",
@@ -2664,7 +2801,17 @@
           ]
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model and auto_model_selection with X-Blasto-Surface bots. Optionally read model_catalog from GET /api/config and use built-in suggestions when it is missing. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
+      "optional_endpoints": [
+        {"method": "GET", "path": "/api/ai/models"},
+        {"method": "GET", "path": "/api/config"},
+        {"method": "GET", "path": "/api/ai/keys/user/{provider}"},
+        {"method": "PUT", "path": "/api/ai/keys/user/{provider}"},
+        {"method": "DELETE", "path": "/api/ai/keys/user/{provider}"},
+        {"method": "GET", "path": "/api/ai/keys/global/{provider}"},
+        {"method": "PUT", "path": "/api/ai/keys/global/{provider}"},
+        {"method": "DELETE", "path": "/api/ai/keys/global/{provider}"}
+      ],
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",

@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 12,
+  "revision": 13,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -135,6 +135,11 @@
       "severity": "must"
     },
     {
+      "id": "cross-app-switcher",
+      "rule": "The shared runtime requires installation approval and authentication before serving the switcher. Preserve 402 LICENSE_SUSPENDED. Intersect signed products with Core product_scopes when present. A wildcard grants all tenant products. Only a Core owner, app admin or operator, or holder of admin:read, admin:operate or admin:admin may see Admin with a signed tenant URL or ADMIN_PUBLIC_URL. Use signed instance_urls before configured public HTTPS origins. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps. Use deterministic local filtering without AI. The 48px web header renders a static mark for at most one app, otherwise a keyboard menu and Cmd/Ctrl+K dialog. Scope memory to the signed-in user and workspace, clear on logout or suspension and refresh on boot, foreground and revision change.",
+      "severity": "must"
+    },
+    {
       "id": "core-sso",
       "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions and setting or clearing the caller's own AI provider keys. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
       "severity": "must"
@@ -261,6 +266,30 @@
     }
   ],
   "provides": [
+    {
+      "id": "bots.switcher.v1",
+      "api_version": "v1",
+      "capabilities": ["app_switcher"],
+      "envelope": {
+        "success_fields": ["api_version", "switcher"],
+        "error_fields": ["error"],
+        "content_type": "application/json"
+      },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true, "min_supported_version": "v1" },
+      "endpoints": [
+        {
+          "method": "GET", "path": "/api/app-switcher", "auth": "bearer_or_session",
+          "response_fields": {
+            "api_version": { "type": "string", "description": "Always 1." },
+            "switcher": { "type": "object", "description": "Only current_app (bots), revision (non-negative integer hash of public state) and entitled_apps. Each item contains only id, name, icon_key, web_url, uri_scheme (string or null) and sso_handoff (boolean). Canonical order is command-center, core, vibe, pulse, bots, admin per branding app-switcher-v1." }
+          }
+        },
+        {
+          "method": "GET", "path": "/repo-icons/{id}.svg", "auth": "bearer_or_session",
+          "notes": "Verbatim image/svg+xml for the six canonical branding IDs, served as same-origin images."
+        }
+      ]
+    },
     {
       "id": "bots.schedules.v1",
       "api_version": "v1",
@@ -786,6 +815,13 @@
             "model": { "type": "string|null" }
           },
           "notes": "Use only bundled Bots articles and the current workspace Core connection. Return localized excerpts with ai_configured false when Core AI is unavailable. The web client keeps at most 24 messages per user and workspace in sessionStorage and clears other users’ histories."
+        },
+        {
+          "method": "GET",
+          "path": "/api/state/unread",
+          "auth": "bearer_or_session",
+          "notes": "Preserves total, threads and replies. X-Blasto-Switcher-Revision signals a change to the authenticated switcher.",
+          "response_fields": { "total": {"type": "number"}, "threads": {"type": "object"}, "replies": {"type": "object"} }
         },
         {
           "method": "GET",

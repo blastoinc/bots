@@ -1,5 +1,7 @@
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
+import { appSwitcher, switcherIcon } from "./app-switcher.ts"
+import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
 import { billingLocked } from "./ui.ts"
@@ -15,7 +17,8 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
   async function handle(req: Request, defer?: (task: Promise<unknown>) => void) {
     const url = new URL(req.url)
     if (url.pathname === "/healthz" && req.method === "GET") return Response.json({ ok: true })
-    if (!await license.allowed()) {
+    const manifest = await license.authorize()
+    if (!manifest) {
       const lang = requestLanguage(req, db)
       let renewUrl = "https://admin.blasto.dev/"
       try {
@@ -31,8 +34,19 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     if (database && !await database.ready())
       return Response.json({ ok: false, code: "DATABASE_UNAVAILABLE", error: localize(database.message, requestLanguage(req, db)) },
         { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } })
-    const admitted = await gate(req, db, fetch, env, defer)
-    return admitted instanceof Response ? admitted : app.fetch(admitted ?? req, defer)
+    const identity: { user?: CoreUser } = {}
+    const admitted = await gate(req, db, fetch, env, defer, identity)
+    if (admitted instanceof Response) return admitted
+    if (req.method === "GET") {
+      if (url.pathname === "/api/app-switcher")
+        return Response.json(appSwitcher(manifest, env, identity.user), { headers: { "Cache-Control": "private, no-store" } })
+      const icon = switcherIcon(url.pathname)
+      if (icon) return icon
+    }
+    const response = await app.fetch(admitted ?? req, defer)
+    if (req.method === "GET" && url.pathname === "/api/state/unread" && response.ok)
+      response.headers.set("X-Blasto-Switcher-Revision", String(appSwitcher(manifest, env, identity.user).switcher.revision))
+    return response
   }
   return {
     async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {

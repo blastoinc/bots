@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 18,
+  "revision": 19,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -205,7 +205,7 @@
     },
     {
       "id": "visible-resolved-model",
-      "rule": "The resolved model, family and speed are always visible, including when selection is auto.",
+      "rule": "The resolved model, family and speed are always available, including when selection is auto. In web chat they sit in a Details toggle that is closed by default, with provider names, context usage and original error text. Chat status and failure notes use plain localized words and never hide safety or crisis messages.",
       "severity": "must"
     },
     {

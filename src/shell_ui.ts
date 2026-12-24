@@ -193,7 +193,7 @@ async function openView(id,title,load,draw){
 // Background refresh keeps retrying, so its failure is a state instead of a stream of notices.
 function connection(error){
   $('live').hidden=!error
-  if(error)report($('live'),{kind:'danger',label:t('connectionLost'),summary:error.message})
+  if(error)report($('live'),{kind:'danger',label:t('connectionLost'),summary:rawError.test(error.message)?t('connectionRetry'):error.message})
 }
 window.onunhandledrejection=e=>notify(String(e.reason?.message||e.reason||t('failed')),'error')
 `

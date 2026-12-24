@@ -7,6 +7,7 @@ export const helpDialog = String.raw`
 #helpHistory .card{margin:6px 0}
 #helpHistory button{font-size:13px;border-radius:18px;margin:6px 5px 0 0}
 #help summary{font-weight:600}
+#help .tech>summary{font-weight:400}
 #help article{margin-top:12px}
 </style>
 <dialog id="help" class="wide" aria-labelledby="helpTitle"></dialog>`
@@ -110,8 +111,9 @@ const helpCenter=(()=>{
     const log=$('helpHistory')
     if(view!=='assistant'||!log)return
     log.innerHTML=historyItems.map(m=>'<div class="card"><small>'+t(m.role==='user'?'helpYou':'helpAssistant')+
-      (m.model?' · '+esc([m.provider,m.model].filter(Boolean).join(' / ')):'')+'</small>'+esc(m.content)+
-      (Array.isArray(m.citations)?'<div>'+m.citations.map(c=>'<button data-article="'+esc(c.id)+'">'+esc(c.title)+'</button>').join('')+'</div>':'')+'</div>').join('')
+      '</small>'+esc(m.content)+
+      (Array.isArray(m.citations)?'<div>'+m.citations.map(c=>'<button data-article="'+esc(c.id)+'">'+esc(c.title)+'</button>').join('')+'</div>':'')+
+      tech(m.model&&[m.provider,m.model].filter(Boolean).join(' / '))+'</div>').join('')
     for(const button of log.querySelectorAll('[data-article]'))button.onclick=()=>{
       open('docs',button.dataset.article)
     }

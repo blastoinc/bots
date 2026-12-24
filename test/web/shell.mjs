@@ -315,3 +315,79 @@ test("sign-in shows a busy button, the prominent banner and the theme control", 
   assert.equal(document.querySelectorAll("[data-blasto-theme-value]").length, 3)
   assert.deepEqual(errors, [])
 })
+
+test("chat shows plain status and keeps technical detail in closed toggles", async t => {
+  const now = Date.now()
+  const crisis = "You are not alone. Call or text 988 to talk with someone now."
+  const meta = { provider: "claude", model: "claude-opus-5-6", name: "Opus 5.6", family: "Claude", speed: "standard" }
+  const user = { id: "u1", sender: "You", sender_type: "user", text: "Read this", created_at: now, attachments: [] }
+  let messages = [user], thinking = true
+  const { $, window, document, errors } = await workspace(t, { reply: ({ path, method }) =>
+    method === "GET" && path.endsWith("/messages") ? Response.json({ messages, thinking, context_usage: {
+      model: "claude-opus-5-6", context_window: 200000, reply_budget: 16384, input_budget: 183616, used_tokens: 91808, utilization_pct: 50,
+      level: "low", memories_included: 1, memories_total: 2, files_included: 0, files_total: 0, recent_messages: 1, summarized_messages: 0,
+    } }) : undefined })
+  $("newbots").click()
+  $("panel").querySelector("form").elements.name.value = "Ada"
+  $("panel").querySelector(".primary").click()
+  await until(() => !$("composer").hidden && !$("thinking").hidden, "thinking")
+  assert.equal($("thinkingLabel").textContent, en.thinking)
+
+  const status = next => {
+    window.working($("thinking"), true, next)
+    return $("thinkingLabel").textContent
+  }
+  assert.equal(status([{ ...user, id: "u2", attachments: [{ id: "f" }] }]), en.readingFiles)
+  const handoff = { id: "h1", sender: "Ada", sender_type: "bot", to: "Grace", text: "Please check" }
+  assert.equal(status([user, handoff]), "Checking with Grace…")
+  $("thinking").dataset.since = now - 60000
+  assert.equal(status([user, handoff]), en.stillWorking)
+
+  // Closed toggles hold the detail. Everything else in the view must be free of it.
+  const visible = root => {
+    const copy = root.cloneNode(true)
+    copy.querySelectorAll("details:not([open]) > :not(summary)").forEach(x => x.remove())
+    return copy.textContent
+  }
+  const jargon = /claude|opus|token|%|HTTP|JSON|Traceback/i
+  await until(() => /91,808/.test($("contextUsage").textContent), "context usage")
+  assert.equal($("contextMeter").open, false)
+  assert.equal($("contextLabel").textContent, en.details)
+  assert.doesNotMatch(visible($("contextMeter")), jargon)
+
+  const note = text => ({ id: text, sender: "System", sender_type: "system", text, created_at: now })
+  const draw = m => {
+    const box = document.createElement("div")
+    box.innerHTML = window.bubble(m)
+    return box
+  }
+  const reply = draw({ id: "b1", sender: "Ada", sender_type: "bot", text: "Done", created_at: now, meta, schedule_name: "Morning brief" })
+  assert.match(reply.querySelector("details.tech").textContent, /claude-opus-5-6/)
+  assert.doesNotMatch(visible(reply), jargon)
+  assert.match(visible(reply), /Morning brief/)
+  for (const [raw, plain] of [
+    ["Blasto Core returned HTTP 502", en.noteFailed], ["Blasto Core failed Traceback: KeyError", en.noteFailed],
+    ["Unexpected token '<', \"<html>\" is not valid JSON", en.noteFailed], [es.http.replace("{{status}}", "500"), en.noteFailed],
+    [en.timedOut, en.noteSlow], ["The operation was aborted due to timeout", en.noteSlow], [en.noReport, en.noteNoReply],
+    [en.offline, en.noteOffline], [en.badToken, en.noteAccess], ["Maximum hop limit reached (4).", en.noteHandoffs],
+    ["Vibe sync failed. Retry with event ID 12", en.noteVibe],
+  ]) {
+    const box = draw(note(raw))
+    assert.ok(visible(box).startsWith(plain), raw)
+    assert.equal(box.querySelector("details.tech small").textContent, raw, "The original stays available")
+  }
+  for (const text of [crisis, en.trust_safety_blocked, en.trust_approval_required, en.trust_uncertain, en.removed]) {
+    const box = draw(note(text))
+    assert.ok(visible(box).startsWith(text), text)
+    assert.equal(box.querySelector("details"), null)
+  }
+  assert.deepEqual(errors, [])
+})
+
+test("chat status copy is plain in both languages", () => {
+  const keys = Object.keys(en).filter(key => /^note[A-Z]/.test(key))
+  assert.equal(keys.length, 7)
+  for (const catalog of [en, es])
+    for (const key of [...keys, "thinking", "readingFiles", "askingBot", "stillWorking", "checkingConnection", "connectionRetry", "details"])
+      assert.doesNotMatch(catalog[key], /[\u2013\u2014]|token|HTTP|JSON|\bID\b/i, key)
+})

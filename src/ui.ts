@@ -191,11 +191,9 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
 #composer,#setupChat{margin:8px 28px 22px;padding:14px 14px 10px;border:1px solid var(--blasto-line-strong);border-radius:18px;background:var(--blasto-surface);box-shadow:var(--blasto-shadow-raised)}
 #composer textarea,#setupChat input{border:0;background:transparent;box-shadow:none;padding:4px 6px}
 #contextMeter{position:relative;font-size:13px;color:var(--muted)}
-#contextMeter summary{display:flex;align-items:center;gap:6px;list-style:none;color:inherit}
-#contextMeter i{display:block;width:44px;height:5px;background:var(--line);border-radius:5px;overflow:hidden}
-#contextBar{display:block;height:100%;background:var(--good)}
-[data-level=medium] #contextBar{background:var(--warn)}
-[data-level=high] #contextBar{background:var(--bad)}
+#contextMeter summary{color:inherit}
+.tech>summary{width:fit-content;min-height:28px;padding:5px 0;font-size:12px;font-weight:400;color:var(--muted)}
+.note .tech>summary{margin:auto}
 #contextDetails{position:absolute;bottom:44px;left:0;width:max-content;max-width:min(80vw,320px);padding:10px 12px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--blasto-shadow-raised);z-index:1}
 #log .card{max-width:640px;margin:14px 0;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--blasto-surface)}
 .limited{max-width:560px}
@@ -229,6 +227,7 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
  dialog>form>.actions{margin:0 -16px -16px;padding:12px 16px}
 }
 @media(max-width:639px){
+ .tech>summary{min-height:44px;padding:13px 0}
  .item [data-pin],.icon-btn{min-width:44px}
  .row{flex-wrap:wrap}
  .row>:is(input:not([type=checkbox]),select,label){flex:1 1 140px}
@@ -236,7 +235,7 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
  #composer{position:relative}
  #contextMeter{position:static}
  #contextDetails{right:0;bottom:56px;width:auto;max-width:none}
- #composer .bar select,#composer .bar #modelInfo{flex:1 1 130px}
+ #composer .bar select{flex:1 1 130px}
  .actions>button{flex:1 1 130px}
  .actions>.form-status{flex-basis:100%}
  .stackable{flex-direction:column;align-items:stretch}
@@ -267,7 +266,7 @@ ${navSheet(t)}
 </form>
 <form id="composer" hidden>
 <div id="voiceBar" class="row bar" hidden><button type="button" id="mic">${t("speak")}</button>
-<select id="voiceModel" aria-label="${t("voiceModel")}"></select><small id="voiceInfo"></small>
+<select id="voiceModel" aria-label="${t("voiceModel")}"></select>
 <label id="aloudLabel"><input type="checkbox" id="aloud" checked> ${t("readAloud")}</label></div>
 <div id="attachments" class="row wrap" hidden></div><small id="uploadStatus" role="status"></small>
 <div class="row"><input type="file" id="fileInput" multiple hidden accept="${accept}">
@@ -275,8 +274,8 @@ ${navSheet(t)}
 <textarea rows="2" id="draft" placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
 </div>
 <div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select>
-<select id="speedMode" aria-label="${t("speedMode")}"></select><small id="modelInfo"></small>
-<details id="contextMeter" hidden><summary><span id="contextLabel"></span><i><span id="contextBar"></span></i></summary><div id="contextDetails"></div></details>
+<select id="speedMode" aria-label="${t("speedMode")}"></select>
+<details id="contextMeter"><summary id="contextLabel">${t("details")}</summary><div id="contextDetails"><small id="modelInfo"></small><small id="voiceInfo" hidden></small><div id="contextUsage"></div></div></details>
 <button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false">${t("voiceMode")}</button></div>
 </form>
 </section>
@@ -345,6 +344,7 @@ function applyLanguage(lang){
   appearance.localize()
   $('reply').ariaLabel=t('reply')
   $('thinkingLabel').textContent=t('thinking')
+  $('contextLabel').textContent=t('details')
   $('draft').placeholder=t('message')
   $('attach').ariaLabel=$('attach').title=t('attachFiles')
   drawFiles()
@@ -352,6 +352,8 @@ function applyLanguage(lang){
 }
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+// Technical detail stays reachable, but closed until someone asks for it.
+const tech=text=>text?'<details class="tech"><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
 let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom=''
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
@@ -373,8 +375,10 @@ function modelOptions(){
   return [...state.models.filter(m=>m.allowed&&!configured.some(x=>x.model===m.model)),...configured]
 }
 const pickedModel=()=>modelOptions().find(m=>modelKey(m)===$('model').value)||state.models[0]
-const options=(models,value)=>models.map(m=>'<option value="'+esc(modelKey(m))+'" '+(modelKey(m)===value?'selected':'')+'>'+
-  esc(m.model==='auto'?[m.provider,t('auto'),statusLabel(m)].filter(Boolean).join(' · '):info(m))+'</option>').join('')
+// The composer names each choice. Settings also shows the model ID, family and speed.
+const shortInfo=m=>[m.provider,m.name||m.model,statusLabel(m)].filter(Boolean).join(' · ')
+const options=(models,value,label=info)=>models.map(m=>'<option value="'+esc(modelKey(m))+'" '+(modelKey(m)===value?'selected':'')+'>'+
+  esc(m.model==='auto'?[m.provider,t('auto'),statusLabel(m)].filter(Boolean).join(' · '):label(m))+'</option>').join('')
 function speedOptions(value,modes=state.speed_modes,inherit=t('inheritSpeed')){
   return '<option value="">'+esc(inherit)+'</option>'+modes.map(mode=>
     '<option value="'+esc(mode)+'" '+(mode===value?'selected':'')+'>'+esc(modeLabel(mode))+'</option>').join('')
@@ -582,8 +586,8 @@ async function load(id=current?.id){
   appearance.identify(state)
   sidebar()
   badges(state.unread)
-  $('model').innerHTML=options(modelOptions(),$('model').value||'auto')
-  $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto')
+  $('model').innerHTML=options(modelOptions(),$('model').value||'auto',shortInfo)
+  $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto',shortInfo)
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
 function chatItem(x){
@@ -741,9 +745,10 @@ function select(id){
     if(id)parkedFrom=''
   }
   usageSeen=''
-  $('contextMeter').hidden=true
+  $('contextMeter').open=false
+  drawUsage()
   $('modelBar').hidden=false
-  $('voiceBar').hidden=!voice
+  $('voiceBar').hidden=$('voiceInfo').hidden=!voice
   $('avatar').innerHTML=icons(current)
   $('log').textContent=''
   $('thinking').hidden=true
@@ -797,6 +802,7 @@ function setupChat(){
     const v=version
     const data=step==='token'?{token:value}:{text:value}
     if(step==='model'&&$('setupSpeed').value)data.speed_mode=$('setupSpeed').value
+    $('thinkingLabel').textContent=t(step==='verify'?'checkingConnection':'thinking')
     $('thinking').hidden=false
     try{
       await api('onboarding','POST',{revision,...data})
@@ -831,19 +837,15 @@ $('model').onchange=()=>{
 }
 // The server measures the context. This only shows its numbers.
 function drawUsage(u){
-  $('contextMeter').hidden=!u
+  $('contextUsage').textContent=''
   if(!u)return
   const n=x=>new Intl.NumberFormat(locales[document.documentElement.lang]).format(x)
-  const lines=[u.model,t('contextTokens',{used:n(u.used_tokens),limit:n(u.input_budget)}),
+  const lines=[t('contextUsed',{percent:u.utilization_pct}),t('contextTokens',{used:n(u.used_tokens),limit:n(u.input_budget)}),
     t('contextMemories',{included:n(u.memories_included),total:n(u.memories_total)}),
     t('contextFiles',{included:n(u.files_included),total:n(u.files_total)}),
     t('contextRecent',{count:n(u.recent_messages)}),t('contextSummarized',{count:n(u.summarized_messages)}),
     t('contextModel',{count:n(u.context_window)}),t('contextReply',{count:n(u.reply_budget)})]
-  $('contextMeter').dataset.level=u.level
-  $('contextLabel').textContent=t('contextUsed',{percent:u.utilization_pct})
-  $('contextBar').style.width=u.utilization_pct+'%'
-  $('contextMeter').firstChild.title=lines.join('\n')
-  $('contextDetails').innerHTML=lines.map(x=>'<small>'+esc(x)+'</small>').join('')
+  $('contextUsage').innerHTML=lines.map(x=>'<small>'+esc(x)+'</small>').join('')
 }
 async function refreshUsage(){
   const id=current.id
@@ -962,7 +964,7 @@ function hush(){
 $('voice').onclick=()=>{
   voice=!voice
   hush()
-  $('voiceBar').hidden=!voice
+  $('voiceBar').hidden=$('voiceInfo').hidden=!voice
   $('voice').setAttribute('aria-pressed',voice)
   $('voice').classList.toggle('selected',voice)
 }
@@ -997,18 +999,47 @@ function speak(messages){
     speechSynthesis.speak(utterance)
   }
 }
+// Shows only what the page knows: files on the message, a handoff or a long wait.
+function working(el,thinking,messages){
+  if(!thinking){el.hidden=true;return}
+  const tail=messages.findLast(m=>m.sender_type!=='system'),id=String(tail?.id)
+  if(el.hidden||el.dataset.tail!==id){
+    el.dataset.tail=id
+    el.dataset.since=Date.now()
+  }
+  const text=Date.now()-el.dataset.since>20000?t('stillWorking'):tail?.to?t('askingBot',{name:tail.to}):
+    tail?.sender_type==='user'&&tail.attachments?.length?t('readingFiles'):t('thinking')
+  const label=el.querySelector('.step').lastChild
+  if(label.textContent!==text)label.textContent=text
+  el.hidden=false
+}
+const plainNotes={offline:'noteOffline',badToken:'noteAccess',timedOut:'noteSlow',noReport:'noteNoReply',maxHops:'noteHandoffs',noTask:'noteFailed',http:'noteFailed'}
+const rawError=/^(Blasto Core (failed|error|cancelled|canceled|expired|timeout|timed_out|needs_human|Invalid job)\b|Blasto runtime failed|[{[<]|\w*Error:)|is not valid JSON|^(fetch failed|Failed to fetch|Load failed|NetworkError|Network connection lost)/
+// Rewords known technical notes. Any other text stays as sent, including safety and crisis messages.
+function plainNote(text){
+  for(const [key,plain] of Object.entries(plainNotes))for(const catalog of Object.values(catalogs)){
+    const [start,end]=catalog[key].split(/{{\w+}}/)
+    if(end===undefined?text===start:text.startsWith(start)&&text.endsWith(end))return t(plain)
+  }
+  if(text.startsWith('Vibe sync failed.'))return t('noteVibe')
+  if(/aborted due to timeout/.test(text))return t('noteSlow')
+  return rawError.test(text)?t('noteFailed'):text
+}
 function bubble(m,replies=true){
   const stamp=m.created_at?'<small>'+esc(formatDateTime(m.created_at))+'</small>':''
   if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+attached(m)+stamp+'</div>'
-  if(m.sender_type==='system')return '<div class="note">'+esc(m.text)+stamp+'</div>'
+  if(m.sender_type==='system'){
+    const text=plainNote(m.text)
+    return '<div class="note">'+esc(text)+stamp+(text===m.text?'':tech(m.text))+'</div>'
+  }
   const bot=m.sender_type==='bot'&&state.bots.find(b=>m.bot_id?b.id===m.bot_id:b.name===m.sender)
   const c=bot&&bot.icon.bubble
   const colors=c?' style="'+['light','dark'].map(k=>'--'+k+':'+c[k].background+';--'+k+'-edge:'+c[k].border+';--'+k+'-name:'+c[k].accent).join(';')+'"':''
   const label=m.sender_type==='user'?t('you'):m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
-  const details=[m.schedule_name,m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
+  const details=[m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
   const n=m.reply_count
   return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
-    attached(m)+stamp+(details?'<small>'+esc(details)+'</small>':'')+
+    attached(m)+stamp+(m.schedule_name?'<small>'+esc(m.schedule_name)+'</small>':'')+tech(details)+
     (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
 }
 $('log').onclick=e=>{
@@ -1020,7 +1051,7 @@ function openThread(id){
   closeBrowser()
   const panel=$('panel'),path=thread()
   panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button class="icon-btn" aria-label="'+t('close')+'">✕</button></div><div></div>'+
-    '<div class="thinking" hidden>'+t('thinking')+'</div><form><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
+    '<div class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span></span></div></div><form><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
     '<button class="primary">'+t('respondThread')+'</button></form></div>'
   panel.hidden=false
   const root=panel.firstChild
@@ -1037,7 +1068,7 @@ function openThread(id){
       if(!open())return
       connection()
       viewed(unread,id)
-      busy.hidden=!thinking
+      working(busy,thinking,[parent,...messages])
       send.disabled=thinking
       const key=messages.at(-1)?.id||'empty'
       if(key===seen)return
@@ -1099,7 +1130,7 @@ async function poll(v){
       $('pick').onclick=()=>pickProject(current.id,vibe?.project.id)
       $('createVibe').onclick=()=>createInVibe(current.id,vibe?.project)
     }
-    $('thinking').hidden=!thinking
+    working($('thinking'),thinking,messages)
     $('send').disabled=current.kind==='shared_space'?!current.can_post:thinking
     const tail=messages.at(-1)?.id||'empty'
     const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)

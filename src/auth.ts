@@ -4,7 +4,7 @@ import { translator, type Key } from "./i18n/messages.ts"
 import { api_version } from "./system-context.ts"
 import {
   canWrite, handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
-  sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, validateSession, type SsoConfig,
+  sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, validateSession, type CoreUser, type SsoConfig,
 } from "./core-sso.ts"
 import { principal } from "./sharing.ts"
 import { aiKeyRoute, aiKeySessions } from "./ai-keys.ts"
@@ -177,7 +177,7 @@ function targetsAnotherAccount(req: Request, path: string, db: SyncKvStorage) {
 
 /** Replaces the local owner account while CORE_SSO_URL is set. Returns the request to serve for other Core users. */
 async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env: SsoConfig, lang: Language,
-  read: (name: string) => string, denied: Denied): Promise<Response | Request | undefined> {
+  read: (name: string) => string, denied: Denied, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
   const { origin, pathname: path } = new URL(req.url)
   const t = translator(lang)
   const { method } = req
@@ -212,9 +212,10 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
     authenticated: apiKey || !!user, setup_required: false, sso_enabled: true, sso_login_url: ssoPath + "login",
     ...(user && { user }),
   })
-  if (get && path === "/") return apiKey || session ? page(html(lang), lang) : signInPage(req, db, env)
+  if (get && path === "/") return apiKey || session ? page(html(lang), lang, appCsp) : signInPage(req, db, env)
   if (!apiKey && !session) return denied("unauthorized", 401)
 
+  if (identity && session) identity.user = session
   const installation_owner = apiKey || session?.core_role === "owner"
   if (get && path === "/api/security")
     return ok({ sso_enabled: true, installation_owner, ...user, ...(installation_owner && { apiKey: !!keyHash }) })
@@ -240,6 +241,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   return admitted
 }
 
+const appCsp = "img-src 'self' data: blob: https:"
 const turnstileCsp = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://challenges.cloudflare.com"
 const page = (body: string, language: Language, csp?: string) => new Response(body, {
   headers: {
@@ -248,7 +250,7 @@ const page = (body: string, language: Language, csp?: string) => new Response(bo
   },
 })
 
-export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig & SsoConfig & TurnstileConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | Request | undefined> {
+export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig & SsoConfig & TurnstileConfig = {}, defer?: (task: Promise<unknown>) => void, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
   const t = translator(lang)
@@ -283,7 +285,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   }
   if (env.CORE_SSO_URL) {
     try {
-      return await coreGate(req, db, http, env, lang, read, denied)
+      return await coreGate(req, db, http, env, lang, read, denied, identity)
     } catch (error) {
       if (!(error instanceof SsoError)) throw error
       return get && (path === "/" || path === ssoPath + "login") ? signInPage(req, db, env, error) : fail(t(error.key), error.status)
@@ -373,7 +375,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   if (get && path === "/") {
     const language = authorized ? lang : requestLanguage(req, db, true)
     const siteKey = turnstileSiteKey(env)
-    return page(authorized ? html(language) : loginPage(!owner, !!github, language, siteKey), language, siteKey ? turnstileCsp : undefined)
+    return page(authorized ? html(language) : loginPage(!owner, !!github, language, siteKey), language, siteKey ? turnstileCsp : authorized ? appCsp : undefined)
   }
   if (get && path === "/api/auth/session")
     return ok({ authenticated: !!authorized, setup_required: !owner, sso_enabled: false, sso_login_url: null })

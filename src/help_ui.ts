@@ -9,7 +9,7 @@ export const helpDialog = String.raw`
 #helpHistory button{color:var(--accent);font-size:13px;border-radius:18px;margin:6px 5px 0 0}
 #help summary{color:var(--accent);font-weight:600}
 #help article{margin-top:12px}
-@media(max-width:520px){#helpOpen span{display:none}header{overflow-x:auto}}
+@media(max-width:520px){#helpOpen span{display:none}}
 </style>
 <dialog id="help" class="wide" aria-labelledby="helpTitle"></dialog>`
 

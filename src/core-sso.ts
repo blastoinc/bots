@@ -17,6 +17,7 @@ export interface CoreUser {
   email: string | null
   core_role: string | null
   role: string | null
+  product_scopes?: string[]
   permissions: string[]
 }
 interface Session extends CoreUser {
@@ -124,6 +125,8 @@ async function introspect(env: SsoConfig, http: typeof fetch, token: string) {
   const user: CoreUser = {
     sub, username: text(data.username), email: text(data.email),
     core_role: text(data.core_role), role: text(data.app_role),
+    product_scopes: data.product_scopes == null ? undefined :
+      Array.isArray(data.product_scopes) ? data.product_scopes.filter(p => typeof p === "string") : [],
     permissions: Array.isArray(data.permissions) ? data.permissions.filter(p => typeof p === "string") : [],
   }
   return { user, sid: text(data.sid), exp: typeof data.exp === "number" ? data.exp * 1000 : 0 }

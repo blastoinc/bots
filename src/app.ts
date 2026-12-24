@@ -73,6 +73,14 @@ const capabilities = {
 const metadata = { ok: true, api_version: API_VERSION, capabilities }
 
 export interface Config extends VcsConfig, StorageEnv, EmailConfig, SsoConfig, TurnstileConfig {
+  COMMAND_CENTER_PUBLIC_URL?: string
+  COMMAND_CENTER_URL?: string
+  CORE_PUBLIC_URL?: string
+  VIBE_PUBLIC_URL?: string
+  PULSE_PUBLIC_URL?: string
+  PULSE_URL?: string
+  BOTS_PUBLIC_URL?: string
+  PUBLIC_URL?: string
   CORE_URL?: string
   CORE_API_TOKEN?: string
   VIBE_URL?: string

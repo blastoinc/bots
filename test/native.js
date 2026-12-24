@@ -205,3 +205,35 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
   status = "offline"
   assert.equal((await request(origin)).status, 402)
 })
+
+test("switcher requires authentication, uses signed products and Core scopes, and preserves suspension", async () => {
+  const { digest } = await import("../src/auth.ts")
+  const db = memory()
+  const key = "sso_session:" + await digest("session")
+  db.put(key, { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: 0 })
+  db.put("apiKey", await digest("paired"))
+  let suspended = false
+  const config = { ...env, PUBLIC_URL: "https://bots.test", ADMIN_PUBLIC_URL: "https://admin.test",
+    VIBE_URL: "https://vibe.test", CORE_SSO_URL: "https://core.test",
+    CORE: { fetch: async () => Response.json({ active: true, sub: "alice", app_role: "reader",
+      permissions: ["admin:read"], product_scopes: ["bots", "vibe"] }) },
+    ADMIN: { fetch: async () => suspended ? checkin("suspended_unpaid") : Response.json({
+      ok: true, ...manifest({ entitlements: { products: ["bots", "core"] } }), entitlements: { products: ["*"] },
+    }) } }
+  const service = runtime({ fetch: async () => Response.json({}) }, db, config, async () => {})
+  const get = (token, path = "/api/app-switcher") => service.fetch(new Request("https://bots.test" + path,
+    { headers: token ? { Authorization: "Bearer " + token } : {} }))
+  assert.equal((await get()).status, 401)
+  assert.equal((await get(null, "/repo-icons/bots.svg")).status, 401)
+  const response = await get("session")
+  assert.match(response.headers.get("cache-control"), /no-store/)
+  const { switcher } = await response.json()
+  assert.deepEqual(switcher.entitled_apps.map(a => a.id), ["bots", "admin"])
+  assert.equal((await get("session", "/api/state/unread")).headers.get("X-Blasto-Switcher-Revision"), String(switcher.revision))
+  assert.match((await get("session", "/")).headers.get("Content-Security-Policy"), /img-src 'self'/)
+  assert.deepEqual((await (await get("paired")).json()).switcher.entitled_apps.map(a => a.id), ["core", "bots"])
+  suspended = true
+  const locked = await get("session")
+  assert.equal(locked.status, 402)
+  assert.equal((await locked.json()).code, "LICENSE_SUSPENDED")
+})

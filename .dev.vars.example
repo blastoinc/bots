@@ -58,3 +58,11 @@ CORE_API_TOKEN="replace-with-your-blasto-core-token"
 # Optional push relay, see README.
 # PUSH_WEBHOOK_URL="https://your-push-relay.example.com/send"
 # PUSH_WEBHOOK_TOKEN="replace-with-your-relay-token"
+
+# Optional app switcher origins. Leave unconfigured destinations unset.
+# COMMAND_CENTER_PUBLIC_URL=""
+# CORE_PUBLIC_URL=""
+# VIBE_PUBLIC_URL=""
+# PULSE_PUBLIC_URL=""
+# BOTS_PUBLIC_URL=""
+# ADMIN_PUBLIC_URL=""

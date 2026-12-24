@@ -5,6 +5,7 @@
   // Optional after running npx wrangler email sending enable blasto.dev and verifying DNS
   // "send_email": [{ "name": "EMAIL" }],
   "main": "src/index.ts",
+  "rules": [{ "type": "Text", "globs": ["**/*.svg"], "fallthrough": true }],
   // Configure the owner in the GUI immediately after deployment. CORE_URL and CORE_API_TOKEN pin the backend together.
   // Optional Workers AI phrasing for Setup. Leave commented to use built-in prompts.
   // "ai": { "binding": "AI" },

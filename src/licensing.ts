@@ -165,7 +165,9 @@ export class Licensing {
 }
 
 // Installation authorization is independent of workspace v1 activation and status.
-interface Manifest {
+export interface Manifest {
+  instance_urls?: Record<string, string>
+  tenant?: { instance_urls?: Record<string, string> }
   issuedAt: string
   nextCheckInAt: string
   expires_at: string | null
@@ -202,7 +204,7 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
 
 export class Installation {
   renewUrl?: string
-  private pending?: Promise<boolean>
+  private pending?: Promise<Manifest | false>
   constructor(private db: SyncKvStorage, private env: LicenseConfig) {}
 
   get admin() {
@@ -211,11 +213,13 @@ export class Installation {
     return url.origin
   }
 
-  allowed() {
-    return this.pending ??= this.check().catch(() => false).finally(() => { this.pending = undefined })
+  async allowed() { return !!await this.authorize() }
+
+  authorize() {
+    return this.pending ??= this.check().catch(() => false as const).finally(() => { this.pending = undefined })
   }
 
-  private async check() {
+  private async check(): Promise<Manifest | false> {
     this.renewUrl = undefined
     const key = this.env.BLASTO_LICENSE_KEY?.trim() || this.db.get<string>("license/key")
     const pub = this.env.LICENSE_ED25519_PUBLIC_KEY
@@ -258,6 +262,6 @@ export class Installation {
     const now = Date.now()
     if (response?.status === 402 || accessState(m, now) === "suspended_unpaid") return false
     if (response?.status === 200) this.db.put(cache, { token, at: now, hash, admin })
-    return true
+    return m
   }
 }

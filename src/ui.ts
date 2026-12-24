@@ -1,3 +1,4 @@
+import { switcherHeader, switcherScript, switcherStyle } from "./app-switcher-ui.ts"
 import { schedulesScript } from "./schedules_ui.ts"
 import { aiKeysScript } from "./ai_keys_ui.ts"
 import { trustDialog, trustScript } from "./trust_ui.ts"
@@ -34,10 +35,9 @@ export function html(lang: Language = "en") {
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui;overflow-wrap:anywhere}
 header,.row,main,form,.stack{display:flex;gap:10px}
 header,.row{align-items:center}
-header{height:65px;padding:0 20px;border-bottom:1px solid var(--line)}
 header,nav,aside,dialog,.bubble,button,input,textarea,select{background:var(--card);color:inherit}
 strong,h2{font-size:18px;margin:0 auto 0 0}
-main{height:calc(100dvh - 65px);gap:0}
+main{height:calc(100dvh - 48px);gap:0}
 nav,aside{padding:18px;width:235px;overflow:auto;border-right:1px solid var(--line)}
 aside{width:min(360px,36%);border-left:1px solid var(--line)}
 .stack,form{flex-direction:column}
@@ -135,14 +135,15 @@ dialog::backdrop{background:#14110d88}
 .low .diskBar div{background:var(--bad)}
 .badge.warn{color:var(--bad)}
 @media(max-width:760px){
-header{gap:5px;font-size:12px}header strong{display:none}#language,header button{padding:6px}
+header{gap:5px;font-size:12px}#language,header button{padding:6px}
 #browser{width:96vw}
 #menu{display:block!important}
-nav,aside{position:fixed;inset:65px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
+nav,aside{position:fixed;inset:48px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
 nav{left:0;right:auto;display:none}nav.open{display:block}
 section,header{padding:12px}button{padding:8px}}
+${switcherStyle}
 </style>
-<header><button id="menu" aria-label="${t("menu")}">☰</button><strong>Blasto <span style="color:var(--accent)">Bots</span></strong><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></header>
+<header>${switcherHeader}<button id="menu" aria-label="${t("menu")}">☰</button><div class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></div></header>
 <main>
 <nav id="nav"></nav>
 <section class="stack">
@@ -315,6 +316,7 @@ window.onunhandledrejection=e=>{
   errorTimer=setTimeout(()=>out.textContent='',5000)
 }
 $('logout').onclick=async()=>{
+  appSwitch.clear()
   const {logout_url}=await api('logout','POST')
   helpCenter.identify(null)
   location.replace(logout_url||'/')
@@ -324,9 +326,10 @@ async function api(path,method='GET',data){
   const upload=data instanceof FormData
   const headers={...(!upload&&{'Content-Type':'application/json'}),'Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:upload?data:JSON.stringify(data)})
-  if(res.status===402)location.replace('/')
+  if(res.status===402){appSwitch.clear();location.replace('/')}
+  if(path==='state/unread'&&res.ok)appSwitch.revision(res.headers.get('X-Blasto-Switcher-Revision'))
   const result=await res.json()
-  if(res.status===401&&!result.code)location.replace('/')
+  if(res.status===401&&!result.code){appSwitch.clear();location.replace('/')}
   if(res.status===409&&result.code==='approval_required'&&result.approval?.status==='pending'&&
      method==='POST'&&!data?.dry_run&&!data?.approval_id&&!path.startsWith('trust/')){
     if(await guardrails.confirmAction(result.approval))return api(path,method,{...data,approval_id:result.approval.id})
@@ -452,6 +455,7 @@ async function load(id=current?.id){
   }
   helpCenter.identify(state)
   applyLanguage(state.settings.locale)
+  appSwitch.identify(state)
   sidebar()
   badges(state.unread)
   $('model').innerHTML=options(modelOptions(),$('model').value||'auto')
@@ -1900,6 +1904,7 @@ const {openRemote,openVault}=(()=>{
 ${remoteScript}
 return {openRemote,openVault}
 })()
+${switcherScript}
 ${helpScript}
 ${aiKeysScript}
 ${schedulesScript}

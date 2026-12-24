@@ -39,7 +39,7 @@ strong,h2{font-family:var(--blasto-font-heading);font-size:18px;margin:0 auto 0 
 h3{font-family:var(--blasto-font-heading);font-size:16px;margin:0}
 hr{width:100%;border:0;border-top:1px solid var(--line)}
 main{height:var(--main-h);gap:0}
-nav,aside{padding:18px;width:250px;overflow:auto;background:var(--blasto-surface-glass);border-right:1px solid var(--line)}
+#nav,aside{padding:18px;width:250px;overflow:auto;background:var(--blasto-surface-glass);border-right:1px solid var(--line)}
 aside{width:min(360px,36%);border-right:0;border-left:1px solid var(--line)}
 .stack,form{flex-direction:column}
 form>*,.stack>*{min-width:0}

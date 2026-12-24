@@ -13,7 +13,7 @@ const apps = [
 export const switcherStyle = String.raw`
 :root{--blasto-topbar-h:56px}
 .blasto-topbar{min-height:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px))}
-.blasto-topbar-nav{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1 1 auto;min-width:0}
+.blasto-topbar-nav{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1 1 auto;min-width:0;width:auto;padding:0;overflow:visible;background:none;border:0}
 .blasto-topbar #logout{margin-left:auto;flex:none}
 .headerActions,.blasto-topbar-nav{display:flex;align-items:center;gap:8px}
 .headerActions>button,.headerActions>select,.blasto-topbar-nav>button,.blasto-topbar-nav>select{width:auto;min-height:40px;padding:0 12px;font-size:14px}
@@ -132,12 +132,11 @@ const appSwitch=(()=>{
     button.setAttribute('aria-expanded','false')
     menu.hidden=true
     menu.setAttribute('aria-label',text('switcher_menu_label'))
-    if(!doc.getElementById('appJump')){
-      host.insertAdjacentHTML('beforeend','<dialog id="appJump" role="dialog" aria-modal="true" aria-label="'+escape(text('switcher_sheet_title'))+'"><label>'+
+    doc.getElementById('appJump')?.remove()
+    host.insertAdjacentHTML('beforeend','<dialog id="appJump" role="dialog" aria-modal="true" aria-label="'+escape(text('switcher_sheet_title'))+'"><label>'+
       '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="6" cy="6" r="5"/><path d="M10 10l5 5"/></svg>'+
       '<input id="appQuery" role="combobox" aria-controls="appOptions" aria-expanded="true" autocomplete="off" aria-autocomplete="list" aria-label="'+escape(text('switcher_search_placeholder'))+'" placeholder="'+escape(text('switcher_search_placeholder'))+'"><kbd aria-hidden="true">Esc</kbd></label>'+
       '<div id="appOptions" role="listbox" aria-label="'+escape(text('switcher_menu_label'))+'"></div><span id="appCount" class="appAnnouncement" aria-live="polite"></span></dialog>')
-    }
     const dialog=doc.getElementById('appJump'),query=doc.getElementById('appQuery'),options=doc.getElementById('appOptions')
     let previous,index=0,matches=[]
     function close(){

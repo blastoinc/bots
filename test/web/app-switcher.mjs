@@ -107,6 +107,36 @@ test("menu follows server order, wraps, restores focus and activates same or new
   assert.equal(document.activeElement, button)
 })
 
+test("language change recreates the quick-jump dialog with the active labels", async t => {
+  const catalogs = {
+    en: JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/en.json"), "utf8")),
+    es: JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/es.json"), "utf8")),
+  }
+  let lang = "en"
+  const { window } = new JSDOM('<html lang="en"><body>' + switcherHeader("en") + "</body>",
+    { url: "https://bots.test/", runScripts: "outside-only", pretendToBeVisual: true })
+  t.after(() => window.close())
+  const { document } = window
+  window.HTMLDialogElement.prototype.showModal = function() { this.open = true }
+  window.HTMLDialogElement.prototype.close = function() { this.open = false }
+  const $ = id => document.getElementById(id)
+  const controller = window.Function("$", "t", "esc", "api", "location", "document", switcherScript("en") + "\nreturn appSwitch")(
+    $, key => catalogs[lang][key], String, async () => ({ switcher: { current_app: "bots", entitled_apps: apps, revision: 1 } }),
+    { hostname: "bots.test", assign() {} }, document)
+  controller.identify({ workspace_id: "space", user_id: "user" })
+  await tick()
+  await tick()
+  assert.equal($("appJump").getAttribute("aria-label"), catalogs.en.switcher_sheet_title)
+  assert.equal($("appQuery").placeholder, catalogs.en.switcher_search_placeholder)
+  lang = "es"
+  document.documentElement.lang = "es"
+  controller.identify({ workspace_id: "space", user_id: "user" })
+  assert.equal($("appJump").getAttribute("aria-label"), catalogs.es.switcher_sheet_title)
+  assert.equal($("appQuery").placeholder, catalogs.es.switcher_search_placeholder)
+  assert.equal($("appQuery").getAttribute("aria-label"), catalogs.es.switcher_search_placeholder)
+  assert.equal($("appOptions").getAttribute("aria-label"), catalogs.es.switcher_menu_label)
+})
+
 test("localized modal filters locally, traps focus, wraps and restores prior focus", async t => {
   const { $, document, key, visits } = await setup(t, { lang: "es" })
   $("other").focus()

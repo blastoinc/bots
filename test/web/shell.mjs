@@ -228,6 +228,11 @@ test("every Bots page uses the unified top bar, switcher and signed-in Sign out"
     assert.match(button.textContent, /▾/, name)
     assert.ok(header.querySelector(".blasto-topbar-nav"), name)
     if (signedIn) {
+      assert.match(page, /#nav,aside\{/)
+      assert.doesNotMatch(page, /(?:^|[,{;\s])nav,aside\{/)
+      assert.match(page, /\.blasto-topbar-nav\{[^}]*padding:0/)
+    }
+    if (signedIn) {
       assert.equal($("logout").textContent, en.logout, name)
       assert.equal(header.lastElementChild, $("logout"), name)
     } else assert.equal($("logout"), null, name)

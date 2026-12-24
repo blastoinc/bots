@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts"
 // The one place that decides what a bot sees. Chat, voice, handoffs, previews and the context
 // endpoint all build their prompt here, so clients only display the resulting usage.
 import type { Entry } from "./system-context.ts"
@@ -74,9 +75,7 @@ const windows: [RegExp, number][] = [
 export function contextLimits(info: ModelWindow) {
   const stated = [info.context_window, info.max_context_tokens].find(n => Number.isSafeInteger(n) && n! > 0)
   const context_window = stated ?? windows.find(([match]) => match.test(info.model))?.[1] ?? DEFAULT_WINDOW
-  const reserve = Math.min(16_384, Math.max(4096, Math.floor(context_window * 0.2)))
-  // A tiny stated window still needs room for the question.
-  const reply_budget = Math.min(reserve, Math.floor(context_window / 2))
+  const reply_budget = Number(invoke("budget", JSON.stringify([context_window])))
   return { context_window, reply_budget, input_budget: context_window - reply_budget }
 }
 
@@ -381,7 +380,7 @@ export function buildContext(input: ContextInput) {
   const utilization_pct = Math.min(100, Math.round((used_tokens / limits.input_budget) * 100))
   const context_usage: ContextUsage = {
     model: model.model, ...limits, used_tokens, utilization_pct,
-    level: utilization_pct >= 85 ? "high" : utilization_pct >= 60 ? "medium" : "low",
+    level: invoke("usage", JSON.stringify([utilization_pct])) as ContextUsage["level"],
     sections,
     memories_included: memories.included, memories_total: memories.total,
     files_included: chosen.included.size, files_total: files.length,

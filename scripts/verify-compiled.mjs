@@ -42,6 +42,10 @@ function verifyWorkerBundle() {
     assert.equal(status, 0, "Wrangler dry run failed.")
     const files = readdirSync(out, { recursive: true }).filter(name => statSync(join(out, name)).isFile())
     assert(files.includes("index.js") && statSync(join(out, "index.js")).size, "The bundled Worker index.js is missing.")
+    const wasm = files.find(name => name.endsWith("program.wasm"))
+    assert(wasm, "The compiled Blasto module is missing.")
+    assert.deepEqual(readFileSync(join(out, wasm)), readFileSync("generated/blasto/program.wasm"),
+      "The Worker must ship the Blasto release module.")
     for (const name of files) {
       assert(!/\.([cm]?ts|tsx|map)$/i.test(name), `The Worker bundle contains ${name}.`)
       assert(!readFileSync(join(out, name)).includes("sourceMappingURL"), `${name} references a source map.`)

@@ -7,7 +7,9 @@
     "deploy": "wrangler deploy --minify",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.js\" \"test/*.mjs\"",
-    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs"
+    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs",
+    "build:blasto": "node scripts/build-blasto.mjs",
+    "test:blasto": "node scripts/build-blasto.mjs --test-only"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",

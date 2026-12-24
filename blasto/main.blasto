@@ -1,0 +1,60 @@
+import { requestRoute, workspaceRoute } from "./routes.blasto";
+import { fleetStatus } from "./health.blasto";
+import { replyBudget, usageLevel } from "./context.blasto";
+
+function main(op: string, input: string): void {
+    if (op === "request") {
+        console.log(requestRoute(input));
+    } else if (op === "workspace") {
+        console.log(workspaceRoute(input));
+    } else if (op === "fleet") {
+        const states: string[] = JSON.parse(input);
+        console.log(fleetStatus(states));
+    } else if (op === "budget") {
+        const size: u64[] = JSON.parse(input);
+        console.log(replyBudget(size[0]));
+    } else if (op === "usage") {
+        const percent: u64[] = JSON.parse(input);
+        console.log(usageLevel(percent[0]));
+    } else {
+        fail("Invalid operation");
+    }
+}
+
+test(requestRoute("GET /healthz") === "probe");
+test(requestRoute("HEAD /healthz") === "app");
+test(requestRoute("GET /healthz/") === "app");
+test(requestRoute("GET /") === "home");
+test(requestRoute("GET /api/app-switcher") === "switcher");
+test(requestRoute("GET /api/state/unread") === "unread");
+test(workspaceRoute("/api/health") === "discovery");
+test(workspaceRoute("/api/health/status") === "resilience");
+test(workspaceRoute("/api/storage/objects/a") === "resilience");
+test(workspaceRoute("/api/storage/statuses") === "other");
+test(workspaceRoute("/api/context/system/sync") === "planning");
+test(workspaceRoute("/api/worksheets") === "planning");
+test(workspaceRoute("/api/notifications/email/preferences") === "setup");
+test(workspaceRoute("/api/waitlist/approve") === "waitlist");
+test(workspaceRoute("/api/vcs/repos") === "vcs");
+test(workspaceRoute("/api/trust") === "other");
+test(workspaceRoute("/api/attachments/policy") === "attachments");
+test(workspaceRoute("/api/attachments%2Fpolicy") === "other");
+
+test(replyBudget(1) === 0);
+test(replyBudget(8191) === 4095);
+test(replyBudget(8192) === 4096);
+test(replyBudget(20479) === 4096);
+test(replyBudget(32004) === 6400);
+test(replyBudget(81919) === 16383);
+test(replyBudget(200000) === 16384);
+test(usageLevel(59) === "low");
+test(usageLevel(60) === "medium");
+test(usageLevel(84) === "medium");
+test(usageLevel(85) === "high");
+
+test(fleetStatus(["healthy"]) === "healthy");
+test(fleetStatus(["healthy", "recovering"]) === "recovering");
+test(fleetStatus(["recovering", "offline"]) === "offline");
+test(fleetStatus(["offline", "unhealthy"]) === "unhealthy");
+test(fleetStatus(["unhealthy", "degraded"]) === "degraded");
+test(fleetStatus(["unknown"]) === "offline");

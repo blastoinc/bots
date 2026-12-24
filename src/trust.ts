@@ -45,7 +45,7 @@ export async function discover(s: Settings) {
     if (raw.ok === false || (remote.capabilities?.trust_guardrails && !features)) throw new TrustError(502, "unavailable")
     return features
   } catch (e) {
-    if (e instanceof CoreError && [404, 405, 501].includes(e.status)) return
+    if (e instanceof CoreError && !e.safetyCode && [404, 405, 501].includes(e.status)) return
     throw e instanceof CoreError ? e : new TrustError(502, "unavailable")
   }
 }
@@ -60,19 +60,31 @@ export function riskTier(action: string, requested?: Risk): Risk {
   return writes.has(action) ? "write_reversible" : "high_risk"
 }
 
-function trustKey(code: string): Key {
+function trustMessage(code: string, details: Raw, lang: Language): string {
+  if (code === "safety_blocked" && details.category === "S4" &&
+      typeof details.safe_response === "string" && details.safe_response.trim())
+    return details.safe_response
   const key = "trust_" + code
-  return Object.hasOwn(en, key) ? key as Key : "trust_unavailable"
+  return catalogs[lang][Object.hasOwn(en, key) ? key as Key : "trust_unavailable"]
 }
 
 class TrustError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details: Raw = {}) {
-    super(en[trustKey(code)])
+    super(trustMessage(code, details, "en"))
   }
+}
+
+// Core Safety can respond before Core adds a version or evaluates a trust decision.
+export function safetyFailure(e: unknown) {
+  if (!(e instanceof CoreError) || !e.safetyCode || !object(e.body)) return
+  const { category, safe_response } = e.body
+  return new TrustError(e.status, e.safetyCode, { category, safe_response })
 }
 
 export function trustFailure(e: unknown) {
   if (e instanceof TrustError) return e
+  const safety = safetyFailure(e)
+  if (safety) return safety
   if (e instanceof CoreError && object(e.body) && e.body.api_version === "v1" && typeof e.body.code === "string")
     return new TrustError(e.status, e.body.code, e.body)
 }
@@ -90,7 +102,7 @@ function clean(value: unknown, ...tokens: string[]) {
 
 export function trustResponse(e: TrustError, lang: Language, token: string, browser = false) {
   const { approval, alerts, headroom, frozen, metric, mfa } = e.details
-  const message = catalogs[lang][trustKey(e.code)]
+  const message = trustMessage(e.code, e.details, lang)
   return Response.json(clean({
     ok: false, api_version: browser ? API_VERSION : "v1", code: e.code,
     error: browser ? { code: e.code, message } : message, approval, alerts, headroom, frozen, metric, mfa,

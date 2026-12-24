@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 10,
+  "revision": 11,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -107,6 +107,11 @@
     {
       "id": "core-scheduled-tasks",
       "rule": "Follow spec/schedules.blasto.json. Only Blasto Core schedules and dispatches tasks. Always delegate the authenticated user on schedule and scheduled job requests, including the installation owner. Require owner, workspace, bot and source checks. Use the existing authorized alarm queue for result reads and workspace-scoped run IDs to prevent duplicate chat messages.",
+      "severity": "must"
+    },
+    {
+      "id": "core-service-binding",
+      "rule": "Send Blasto Core API requests through the CORE service binding when present. Build the absolute URL from the configured Core URL and preserve the method, headers, workspace identity, project, query, body, timeout and redirect policy. Use public fetch only when CORE is absent. Never retry a failed binding call over the public URL. Keep the binding out of stored settings and client responses.",
       "severity": "must"
     },
     {
@@ -2571,7 +2576,7 @@
         {"method": "POST", "path": "/api/trust/leases/verify"},
         {"method": "POST", "path": "/api/trust/leases/{id}/revoke"}
       ],
-      "fallback_behavior": "Read GET /api/capabilities on outer version 2026-12-22. Use only advertised v1 flags at /api/trust (risk_tiers, approvals, hard_caps, audit, undo, scoped_leases, secret_redaction, kill_switch, dry_run, circuit_breakers). Preserve legacy behavior without the block. Disable missing controls. Never fall back to unguarded execution on denial or transport failure. Use jobs:submit for chat and connector:invoke for custom connector tasks."
+      "fallback_behavior": "Read GET /api/capabilities on outer version 2026-12-22. Use only advertised v1 flags at /api/trust (risk_tiers, approvals, hard_caps, audit, undo, scoped_leases, secret_redaction, kill_switch, dry_run, circuit_breakers). Preserve legacy behavior without the block. Disable missing controls. Never fall back to unguarded execution on denial or transport failure. For safety_blocked and safety_attestation_required, preserve the Core Safety code and HTTP status even when api_version is absent. Return a localized message in the existing error envelope. Other trust errors still require a v1 response. Use jobs:submit for chat and connector:invoke for custom connector tasks."
     },
     {
       "service": "core",

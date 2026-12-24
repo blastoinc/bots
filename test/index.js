@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
-const { App } = await import("../src/app.ts")
+const { App, API_VERSION } = await import("../src/app.ts")
 const { parseDirectives, recipients, payload } = await import("../src/team.ts")
 const { starters } = await import("../src/seed.ts")
 const { answer } = await import("../src/core-connection.ts")
@@ -138,6 +138,68 @@ test("Core environment overrides prefer current names and fall back per field", 
     await api("settings", "PUT", { max_hops: 2 })
     assert.equal(db.get("team").settings.core_token, "")
   }
+})
+
+test("CORE serves owner and tenant requests with the workspace URL and credentials", async t => {
+  const publicFetch = t.mock.method(globalThis, "fetch", async () => { throw Error("Unexpected public fetch") })
+  const requests = []
+  const CORE = {
+    async fetch(request) {
+      requests.push(request)
+      if (new URL(request.url).pathname.endsWith("/api/capabilities"))
+        return Response.json({ api_version: API_VERSION, capabilities: {
+          trust_guardrails: { api_version: "v1", base: "/api/trust", approvals: true },
+        } })
+      return Response.json({ ok: true, api_version: "v1", approvals: [] })
+    },
+  }
+  const { api, db, client } = setup({ ...env, CORE })
+  assert.ok((await api("core/test")).ok)
+  assert.equal(requests[0].url, env.CORE_URL + "/api/state")
+  assert.equal(requests[0].headers.get("Authorization"), "Bearer " + env.CORE_API_TOKEN)
+  assert.equal(requests[0].headers.has("X-Blasto-User-Id"), false)
+
+  const tenant = client("ada")
+  const settings = { core_url: "https://tenant.test/core/", core_token: "tenant-token", core_project: "work" }
+  db.put("tenant/ada/default/team", { ...starters(), settings })
+  await tenant("trust/approvals?status=pending")
+  await tenant("trust/approvals/a/deny", "POST", { reason: "Duplicate" })
+  assert.deepEqual(requests.slice(1).map(r => [r.method, r.url]), [
+    ["GET", "https://tenant.test/core/api/capabilities?project=work"],
+    ["GET", "https://tenant.test/core/api/trust/approvals?project=work&status=pending"],
+    ["GET", "https://tenant.test/core/api/capabilities?project=work"],
+    ["POST", "https://tenant.test/core/api/trust/approvals/a/deny?project=work"],
+  ])
+  for (const request of requests.slice(1)) {
+    assert.equal(request.headers.get("Authorization"), "Bearer tenant-token")
+    assert.equal(request.headers.get("X-Blasto-User-Id"), "ada")
+    assert.equal(request.headers.get("Content-Type"), "application/json")
+    assert.equal(request.redirect, "manual")
+  }
+  assert.equal(requests[1].headers.get("X-Blasto-Surface"), "bots")
+  assert.equal(requests[4].headers.get("X-Blasto-Surface"), "web")
+  assert.deepEqual(await requests[4].json(), { reason: "Duplicate", surface: "web" })
+  assert.equal("core_binding" in (await tenant("state")).settings, false)
+  await tenant("settings", "PUT", { max_hops: 2 })
+  assert.equal("core_binding" in db.get("tenant/ada/default/team").settings, false)
+  assert.equal(publicFetch.mock.callCount(), 0)
+})
+
+test("CORE failures never retry on the public URL", async t => {
+  const publicFetch = t.mock.method(globalThis, "fetch", async () => Response.json({}))
+  let blocked = true
+  const CORE = { async fetch() {
+    if (blocked) return Response.json({ code: "safety_attestation_required" }, { status: 403 })
+    throw Error("offline")
+  } }
+  const request = setup({ ...env, CORE }).client("default")
+  for (const path of ["trust/approvals", "schedules", "remote-sessions"]) {
+    const result = await request(path, "GET", undefined, 403)
+    assert.equal(result.code, "safety_attestation_required")
+  }
+  blocked = false
+  assert.equal((await request("trust/approvals", "GET", undefined, 502)).code, "unavailable")
+  assert.equal(publicFetch.mock.callCount(), 0)
 })
 
 test("a URL override cannot redirect a saved token to a different Core", async () => {

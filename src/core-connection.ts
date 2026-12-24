@@ -14,8 +14,9 @@ export const defaults = {
 }
 type VibeSettings = "vibe_url" | "vibe_token"
 export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof defaults, VibeSettings>> & {
-  // Core user for a tenant workspace. Derived per request, never saved.
+  // Resolved at runtime, never saved or returned to clients.
   core_user_id?: string
+  core_binding?: Fetcher
 }
 
 export interface Result {
@@ -35,6 +36,16 @@ export class CoreError extends Error {
   ) {
     super(message)
   }
+
+  get safetyCode() {
+    const code = (this.body as { code?: unknown } | null)?.code
+    if (code === "safety_blocked" || code === "safety_attestation_required") return code
+  }
+}
+
+export function fetchWithBinding(binding: Fetcher | undefined, url: URL | string, init: RequestInit<RequestInitCfProperties>) {
+  // A failed binding call may already have reached Core. Never replay it over the public URL.
+  return binding ? binding.fetch(new Request(url.toString(), init)) : fetch(url, init)
 }
 
 export async function callCore<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
@@ -50,7 +61,7 @@ export async function coreRequest(s: Settings, path: string, body: unknown, time
   url.pathname = url.pathname.replace(/\/$/, "") + path
   if (s.core_project) url.searchParams.set("project", s.core_project)
   if (query) for (const [key, value] of query) url.searchParams.set(key, value)
-  const res = await fetch(url, {
+  const res = await fetchWithBinding(s.core_binding, url, {
     method,
     redirect: "manual",
     headers: { Authorization: "Bearer " + s.core_token, "Content-Type": "application/json",

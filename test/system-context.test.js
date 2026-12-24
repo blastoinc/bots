@@ -136,6 +136,17 @@ test("manual sync contacts only configured peers and preserves concurrent edits"
   assert.equal(result.entries.length, 2)
 })
 
+test("context sync uses the CORE binding only for the Core peer", async t => {
+  const reply = () => Response.json({ ok: true, entries: [] })
+  const publicFetch = t.mock.method(globalThis, "fetch", reply)
+  const CORE = { fetch: t.mock.fn(reply) }
+  const { api } = setup({ CORE })
+  await api(path + "/settings", "PUT", { core_url: "https://core.test", vibe_url: "https://vibe.test" })
+  assert.deepEqual((await api(path + "/sync", "POST", {})).failed_peers, [])
+  assert.deepEqual(CORE.fetch.mock.calls.map(c => c.arguments[0].url), ["https://core.test/api/context/system/sync"])
+  assert.deepEqual(publicFetch.mock.calls.map(c => c.arguments[0]), ["https://vibe.test/api/context/system/sync"])
+})
+
 test("prompt prioritizes pins, excludes archives, and extraction recognizes explicit statements", () => {
   const items = extractAutoLearnedEntries("I prefer tea. Always use UTC. My background is design. My goal is shipping. Remember that we ship Friday.", "msg")
   assert.deepEqual(items.map(x => x.category), ["preference", "convention", "background", "goal", "project_learning"])

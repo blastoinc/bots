@@ -1,4 +1,5 @@
 import { MEMORY_TOKENS, selectMemories } from "./context-budget.ts"
+import { fetchWithBinding } from "./core-connection.ts"
 
 export const api_version = "2026-12-22"
 export const capabilities = ["system_context", "worksheets", "structured_questions"]
@@ -110,14 +111,14 @@ export function extractAutoLearnedEntries(userMessage: string, sourceRef: string
 }
 
 // A peer revision belongs to that peer. Exchange complete snapshots, including tombstones.
-export async function syncWithPeers(s: Context) {
+export async function syncWithPeers(s: Context, coreBinding?: Fetcher) {
   const entries: Entry[] = []
   const failed: string[] = []
   for (const key of ["core_url", "vibe_url"] as const) {
     const url = s.peers[key]
     if (!url) continue
     try {
-      const response = await fetch(url + "/api/context/system/sync", {
+      const response = await fetchWithBinding(key === "core_url" ? coreBinding : undefined, url + "/api/context/system/sync", {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_service: "bots", revision: s.revision, entries: s.entries }),
@@ -151,7 +152,8 @@ function merge(s: Context, incoming: Entry) {
   storeEntry(s, next, old)
 }
 
-export async function contextRoute(db: SyncKvStorage, method: string, id: string, params: URLSearchParams, d: Record<string, any>) {
+export async function contextRoute(db: SyncKvStorage, method: string, id: string, params: URLSearchParams,
+                                   d: Record<string, any>, coreBinding?: Fetcher) {
   let s = context(db)
   if (!id && method === "GET") {
     const category = params.get("category"), q = normalize(params.get("q") || "")
@@ -190,7 +192,7 @@ export async function contextRoute(db: SyncKvStorage, method: string, id: string
     requireValid(d.revision === undefined || (Number.isSafeInteger(d.revision) && d.revision >= 0), "Invalid revision")
     requireValid(d.entries === undefined || Array.isArray(d.entries), "Invalid entries")
     const outbound = !("entries" in d || "source_service" in d || "revision" in d)
-    const peers = outbound ? await syncWithPeers(s) : { entries: d.entries ?? [], failed: [] }
+    const peers = outbound ? await syncWithPeers(s, coreBinding) : { entries: d.entries ?? [], failed: [] }
     // Other requests may have completed during peer I/O.
     s = context(db)
     const start = s.revision

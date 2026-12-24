@@ -113,7 +113,7 @@ export function coreClient(s: Settings) {
   // Accepts enveloped { ok, api_version, data } and flat responses.
   async function call(path: string, body?: object, method?: string): Promise<Raw> {
     const raw = await callCore<Raw | null>(s, path, body, 15000, method).catch((e) => {
-      if (e instanceof CoreError && (e.body as Raw | null)?.api_version === "v1") throw e
+      if (e instanceof CoreError && (e.safetyCode || (e.body as Raw | null)?.api_version === "v1")) throw e
       throw coreError(e)
     })
     if (raw?.ok === false)

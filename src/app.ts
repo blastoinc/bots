@@ -1,4 +1,4 @@
-import { actionContext, discover, invokeConnector, previewJob, redactJob, submitJob, trustFailure, trustFeatures,
+import { actionContext, discover, invokeConnector, previewJob, redactJob, safetyFailure, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
 import { help } from "./help.ts"
@@ -219,7 +219,7 @@ export class App {
 
   private workspace(context: Context) {
     const env = context.prefix ? {
-      AI: this.env.AI, VIBE_URL: this.env.VIBE_URL,
+      AI: this.env.AI, VIBE_URL: this.env.VIBE_URL, CORE: this.env.CORE,
       BLASTO_ADMIN_URL: this.env.BLASTO_ADMIN_URL,
       BLASTO_LICENSE_SIGNING_SECRET: this.env.BLASTO_LICENSE_SIGNING_SECRET,
       BLASTO_LICENSE_GRACE_HOURS: this.env.BLASTO_LICENSE_GRACE_HOURS,
@@ -332,6 +332,7 @@ class Workspace {
       core_token: this.coreToken || (changedUrl ? "" : saved.core_token),
       push_webhook_url: this.env.PUSH_WEBHOOK_URL || saved.push_webhook_url,
       core_user_id: coreUser(this.shared, this.context),
+      core_binding: this.env.CORE,
     }
   }
 
@@ -513,7 +514,7 @@ class Workspace {
       const d = req.body ? await req.json() : {}
       check(object(d))
       const result = parts.length <= 1 && route === "context"
-        ? await contextRoute(this.db, req.method, decodeURIComponent(id), url.searchParams, d)
+        ? await contextRoute(this.db, req.method, decodeURIComponent(id), url.searchParams, d, this.env.CORE)
         : route === "worksheets" && (parts.length <= 1 || (parts.length === 2 && id && action === "submit"))
           ? worksheetRoute(this.db, req.method, id, !!action, url.searchParams, d)
           : undefined
@@ -851,7 +852,7 @@ class Workspace {
           status: req.method === "POST" && !schedule[2] ? 201 : 200, headers: { "Cache-Control": "no-store" },
         })
       } catch (e) {
-        return scheduleError(e, lang)
+        return scheduleError(e, lang, this.connection().core_token)
       }
     }
     const versioned = pathname.match(
@@ -1015,7 +1016,7 @@ class Workspace {
 
       if (method === "GET") {
         if (route === "state" && !id) {
-          const { core_token, vibe_token, push_webhook_url, core_user_id, ...summary } = s
+          const { core_token, vibe_token, push_webhook_url, core_user_id, core_binding, ...summary } = s
           const live = await this.catalog.read(s)
           return json({
             workspace_id: workspace, user_id: user,
@@ -1056,7 +1057,7 @@ class Workspace {
             await callCore(s, "/api/state")
             return json({ ok: true, status: t("connected") })
           } catch (e) {
-            return json({ ok: false, status: localize(errorText(e, s.core_token), lang) })
+            return json({ ok: false, status: localize(errorText(safetyFailure(e) ?? e, s.core_token), lang) })
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
@@ -1262,7 +1263,7 @@ class Workspace {
               return json(msg)
             }
           } catch (e) {
-            return scheduleError(e, lang)
+            return scheduleError(e, lang, s.core_token)
           }
         }
         const msg = this.add(id, text, "user", "You", 0, undefined, {

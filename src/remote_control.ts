@@ -1,4 +1,4 @@
-import { CoreError, type Settings } from "./core-connection.ts"
+import { CoreError, fetchWithBinding, type Settings } from "./core-connection.ts"
 
 export const capabilities = {
   api_version: "2026-12-22",
@@ -76,7 +76,7 @@ async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage)
     target.pathname = target.pathname.replace(/\/$/, "") + "/api" + path
     for (const [k, v] of new URL(req.url).searchParams) if (k !== "project" && k !== "lease_token") target.searchParams.append(k, v)
     if (s.core_project) target.searchParams.set("project", s.core_project)
-    const res = await fetch(target, {
+    const res = await fetchWithBinding(s.core_binding, target, {
       method: req.method,
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
@@ -86,7 +86,8 @@ async function proxy(req: Request, path: string, s: Settings, db: SyncKvStorage)
     })
     if (!res.ok) {
       const failure = await res.json<Data>().catch(() => null)
-      if (failure?.api_version === "v1" && failure.code) throw new CoreError("", res.status, failure)
+      const error = new CoreError("", res.status, failure)
+      if (error.safetyCode || (failure?.api_version === "v1" && failure.code)) throw error
       return reply({ error: "Core request failed" }, res.status >= 400 ? res.status : 502)
     }
     if (req.method === "DELETE" && path.startsWith("/remote-sessions/"))

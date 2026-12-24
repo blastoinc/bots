@@ -5,7 +5,7 @@ import { formatTime } from "./i18n/datetime.ts"
 import { localeFor } from "./i18n/locale-format.ts"
 import type { Language } from "./i18n/languages.ts"
 import type { Context } from "./sharing.ts"
-import { actionContext, redactJob, trustFeatures } from "./trust.ts"
+import { actionContext, redactJob, safetyFailure, trustFeatures, trustResponse } from "./trust.ts"
 import { object } from "./system-context.ts"
 import type { Bot, Room } from "./team.ts"
 
@@ -27,7 +27,9 @@ function missing(): never {
   throw new ApiError(404, "not_found", en.scheduleMissing)
 }
 
-export function scheduleError(e: unknown, lang: Language) {
+export function scheduleError(e: unknown, lang: Language, token: string) {
+  const safety = safetyFailure(e)
+  if (safety) return trustResponse(safety, lang, token)
   const status = e instanceof ApiError ? e.status : e instanceof CoreError && [400, 403, 404, 409].includes(e.status)
     ? e.status : e instanceof SyntaxError ? 400 : 502
   const key: Key = status === 404 ? "scheduleMissing" : status === 403 ? "forbidden" :

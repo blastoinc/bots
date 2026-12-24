@@ -27,11 +27,15 @@ payload text. The signed products must include `bots` or `*`. A null
 `expires_at` permits a non-expiring license. Set `LICENSE_RENEW_URL` to
 override the signed HTTPS renewal link. The fallback opens Blasto Admin.
 
-Requests and scheduled work check approval before execution. Idle installations
-check hourly. Network failures and 5xx responses allow previously approved
+Requests and scheduled work check approval before execution. Active approvals
+are reused for up to one minute. Idle installations check hourly. Network
+failures, redirects, HTTP 408, 429, 5xx and unverifiable success responses
+allow previously approved
 installations up to `LICENSE_OFFLINE_GRACE_HOURS` (default 72, zero disables)
 after the last approval, capped by license expiry and the signed
-`nextCheckInAt` plus `offlineGraceHours`. A denial clears approval. API requests receive
+`nextCheckInAt` plus `offlineGraceHours`. Without usable grace, an outage
+returns 503 with `Retry-After` and API code `LICENSE_UNAVAILABLE`.
+An Admin denial clears approval. Suspended installations receive
 402 with `LICENSE_SUSPENDED`, `suspended_unpaid` and `renewUrl`. Renew and
 reload. Queued work retries within a minute. Jobs already accepted by an
 external Blasto Core instance remain under its control. No customer records

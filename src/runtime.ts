@@ -37,6 +37,12 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     const manifest = await license.authorize()
     if (!manifest) {
       const lang = requestLanguage(req, db)
+      if (manifest === null) {
+        const error = translator(lang)("licenseUnavailable")
+        const init = { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } }
+        return route === "home" ? new Response(error, init)
+          : Response.json({ ok: false, status: "unavailable", code: "LICENSE_UNAVAILABLE", error }, init)
+      }
       let renewUrl = "https://admin.blasto.dev/"
       try {
         const target = new URL(env.LICENSE_RENEW_URL || license.renewUrl || license.admin)

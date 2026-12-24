@@ -74,6 +74,7 @@
   "updated": "Updated",
   "working": "Working…",
   "finished": "Done",
+  "licenseUnavailable": "License verification is temporarily unavailable. Please try again shortly.",
   "billingLocked": "License suspended",
   "billingHelp": "Renew your license to resume work. Your data is preserved.",
   "billingRenew": "Renew license",

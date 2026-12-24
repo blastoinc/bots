@@ -105,8 +105,8 @@ test("Admin check-in verifies signed claims and tenant before granting access", 
     request = [url, init.method, JSON.parse(init.body)]
     return Response.json({ ok: true, api_version: "1", ...data })
   })
-  const service = runtime({}, memory(), { ...env, LICENSE_TENANT_ID: "tenant" }, async () => {})
-  const page = () => service.fetch(new Request("http://localhost/"))
+  // Each signed response is evaluated with a cold cache.
+  const page = () => runtime({}, memory(), { ...env, LICENSE_TENANT_ID: "tenant" }, async () => {}).fetch(new Request("http://localhost/"))
   assert.equal((await page()).status, 200)
   assert.deepEqual(request, ["https://admin.blasto.dev/api/v1/licenses/checkin", "POST",
     { license_key: "key", tenant_id: "tenant" }])
@@ -115,7 +115,7 @@ test("Admin check-in verifies signed claims and tenant before granting access", 
   data = manifest({ nextCheckInAt: date(-1000), state: "grace" })
   assert.equal((await page()).status, 200)
   for (const fields of [
-    { expires_at: date(-1000) }, { issuedAt: date(60000) }, { state: "revoked" },
+    { expires_at: date(-1000) }, { issuedAt: date(301000) }, { state: "revoked" },
     { nextCheckInAt: date(-72 * 3600000) }, { tenant_id: "other" },
     { entitlements: { products: ["core"] } }, { access: "suspended_unpaid" },
   ]) {
@@ -124,7 +124,7 @@ test("Admin check-in verifies signed claims and tenant before granting access", 
   }
   data = manifest()
   data.signed = data.signed.replace(/\.(.)/, (_, c) => c === "A" ? ".B" : ".A")
-  assert.equal((await page()).status, 402)
+  assert.equal((await page()).status, 503)
 })
 
 test("signed approval, bounded grace, denial, paused work and renewal", async t => {
@@ -141,9 +141,10 @@ test("signed approval, bounded grace, denial, paused work and renewal", async t 
   const page = () => service.fetch(new Request("http://localhost/"))
   assert.equal((await page()).status, 200)
   status = "offline"
+  db.get("license/installation").at -= 60000
   assert.equal((await page()).status, 200)
   db.get("license/installation").at -= 72 * 3600000
-  assert.equal((await page()).status, 402)
+  assert.equal((await page()).status, 503)
   for (status of ["suspended_unpaid", "revoked", "expired"]) {
     await service.alarm()
     assert.equal(runs, 0)
@@ -187,7 +188,8 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
     if (status === "offline") throw Error()
     return checkin(status)
   })
-  const service = runtime({}, memory(), env, async () => {})
+  const db = memory()
+  const service = runtime({}, db, env, async () => {})
   const request = (origin, method = "GET") => service.fetch(new Request("http://localhost/", {
     method, headers: { Origin: origin, "Accept-Language": "es" },
   }))
@@ -195,6 +197,7 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
   assert.equal((await request(origin, "OPTIONS")).headers.get("Access-Control-Allow-Origin"), origin)
   assert.equal((await request("https://localhost.example", "OPTIONS")).status, 403)
   assert.equal((await request(origin)).status, 200)
+  db.get("license/installation").at -= 60000
   status = "suspended_unpaid"
   const denial = await service.fetch(new Request("http://localhost/api/setup"))
   assert.equal(denial.status, 402)
@@ -203,7 +206,7 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
   assert.equal(locked.status, 402)
   assert.match(await locked.text(), /Renueve su licencia/)
   status = "offline"
-  assert.equal((await request(origin)).status, 402)
+  assert.equal((await request(origin)).status, 503)
 })
 
 test("switcher requires authentication, uses signed products and Core scopes, and preserves suspension", async () => {
@@ -234,6 +237,7 @@ test("switcher requires authentication, uses signed products and Core scopes, an
   assert.equal((await get("session", "/api/state/unread")).headers.get("X-Blasto-Switcher-Revision"), String(switcher.revision))
   assert.match((await get("session", "/")).headers.get("Content-Security-Policy"), /img-src 'self'/)
   assert.deepEqual((await (await get("paired")).json()).switcher.entitled_apps.map(a => a.id), ["core", "bots"])
+  db.get("license/installation").at -= 60000
   suspended = true
   const locked = await get("session")
   assert.equal(locked.status, 402)

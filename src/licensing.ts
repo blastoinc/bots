@@ -213,9 +213,12 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
   } catch { return null }
 }
 
+// false is an installation denial, null means verification is temporarily unavailable.
+type Authorization = Manifest | false | null
+
 export class Installation {
   renewUrl?: string
-  private pending?: Promise<Manifest | false>
+  private pending?: Promise<Authorization>
   constructor(private db: SyncKvStorage, private env: LicenseConfig) {}
 
   get admin() {
@@ -227,10 +230,10 @@ export class Installation {
   async allowed() { return !!await this.authorize() }
 
   authorize() {
-    return this.pending ??= this.check().catch(() => false as const).finally(() => { this.pending = undefined })
+    return this.pending ??= this.check().catch(() => null).finally(() => { this.pending = undefined })
   }
 
-  private async check(): Promise<Manifest | false> {
+  private async check(): Promise<Authorization> {
     this.renewUrl = undefined
     const key = this.env.BLASTO_LICENSE_KEY?.trim() || this.db.get<string>("license/key")
     const pub = this.env.LICENSE_ED25519_PUBLIC_KEY
@@ -239,41 +242,50 @@ export class Installation {
     const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")
     const cache = "license/installation"
     const tenant = this.env.LICENSE_TENANT_ID?.trim() || undefined
-    const admin = this.admin
+    let admin: string
+    try { admin = this.admin } catch { return false }
+    const saved = this.db.get<{ token: string, at: number, hash: string, admin: string }>(cache)
+    const prior = saved && await verifyManifest(saved.token, pub)
+    const cached = (operation: "license-fresh" | "license-offline") => {
+      if (!prior || !saved || !Number.isFinite(saved.at)) return null
+      const now = Date.now()
+      const access = accessState(prior, now, !tenant || prior.tenant_id === tenant, false)
+      if (access === "other" || access === "suspended_unpaid") return null
+      const hours = Number(this.env.LICENSE_OFFLINE_GRACE_HOURS ?? 72)
+      return decide(operation, {
+        same_key: saved.hash === hash, same_admin: saved.admin === admin, saved_at: saved.at,
+        hours: Number.isFinite(hours) ? hours : 0, now, access,
+      }) === "allow" ? prior : null
+    }
+    const fresh = cached("license-fresh")
+    if (fresh) return fresh
+
     let response: Response | undefined
     try {
       const url = admin + "/api/v1/licenses/checkin"
       const init: RequestInit = {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
+        method: "POST", redirect: "manual", signal: AbortSignal.timeout(8000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ license_key: key, tenant_id: tenant }),
       }
       response = await (this.env.ADMIN ? this.env.ADMIN.fetch(url, init) : fetch(url, init))
-    } catch { /* only transport failures and 5xx qualify for grace */ }
-    let token: string
-    if (!response || response.status >= 500) {
-      const saved = this.db.get<{ token: string, at: number, hash: string, admin: string }>(cache)
-      const hours = Number(this.env.LICENSE_OFFLINE_GRACE_HOURS ?? 72)
-      if (!saved || !Number.isFinite(hours) || decide("license-offline", {
-        same_key: saved.hash === hash, same_admin: saved.admin === admin, saved_at: saved.at, hours, now: Date.now(),
-      }) !== "allow") return false
-      token = saved.token
-    } else {
-      // Even malformed denials invalidate prior approval.
-      this.db.delete(cache)
-      if (response.status !== 200 && response.status !== 402) return false
-      const data = await response.json<{ signed?: string, ok?: boolean }>()
-      if (typeof data.signed !== "string" || (response.status === 200 && data.ok !== true)) return false
-      token = data.signed
-    }
-    const m = await verifyManifest(token, pub)
-    if (!m) return false
+    } catch { /* transport failure */ }
+    const data = await response?.json<{ signed?: string, ok?: boolean }>().catch(() => null)
+    const token = data?.signed
+    const m = typeof token === "string" ? await verifyManifest(token, pub) : null
+    const action = decide("license-response", {
+      status: response?.status ?? 0, ok: data?.ok === true, verified: !!m,
+    })
+    if (action === "offline") return cached("license-offline")
+
     const now = Date.now()
-    const access = accessState(m, now, !tenant || m.tenant_id === tenant, response?.status === 402)
-    if (access === "other") return false
-    this.renewUrl = m.renewUrl
-    if (access === "suspended_unpaid") return false
-    if (response?.status === 200) this.db.put(cache, { token, at: now, hash, admin })
+    const access = m && accessState(m, now, !tenant || m.tenant_id === tenant, action === "deny")
+    if (m && access !== "other") this.renewUrl = m.renewUrl
+    if (!m || access === "other" || access === "suspended_unpaid") {
+      this.db.delete(cache)
+      return false
+    }
+    this.db.put(cache, { token, at: now, hash, admin })
     return m
   }
 }

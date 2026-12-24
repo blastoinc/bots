@@ -1,30 +1,133 @@
 import { requestRoute, workspaceRoute } from "./routes.blasto";
 import { fleetStatus } from "./health.blasto";
-import { replyBudget, usageLevel } from "./context.blasto";
+import { replyBudget, usageLevel, windowFor } from "./context.blasto";
+import { catalogJson, defaultGroup, describeModel, migrateModel, nameCheck } from "./models.blasto";
+import { handoffRule, turnDefaults, turnRoute } from "./turns.blasto";
+import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit, trustRoute, trustSurface } from "./trust.blasto";
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
+import { acceptedLanguage, languageOf } from "./language.blasto";
+import { licenseAccess, licenseGrace, licenseOffline, licenseStatus } from "./licensing.blasto";
+import { accessClaims, attempts, gatePath, ssoAccess, ssoClaims, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
+import { identifierOp, identity, roleOk, spaceAccess } from "./sharing.blasto";
+import { adminResponse, emailAddress, inviteAccepted, waitlistPage } from "./signup.blasto";
+import { workerSummary } from "./workers.blasto";
+import { coreFailure, keyAccess, keyFailure, keyProvider, themePreference, turnstileMode, turnstileResult } from "./guards.blasto";
+import { mergeStrategy, mergeable, repository, reviewEvent, vcsAction, vcsOperation, workflowOk } from "./vcs.blasto";
+import { loopbackHost, storageFields } from "./storage.blasto";
+import { connectStep, setupStep } from "./setup.blasto";
+import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } from "./schedules.blasto";
+import { subscriptionError } from "./push.blasto";
+import { worksheetAnswer, worksheetQuestion, worksheetStatus } from "./worksheets.blasto";
+import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attachments.blasto";
+import { entryMerge, entryOk, learnCategories } from "./memory.blasto";
+import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
+import { helpConversation, helpOptions } from "./help.blasto";
+
+function dispatch(op: string, input: string): string {
+    if (op === "request") return requestRoute(input);
+    if (op === "workspace") return workspaceRoute(input);
+    if (op === "fleet") {
+        const states: string[] = JSON.parse(input);
+        return fleetStatus(states);
+    }
+    if (op === "budget") {
+        const size: u64[] = JSON.parse(input);
+        return replyBudget(size[0]).toString();
+    }
+    if (op === "usage") {
+        const percent: u64[] = JSON.parse(input);
+        return usageLevel(percent[0]);
+    }
+    if (op === "switcher") return switcherApi(input);
+    if (op === "switcher-urls") return switcherUrls(input);
+    if (op === "switcher-menu") return switcherMenu(input);
+    if (op === "model-catalog") return catalogJson();
+    if (op === "model-migrate") return migrateModel(input);
+    if (op === "model-name") return nameCheck(input);
+    if (op === "model-label") return describeModel(input);
+    if (op === "model-group") return defaultGroup(input);
+    if (op === "turn-defaults") return turnDefaults(input);
+    if (op === "turn-route") return turnRoute(input);
+    if (op === "handoff") return handoffRule(input);
+    if (op === "trust-risk") return riskOp(input);
+    if (op === "trust-surface") return trustSurface(input);
+    if (op === "trust-features") return trustFeatures(input);
+    if (op === "trust-route") return trustRoute(input);
+    if (op === "trust-body") return trustBody(input);
+    if (op === "trust-limit") return trustLimit(input);
+    if (op === "trust-decision") return trustDecision(input);
+    if (op === "trust-scope") return leaseScope(input);
+    if (op === "language") return languageOf(input);
+    if (op === "accept-language") return acceptedLanguage(input);
+    if (op === "license-status") return licenseStatus(input);
+    if (op === "license-grace") return licenseGrace(input);
+    if (op === "license-offline") return licenseOffline(input);
+    if (op === "license-access") return licenseAccess(input);
+    if (op === "sso-access") return ssoAccess(input);
+    if (op === "sso-claims") return ssoClaims(input);
+    if (op === "access-claims") return accessClaims(input);
+    if (op === "sso-refusal") return ssoRefusal(input);
+    if (op === "sso-session") return ssoSession(input);
+    if (op === "attempts") return attempts(input);
+    if (op === "gate-path") return gatePath(input);
+    if (op === "sso-permit") return ssoPermit(input);
+    if (op === "identifier") return identifierOp(input);
+    if (op === "identity") return identity(input);
+    if (op === "role") return roleOk(input);
+    if (op === "space-access") return spaceAccess(input);
+    if (op === "email-address") return emailAddress(input);
+    if (op === "invite") return inviteAccepted(input);
+    if (op === "waitlist-page") return waitlistPage(input);
+    if (op === "admin-response") return adminResponse(input);
+    if (op === "worker") return workerSummary(input);
+    if (op === "turnstile-mode") return turnstileMode(input);
+    if (op === "turnstile-result") return turnstileResult(input);
+    if (op === "key-provider") return keyProvider(input);
+    if (op === "key-access") return keyAccess(input);
+    if (op === "key-failure") return keyFailure(input);
+    if (op === "core-failure") return coreFailure(input);
+    if (op === "theme") return themePreference(input);
+    if (op === "vcs-repository") return repository(input);
+    if (op === "vcs-operation") return vcsOperation(input);
+    if (op === "vcs-action") return vcsAction(input);
+    if (op === "vcs-strategy") return mergeStrategy(input);
+    if (op === "vcs-mergeable") return mergeable(input);
+    if (op === "vcs-workflow") return workflowOk(input);
+    if (op === "vcs-review") return reviewEvent(input);
+    if (op === "storage-fields") return storageFields(input);
+    if (op === "loopback") return loopbackHost(input);
+    if (op === "setup-start") return connectStep(input);
+    if (op === "setup-step") return setupStep(input);
+    if (op === "schedule-failure") return scheduleFailure(input);
+    if (op === "schedule-interval") return intervalLabel(input);
+    if (op === "schedule-chat") return chatSchedule(input);
+    if (op === "schedule-delay") return pollDelay(input);
+    if (op === "schedule-job") return jobDelivery(input);
+    if (op === "push-subscription") return subscriptionError(input);
+    if (op === "worksheet-answer") return worksheetAnswer(input);
+    if (op === "worksheet-question") return worksheetQuestion(input);
+    if (op === "worksheet-status") return worksheetStatus(input);
+    if (op === "attachment-check") return attachmentCheck(input);
+    if (op === "attachment-total") return attachmentTotal(input);
+    if (op === "attachment-disposition") return attachmentDisposition(input);
+    if (op === "memory-entry") return entryOk(input);
+    if (op === "memory-merge") return entryMerge(input);
+    if (op === "memory-categories") return learnCategories(input);
+    if (op === "remote-route") return remoteRoute(input);
+    if (op === "remote-controller") return controllerFor(input);
+    if (op === "viewport") return viewportOk(input);
+    if (op === "help-conversation") return helpConversation(input);
+    if (op === "help-options") return helpOptions(input);
+    if (op === "window") return windowFor(input);
+    return "!unknown";
+}
 
 function main(op: string, input: string): void {
-    if (op === "request") {
-        console.log(requestRoute(input));
-    } else if (op === "workspace") {
-        console.log(workspaceRoute(input));
-    } else if (op === "fleet") {
-        const states: string[] = JSON.parse(input);
-        console.log(fleetStatus(states));
-    } else if (op === "budget") {
-        const size: u64[] = JSON.parse(input);
-        console.log(replyBudget(size[0]));
-    } else if (op === "usage") {
-        const percent: u64[] = JSON.parse(input);
-        console.log(usageLevel(percent[0]));
-    } else if (op === "switcher") {
-        console.log(switcherApi(input));
-    } else if (op === "switcher-urls") {
-        console.log(switcherUrls(input));
-    } else if (op === "switcher-menu") {
-        console.log(switcherMenu(input));
-    } else {
+    const result = dispatch(op, input);
+    if (result === "!unknown") {
         fail("Invalid operation");
+    } else {
+        console.log(result);
     }
 }
 
@@ -71,3 +174,41 @@ test(switcherSibling("bots.test", "vibe") === "");
 test(switcherOrigin("https://example.com", false) === "");
 test(switcherOrigin("http://localhost:8080", true) === "http://localhost:8080");
 test(switcherOrigin("http://localhost:8080", false) === "");
+
+test(dispatch("nothing", "[]") === "!unknown");
+test(dispatch("model-name", "[\"model\",\"@cf/meta/x\"]") === "yes");
+test(dispatch("model-name", "[\"provider\",\"a/b\"]") === "no");
+test(dispatch("model-group", "[\"claude\"]") === "anthropic");
+test(dispatch("window", "[\"phi-4\"]") === "32000");
+test(dispatch("window", "[\"openai/o3-mini\"]") === "200000");
+test(dispatch("window", "[\"custom\"]") === "128000");
+test(dispatch("trust-risk", "[\"github.merge\",\"read\"]") === "high_risk");
+test(dispatch("trust-risk", "[\"model.infer\",\"\"]") === "read");
+test(dispatch("trust-scope", "github.merge") === "github:merge");
+test(dispatch("trust-scope", "repo.delete") === "");
+test(dispatch("trust-decision", "[\"allow\",\"\"]") === "{\"allow\":true,\"status\":200,\"code\":\"\"}");
+test(dispatch("trust-decision", "[\"\",\"\"]") === "{\"allow\":false,\"status\":409,\"code\":\"unavailable\"}");
+test(dispatch("language", "[\"es-MX\"]") === "es");
+test(dispatch("accept-language", "[\"fr, es;q=0.8, en;q=.5\"]") === "es");
+test(dispatch("gate-path", "[\"/api/setup\"]") === "managed");
+test(dispatch("gate-path", "[\"/api/worksheetsx\"]") === "other");
+test(dispatch("attempts", "[1000000,999999,1]") === "{\"blocked\":false,\"recent\":[999999]}");
+test(dispatch("identifier", "[\"a/b\"]") === "no");
+test(dispatch("role", "[\"root\"]") === "no");
+test(dispatch("invite", "[\"A\",\"B\"]") === "no");
+test(dispatch("email-address", "[\"a@b\"]") === "");
+test(dispatch("vcs-operation", "[\"POST\",\"prs/7/merge\"]") === "{\"name\":\"merge\",\"id\":\"7\"}");
+test(dispatch("vcs-operation", "[\"POST\",\"prs/07/merge\"]") === "{\"name\":\"\",\"id\":\"\"}");
+test(dispatch("vcs-action", "[\"PUT\",\"prs/7/merge\"]") === "github.merge");
+test(dispatch("vcs-workflow", "[\"..\"]") === "no");
+test(dispatch("loopback", "[\"app.localhost\"]") === "yes");
+test(dispatch("loopback", "[\"localhost.evil.test\"]") === "no");
+test(dispatch("schedule-interval", "[60]") === "{\"key\":\"scheduleMinute\",\"count\":1}");
+test(dispatch("worksheet-status", "[\"\",\"draft\"]") === "in_progress");
+test(dispatch("memory-categories", "[\"i prefer tea\",\"hello\"]") === "[\"preference\",\"\"]");
+test(dispatch("remote-route", "[\"DELETE\",\"/remote-sessions\"]") === "no");
+test(dispatch("remote-route", "[\"GET\",\"/secrets/match\"]") === "yes");
+test(dispatch("remote-controller", "[\"takeover\"]") === "human");
+test(dispatch("viewport", "[199,720]") === "no");
+test(dispatch("help-conversation", "[\"user\",\"assistant\"]") === "no");
+test(dispatch("help-options", "[\"web\",\"\"]") === "yes");

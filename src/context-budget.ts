@@ -1,4 +1,4 @@
-import { invoke } from "./blasto-runtime.ts"
+import { invoke, recall } from "./blasto-runtime.ts"
 // The one place that decides what a bot sees. Chat, voice, handoffs, previews and the context
 // endpoint all build their prompt here, so clients only display the resulting usage.
 import type { Entry } from "./system-context.ts"
@@ -64,17 +64,9 @@ export const IMAGE_TOKENS = 1600
 const CHUNK_CHARS = 1500
 const SCAN_CHARS = 2_000_000
 
-const DEFAULT_WINDOW = 128_000
-const windows: [RegExp, number][] = [
-  [/claude|anthropic/i, 200_000],
-  [/llama|mistral|mixtral|qwen|gemma|deepseek|ollama|local|(^|[/-])phi-?\d|@cf\//i, 32_000],
-  [/gpt-4\.1|gpt-[56]|(^|\/)o[34](?![a-z\d])|gemini-(?:2\.5|3\.5|4-)/i, 200_000],
-  [/grok/i, 128_000],
-]
-
 export function contextLimits(info: ModelWindow) {
   const stated = [info.context_window, info.max_context_tokens].find(n => Number.isSafeInteger(n) && n! > 0)
-  const context_window = stated ?? windows.find(([match]) => match.test(info.model))?.[1] ?? DEFAULT_WINDOW
+  const context_window = stated ?? Number(recall("window", [info.model ?? ""]))
   const reply_budget = Number(invoke("budget", JSON.stringify([context_window])))
   return { context_window, reply_budget, input_budget: context_window - reply_budget }
 }

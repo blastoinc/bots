@@ -1,0 +1,84 @@
+// Bot verification, provider key access, upstream error mapping and the saved theme.
+import { Facts, flag, number, quoted, record, text } from "./facts.blasto";
+import { yesNo } from "./text.blasto";
+
+// A partial configuration refuses requests instead of skipping the check.
+export function turnstileMode(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (flag(input, "site") && flag(input, "secret")) return "on";
+    return flag(input, "site") || flag(input, "secret") || flag(input, "required") ? "closed" : "off";
+}
+
+export function turnstileResult(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(flag(input, "success") && text(input, "expected_hostname").length > 0 && text(input, "hostname") === text(input, "expected_hostname")
+        && text(input, "action") === text(input, "expected_action"));
+}
+
+export function keyProvider(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const name = (input[0] ?? "").toLowerCase();
+    if (["openai", "anthropic", "xai", "gemini", "openrouter", "azure_openai"].includes(name)) return name;
+    return match (name) {
+        "codex" => "openai",
+        "claude" => "anthropic",
+        "grok" => "xai",
+        "google" => "gemini",
+        "azure-openai" => "azure_openai",
+        _ => ""
+    };
+}
+
+export interface Reply {
+    status: i64;
+    code: string;
+}
+
+export function keyAccessOf(input: Facts): Reply {
+    if (!["GET", "PUT", "DELETE"].includes(text(input, "method"))) return { status: 405, code: "method" };
+    if (text(input, "scope") !== "user" && text(input, "scope") !== "global") return { status: 404, code: "missing" };
+    if (text(input, "scope") === "global" && !flag(input, "global_allowed")) return { status: 403, code: "aiKeyDenied" };
+    return { status: 200, code: "" };
+}
+
+export function keyAccess(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const reply: Reply = keyAccessOf(input);
+    return JSON.stringify(reply);
+}
+
+export function keyFailureOf(input: Facts): Reply {
+    if (number(input, "status") === 403.0) return { status: 403, code: "aiKeyDenied" };
+    if (number(input, "status") === 400.0 && text(input, "method") === "PUT") return { status: 400, code: "aiKeyInvalid" };
+    const absent = [404, 405, 501, 503].includes(i64(number(input, "status")));
+    return { status: absent ? 503 : 502, code: "aiKeysUnavailable" };
+}
+
+export function keyFailure(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const reply: Reply = keyFailureOf(input);
+    return JSON.stringify(reply);
+}
+
+// A Core credential failure must not look like the visitor's own session expiring.
+export function coreFailure(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const credential = number(input, "status") === 401.0 || number(input, "status") === 403.0;
+    const relay = number(input, "status") === 501.0 || (number(input, "status") >= 400.0 && number(input, "status") < 500.0 && !credential);
+    let code = text(input, "code");
+    if (code.length === 0) {
+        code = match (i64(number(input, "status"))) {
+            401 => "core_unauthorized", 403 => "core_unauthorized", 404 => "not_found", 409 => "conflict", _ => "core_error"
+        };
+    }
+    return record([
+        "status", JSON.stringify(relay ? i64(number(input, "status")) : 502),
+        "code", quoted(code)
+    ]);
+}
+
+export function themePreference(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const value = input[0] ?? "";
+    return ["system", "light", "dark"].includes(value) ? value : "";
+}

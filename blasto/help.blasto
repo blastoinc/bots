@@ -1,0 +1,13 @@
+// What the help assistant accepts.
+import { yesNo } from "./text.blasto";
+
+export function helpConversation(raw: string): string {
+    const turns: string[] = JSON.parse(raw);
+    const known = turns.every(turn => turn === "user" || turn === "assistant");
+    return yesNo(turns.length > 0 && turns.length <= 24 && known && (turns.at(-1) ?? "") === "user");
+}
+
+export function helpOptions(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return yesNo(["web", "mobile", "desktop"].includes(input[0] ?? "") && ["", "en", "es"].includes(input[1] ?? ""));
+}

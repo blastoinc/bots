@@ -1,11 +1,10 @@
+import { decide, rule } from "./blasto-runtime.ts"
 import { address, send, type EmailConfig } from "./email.ts"
 import { normalizeLanguage, type Language } from "./i18n/languages.ts"
 import { translator } from "./i18n/messages.ts"
 
 const api_version = "1"
 const waitlistPrefix = "waitlist/"
-const defaultPageSize = 20
-const maxPageSize = 100
 const maxBulk = 100
 
 let warnedOffline = false
@@ -42,9 +41,9 @@ const clean = (value: unknown) => typeof value === "string" ? value.trim() : ""
 const waitlistKey = (id: string) => waitlistPrefix + id
 const emailKey = (email: string) => "waitlist-email/" + email
 
-function pageNumber(value: string | null, fallback: number) {
+function whole(value: string | null) {
   const n = Number(value)
-  return Number.isInteger(n) && n > 0 ? n : fallback
+  return Number.isInteger(n) ? Math.min(Math.max(n, 0), 1e12) : 0
 }
 
 export function rememberWaitlist(db: SyncKvStorage, input: {
@@ -79,18 +78,10 @@ export function listWaitlist(db: SyncKvStorage, params: URLSearchParams) {
     .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
   const total = rows.length
   const paginate = params.has("page") || params.has("limit") || params.has("offset")
-  const page_size = paginate ? Math.min(maxPageSize, pageNumber(params.get("limit"), defaultPageSize)) : Math.max(total, 1)
-  const offset = params.has("offset")
-    ? Math.max(0, Number.isInteger(Number(params.get("offset"))) ? Number(params.get("offset")) : 0)
-    : (pageNumber(params.get("page"), 1) - 1) * page_size
-  const page = Math.floor(offset / page_size) + 1
-  const requests = paginate ? rows.slice(offset, offset + page_size) : rows
-  const total_pages = Math.max(1, Math.ceil(total / page_size) || 1)
-  return {
-    requests, total, page, page_size, total_pages,
-    has_next: paginate ? offset + page_size < total : false,
-    has_prev: paginate ? offset > 0 && total > 0 : false,
-  }
+  const { offset, ...page } = rule<{ offset: number, page: number, page_size: number, total_pages: number, has_next: boolean, has_prev: boolean }>(
+    "waitlist-page", { total, paginate, has_offset: params.has("offset"),
+      page: whole(params.get("page")), limit: whole(params.get("limit")), offset: whole(params.get("offset")) })
+  return { requests: paginate ? rows.slice(offset, offset + page.page_size) : rows, total, ...page }
 }
 
 async function deliverApproval(env: EmailConfig, entry: WaitlistEntry, origin: string): Promise<EmailDelivery> {
@@ -173,27 +164,30 @@ export function signup(env: SignupConfig, http: typeof fetch, locale: Language, 
         method: "POST", redirect: "manual", body: JSON.stringify(payload),
         headers: requestHeaders,
       })
-      if (path === "invites/redeem" && (res.status === 401 || res.status === 503)) return unavailable()
-      const result = await res.json<{
+      const unusable = path === "invites/redeem" && (res.status === 401 || res.status === 503)
+      const result = unusable ? {} as { ok?: boolean, error?: string, message?: string, data?: undefined } : await res.json<{
         ok: boolean, error?: string, message?: string,
         data?: { redeemed?: boolean, request?: { id: string, status: string } }
       }>()
-      if (res.status >= 400 && result.ok === false && typeof result.error === "string") {
+      const entry = result.data?.request
+      const outcome = decide("admin-response", {
+        path, status: res.status, ok: String(result.ok), has_error: typeof result.error === "string",
+        redeemed: result.data?.redeemed === true, has_request: !!entry?.id, request_status: String(entry?.status ?? ""),
+      })
+      if (outcome === "unavailable") return unavailable()
+      if (outcome === "redeemed") return
+      if (outcome === "refused" && result.error) {
         const retry = res.status === 429 && res.headers.get("Retry-After")
         return failure(res.status, result.error, result.message || t("signupUnavailable"),
           retry ? { ...headers, "Retry-After": retry } : headers)
       }
-      if (res.status === 200 && result.ok === true) {
-        if (path === "invites/redeem" && result.data?.redeemed === true) return
-        const entry = result.data?.request
-        if (path === "waitlist" && entry?.id && entry.status === "pending") {
-          if (db && payload.name && payload.email)
-            rememberWaitlist(db, {
-              id: entry.id, name: payload.name, email: payload.email, company: payload.company,
-              use_case: payload.use_case, language: payload.language, source: payload.source,
-            })
-          return Response.json({ ok: true, api_version, data: { request: { id: entry.id, status: entry.status } } }, { headers })
-        }
+      if (outcome === "recorded" && entry) {
+        if (db && payload.name && payload.email)
+          rememberWaitlist(db, {
+            id: entry.id, name: payload.name, email: payload.email, company: payload.company,
+            use_case: payload.use_case, language: payload.language, source: payload.source,
+          })
+        return Response.json({ ok: true, api_version, data: { request: { id: entry.id, status: entry.status } } }, { headers })
       }
     } catch {
       // Network failures and non-JSON responses cannot authorize setup.
@@ -207,7 +201,7 @@ export function signup(env: SignupConfig, http: typeof fetch, locale: Language, 
       if (!code) return failure(400, "INVITE_REQUIRED", t("inviteRequired"))
       if (env.BLASTO_INVITE_CODES !== undefined) {
         const codes = env.BLASTO_INVITE_CODES.toUpperCase().split(",").map(clean)
-        return codes.includes(code) ? undefined : failure(404, "INVITE_INVALID", t("inviteInvalid"))
+        return decide("invite", [code, ...codes]) === "yes" ? undefined : failure(404, "INVITE_INVALID", t("inviteInvalid"))
       }
       return submit("invites/redeem", { code, email, username, product: "bots" })
     },

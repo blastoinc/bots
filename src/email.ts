@@ -1,3 +1,5 @@
+import { decide } from "./blasto-runtime.ts"
+
 const subjects = {
   welcome_signup: "Welcome to Blasto Bots",
   email_verification: "Verify your email",
@@ -20,8 +22,8 @@ export function preferences(db: SyncKvStorage) {
 }
 
 export function address(value: unknown) {
-  const email = typeof value === "string" ? value.trim().toLowerCase() : ""
-  return email.length <= 254 && /^[\w.+%-]+@[\w-]+(?:\.[\w-]+)+$/.test(email) ? email : ""
+  const email = typeof value === "string" ? value.trim() : ""
+  return email && email.length <= 254 ? decide("email-address", [email]) : ""
 }
 
 export function template(kind: Kind, message: string) {

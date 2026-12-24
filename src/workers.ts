@@ -1,3 +1,4 @@
+import { rule } from "./blasto-runtime.ts"
 import { type Core, type Raw, missingRoute } from "./core-client.ts"
 
 export interface Worker {
@@ -22,7 +23,6 @@ export interface Worker {
 }
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null)
-const round = (value: number | null) => (value === null ? null : Math.round(value * 10) / 10)
 const count = (value: unknown) => (Array.isArray(value) ? value.length : (num(value) ?? 0))
 
 function gigabytes(t: Raw, key: string) {
@@ -40,20 +40,23 @@ function names(value: unknown, versions = false) {
 
 export function normalizeWorker(raw: Raw): Worker {
   const t: Raw = { ...raw.telemetry, ...raw.system, ...raw }
-  const free = gigabytes(t, "disk_free")
-  const total = gigabytes(t, "disk_total")
-  const pct = num(t.disk_free_pct) ?? (free !== null && total ? (free / total) * 100 : null)
+  const { status, low_disk, disk_free, disk_total, disk_pct, ram_free, ram_total } = rule<
+    Record<"disk_free" | "disk_total" | "disk_pct" | "ram_free" | "ram_total", number | null> & Pick<Worker, "status" | "low_disk">
+  >("worker", {
+    status: String(t.status ?? ""), disk_free: gigabytes(t, "disk_free"), disk_total: gigabytes(t, "disk_total"),
+    disk_pct: num(t.disk_free_pct), ram_free: gigabytes(t, "ram_free"), ram_total: gigabytes(t, "ram_total"),
+  })
   const load = Array.isArray(t.load_avg) ? t.load_avg : [t.load_avg]
   return {
     id: String(t.id ?? t.name ?? "unknown"),
     name: String(t.name ?? t.id ?? "Unknown worker"),
-    status: t.status === "busy" ? "busy" : ["online", "idle", "ready"].includes(t.status) ? "online" : "offline",
-    disk_free_gb: round(free),
-    disk_total_gb: round(total),
-    disk_free_pct: round(pct),
-    low_disk: (pct !== null && pct < 15) || (free !== null && free < 10),
-    ram_free_gb: round(gigabytes(t, "ram_free")),
-    ram_total_gb: round(gigabytes(t, "ram_total")),
+    status,
+    disk_free_gb: disk_free,
+    disk_total_gb: disk_total,
+    disk_free_pct: disk_pct,
+    low_disk,
+    ram_free_gb: ram_free,
+    ram_total_gb: ram_total,
     cpu_count: num(t.cpu_count),
     load_avg: load.filter((n) => num(n) !== null),
     uptime_s: num(t.uptime_s),

@@ -1,0 +1,47 @@
+// Which remote session, vault and connector calls exist, and who controls a session.
+import { wordy, yesNo } from "./text.blasto";
+
+export function sessionMethods(parts: string[]): string {
+    const name = parts[2] ?? "";
+    const last = parts[parts.length - 1] ?? "";
+    if (parts.length === 1) return "GET POST";
+    if (!wordy(parts[1] ?? "", "-")) return "";
+    if (parts.length === 2) return "GET PATCH DELETE";
+    if (parts.length === 3 && ["frame", "windows"].includes(name)) return "GET POST";
+    if (parts.length === 3 && ["input", "control", "focus", "fill-credential"].includes(name)) return "POST";
+    if (name === "webauthn" && (parts[3] ?? "") === "challenges") {
+        if (parts.length === 4) return "GET POST";
+        if (parts.length === 6 && wordy(parts[4] ?? "", "-") && last === "respond") return "POST";
+    }
+    return "";
+}
+
+export function remoteMethods(path: string): string {
+    const parts: string[] = path.stripPrefix("/").split("/");
+    const first = parts[0] ?? "";
+    if (first === "remote-sessions") return sessionMethods(parts);
+    if (path === "/secrets") return "GET POST";
+    if (first === "secrets" && parts.length === 2 && wordy(parts[1] ?? "", "-")) return path === "/secrets/match" ? "GET DELETE" : "DELETE";
+    if (path === "/connectors/1password") return "DELETE";
+    if (path === "/connectors/1password/configure") return "POST";
+    if (["/connectors/1password/status", "/connectors/1password/items", "/connectors/1password/vaults"].includes(path)) return "GET";
+    return "";
+}
+
+export function remoteRoute(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const methods: string[] = remoteMethods(input[1] ?? "").split(" ");
+    return yesNo((input[0] ?? "").length > 0 && methods.includes(input[0] ?? ""));
+}
+
+export function controllerFor(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return match (input[0] ?? "") {
+        "takeover" => "human", "pause_ai" => "paused", "release_to_ai" => "ai", "resume_ai" => "ai", _ => ""
+    };
+}
+
+export function viewportOk(raw: string): string {
+    const size: float[] = JSON.parse(raw);
+    return yesNo(size.length === 2 && size.every(n => n >= 200.0 && n <= 4096.0 && Math.floor(n) === n));
+}

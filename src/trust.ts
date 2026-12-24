@@ -3,22 +3,22 @@ import { coreRequest, callCore, CoreError, type Settings } from "./core-connecti
 import { catalogs, en, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { object } from "./system-context.ts"
+import { BlastoRuntimeError, decide, invoke, recall, rule } from "./blasto-runtime.ts"
 
 const base = "/api/trust"
-const flags = ["risk_tiers", "approvals", "hard_caps", "audit", "undo", "scoped_leases",
-  "secret_redaction", "kill_switch", "dry_run", "circuit_breakers"] as const
-type Flag = typeof flags[number]
+type Flag = "risk_tiers" | "approvals" | "hard_caps" | "audit" | "undo" | "scoped_leases" |
+  "secret_redaction" | "kill_switch" | "dry_run" | "circuit_breakers"
 type Features = Partial<Record<Flag, boolean>> & { api_version: "v1", base: string }
 type Risk = "read" | "write_reversible" | "high_risk"
 export interface ActionContext { store_id?: string, org_id?: string, surface: string }
 interface Task extends ActionContext { bot_id: string, task_id: string }
-const surfaces = ["api", "web", "desktop", "mobile", "admin", "carplay", "worker", "pulse", "vibe"]
 
 export function actionContext(req: Request, data: Raw, fallback = "web"): ActionContext {
   requireValid(data.dry_run === undefined || typeof data.dry_run === "boolean")
-  const source = req.headers.get("X-Blasto-Surface")
-  const surface = source === "carplay" ? source : data.surface ?? source ?? fallback
-  requireValid(surfaces.includes(surface))
+  const surface = decide("trust-surface", {
+    header: req.headers.get("X-Blasto-Surface") ?? "", has_surface: data.surface != null, surface: typeof data.surface === "string" ? data.surface : "", fallback,
+  })
+  requireValid(surface)
   const context: ActionContext = { surface }
   for (const key of ["store_id", "org_id"] as const) {
     if (data[key] === undefined) continue
@@ -30,9 +30,14 @@ export function actionContext(req: Request, data: Raw, fallback = "web"): Action
 
 export function trustFeatures(remote?: CoreCapabilities | null): Features | undefined {
   const block = remote?.capabilities?.trust_guardrails
-  if (remote?.api_version !== API_VERSION || !object(block) || block.api_version !== "v1" || block.base !== base) return
+  if (!object(block)) return
+  const { supported, flags } = rule<{ supported: boolean, flags: Flag[] }>("trust-features", {
+    current: remote?.api_version === API_VERSION, api_version: String(block.api_version), base: String(block.base),
+    enabled: Object.keys(block).filter(key => block[key] === true).slice(0, 1000),
+  })
+  if (!supported) return
   const features: Features = { api_version: "v1", base }
-  for (const flag of flags) if (block[flag] === true) features[flag] = true
+  for (const flag of flags) features[flag] = true
   return features
 }
 
@@ -50,15 +55,7 @@ export async function discover(s: Settings) {
   }
 }
 
-const reads = new Set(["email.read", "calendar.read", "payments.read", "files.read", "contacts.read",
-  "tasks.read", "jobs.read", "connector.read", "model.infer"])
-const writes = new Set(["email.draft", "calendar.write", "tasks.write", "jobs.submit", "jobs.run",
-  "jobs.append", "jobs.pause", "jobs.resume", "caps.update", "leases.issue", "connector.write"])
-export function riskTier(action: string, requested?: Risk): Risk {
-  if (requested === "high_risk") return requested
-  if (reads.has(action)) return requested === "write_reversible" ? requested : "read"
-  return writes.has(action) ? "write_reversible" : "high_risk"
-}
+export const riskTier = (action: string, requested?: Risk) => recall("trust-risk", [action, requested ?? ""]) as Risk
 
 function trustMessage(code: string, details: Raw, lang: Language): string {
   if (code === "safety_blocked" && details.category === "S4" &&
@@ -136,24 +133,26 @@ async function request(s: Settings, path: string, body?: Raw, method = body ? "P
   }
 }
 
-const auditQuery = "actor bot tenant action risk_tier surface from to q limit"
-const routes: Record<string, [Flag, string]> = {
-  "GET /approvals": ["approvals", "status bot user risk_tier"],
-  "POST /approvals/:id/approve": ["approvals", "reason surface spoken_confirmation"],
-  "POST /approvals/:id/deny": ["approvals", "reason surface"],
-  "GET /caps": ["hard_caps", ""],
-  "PUT /caps": ["hard_caps", "scope bot_id daily monthly"],
-  "GET /usage": ["hard_caps", "bot_id"],
-  "GET /audit": ["audit", auditQuery],
-  "GET /audit/export": ["audit", auditQuery + " format"],
-  "POST /audit/:id/undo": ["undo", "reason surface"],
-  "POST /redact": ["secret_redaction", "value"],
-  "GET /kill-switch": ["kill_switch", ""],
-  "POST /kill-switch/pause": ["kill_switch", "scope scope_id reason surface"],
-  "POST /kill-switch/resume": ["kill_switch", "scope scope_id reason surface"],
-  "GET /breakers": ["circuit_breakers", ""],
-  "POST /breakers/:id/reset": ["circuit_breakers", "reason surface"],
-  "POST /dry-run": ["dry_run", "action payload risk_tier bot_id task_id store_id org_id surface usage"],
+// Values stay here. Blasto only needs to know what kind of value each field holds.
+const state = (value: unknown) => value === undefined ? "missing" : typeof value !== "string" ? "other" : value.trim() ? "text" : "blank"
+const short = (value: unknown) => typeof value === "string" ? value.slice(0, 64) : ""
+function checkBody(route: string, body: Raw | undefined, params: URLSearchParams) {
+  const caps = [body?.daily, body?.monthly].filter(x => x !== undefined)
+  const { valid, risk_tier } = rule<{ valid: boolean, risk_tier: Risk }>("trust-body", {
+    route, has_body: !!body, query: [...params.keys()], keys: Object.keys(body ?? {}),
+    spoken: body?.spoken_confirmation === undefined ? "missing" : String(body.spoken_confirmation === true),
+    reason: state(body?.reason), reason_length: typeof body?.reason === "string" ? body.reason.length : 0,
+    scope: short(body?.scope), scope_id: state(body?.scope_id), bot_id: state(body?.bot_id),
+    limits_ok: caps.every(x => object(x) && Object.entries(x).every(([metric, n]) => {
+      const number = typeof n === "number" && Number.isFinite(n)
+      return decide("trust-limit", {
+        metric, number, value: number ? n : 0, whole: Number.isSafeInteger(n), cents: number && Number(n.toFixed(6)) === n,
+      }) === "yes"
+    })),
+    action_state: state(body?.action), action: short(body?.action), risk: short(body?.risk_tier), risk_state: state(body?.risk_tier),
+  })
+  requireValid(valid)
+  return risk_tier
 }
 
 export async function trustRoute(req: Request, s: Settings, lang: Language) {
@@ -165,44 +164,16 @@ export async function trustRoute(req: Request, s: Settings, lang: Language) {
       parts[2] = segment(parts[2])
       pattern[2] = ":id"
     }
-    const route = routes[method + " " + pattern.join("/")]
-    if (!route) throw new TrustError(404, "not_found")
-    const [flag, keys] = route
+    const route = method + " " + pattern.join("/")
+    const { flag, fields } = rule<{ flag: Flag | "", fields: string }>("trust-route", [route])
+    if (!flag) throw new TrustError(404, "not_found")
     const body = method === "GET" ? undefined : await req.json<Raw>()
     requireValid(body === undefined || object(body))
     const params = url.searchParams
-    const fields = keys.split(" ")
-    requireValid([...params.keys()].every(k => !body && fields.includes(k)))
     const { surface } = actionContext(req, body ?? {})
-    if (body) {
-      requireValid(Object.keys(body).every(k => fields.includes(k)))
-      if (fields.includes("surface")) body.surface = surface
-      if (body.spoken_confirmation !== undefined) requireValid(body.spoken_confirmation === true)
-      if (body.reason !== undefined) requireValid(typeof body.reason === "string" && body.reason.length <= 1000)
-      if (parts[3] === "reset" || parts.join("/") === "/kill-switch/resume") requireValid(body.reason?.trim())
-      if (flag === "kill_switch") {
-        requireValid(["bot", "store", "org", "user", "tenant", "global"].includes(body.scope))
-        requireValid(["bot", "store", "org"].includes(body.scope)
-          ? typeof body.scope_id === "string" && body.scope_id.trim() : body.scope_id === undefined)
-      }
-      if (flag === "hard_caps") {
-        requireValid(["bot", "user", "tenant"].includes(body.scope))
-        requireValid(body.scope === "bot" ? typeof body.bot_id === "string" && body.bot_id.trim() : body.bot_id === undefined)
-        for (const limits of [body.daily, body.monthly]) {
-          if (limits === undefined) continue
-          requireValid(object(limits))
-          for (const [metric, n] of Object.entries(limits)) {
-            requireValid(typeof n === "number" && n >= 0 && Number.isFinite(n) && (metric === "spend_usd"
-              ? Number(n.toFixed(6)) === n : ["tool_calls", "tokens", "outbound_actions"].includes(metric) && Number.isSafeInteger(n)))
-          }
-        }
-      }
-      if (flag === "dry_run") {
-        requireValid(typeof body.action === "string" && body.action.trim() &&
-          (body.risk_tier === undefined || ["read", "write_reversible", "high_risk"].includes(body.risk_tier)))
-        body.risk_tier = riskTier(body.action, body.risk_tier)
-      }
-    }
+    const risk_tier = checkBody(route, body, params)
+    if (body && fields.split(" ").includes("surface")) body.surface = surface
+    if (body && flag === "dry_run") body.risk_tier = risk_tier
     const features = await discover(s)
     if (!features?.[flag]) throw new TrustError(404, "unavailable")
     const result = await request(s, parts.join("/"), body, method, params, surface)
@@ -211,17 +182,15 @@ export async function trustRoute(req: Request, s: Settings, lang: Language) {
     } })
     return Response.json(clean(result, s.core_token), { headers })
   } catch (e) {
+    if (e instanceof BlastoRuntimeError) throw e
     const failure = e instanceof SyntaxError || e instanceof URIError ? new TrustError(400, "invalid_request")
       : trustFailure(e) ?? new TrustError(502, "unavailable")
     return trustResponse(failure, lang, s.core_token)
   }
 }
 
-const scopes = {
-  "github.merge": "github:merge", "connector.read": "connector:read", "connector.invoke": "connector:invoke",
-  "vcs.review": "vcs:review", "message.send": "message:send",
-} as const
-async function withLease<T>(s: Settings, task: Task, scope: "jobs:submit" | typeof scopes[keyof typeof scopes],
+export type Downstream = "github.merge" | "connector.read" | "connector.invoke" | "vcs.review" | "message.send"
+async function withLease<T>(s: Settings, task: Task, scope: string,
                             execute: (token: string) => Promise<T>) {
   const input = { ...task, scopes: [scope] }
   const { lease, lease_token } = await request(s, "/leases", { ...input, ttl_seconds: 300 }, "POST", undefined, task.surface)
@@ -311,14 +280,13 @@ export async function redactJob<T>(s: Settings, value: T): Promise<T> {
 }
 
 function requireAllow(result: Raw) {
-  if (result.decision === "allow") return
-  const code = result.code ?? (result.decision === "approval_required" ? "approval_required" : "unavailable")
-  const status = code === "cap_exceeded" ? 429 : code === "carplay_forbidden" || code === "forbidden" ? 403 : 409
-  throw new TrustError(status, code, result)
+  const { allow, status, code } = rule<{ allow: boolean, status: number, code: string }>("trust-decision",
+    [String(result.decision), result.code == null ? "" : String(result.code)])
+  if (!allow) throw new TrustError(status, code, result)
 }
 
 // Only downstream effects use commit. Core routes reserve their own usage.
-export async function guardDownstream(s: Settings, action: keyof typeof scopes, payload: Raw, data: Raw, context: ActionContext) {
+export async function guardDownstream(s: Settings, action: Downstream, payload: Raw, data: Raw, context: ActionContext) {
   const { approval_id, bot_id, task_id } = data
   const dryRun = data.dry_run === true
   const features = await discover(s)
@@ -346,6 +314,6 @@ export async function guardDownstream(s: Settings, action: keyof typeof scopes, 
     requireAllow(result)
     if (typeof result.audit_id !== "string" || !result.audit_id) throw new TrustError(502, "unavailable")
   }
-  if (task && features.scoped_leases) await withLease(s, task, scopes[action], commit)
+  if (task && features.scoped_leases) await withLease(s, task, invoke("trust-scope", action), commit)
   else await commit()
 }

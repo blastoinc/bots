@@ -1,0 +1,52 @@
+// Supported languages and Accept-Language negotiation.
+
+
+
+
+
+export function supportedLanguage(tag: string): string {
+    const primary = tag.trim().split("-")[0] ?? "";
+    const lang = primary.toLowerCase();
+    return ["en", "es"].includes(lang) ? lang : "";
+}
+
+export function languageOf(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return supportedLanguage(input[0] ?? "");
+}
+
+export function quality(params: string[]): float {
+    for (const param of params) {
+        const parts: string[] = param.split("=");
+        const name = (parts[0] ?? "").trim().toLowerCase();
+        if (name === "q" && parts.length > 1) {
+            // Headers may shorten 0.5 to .5 and 1.0 to 1.
+            const written = (parts[1] ?? "").trim();
+            const value = (written.startsWith(".") ? "0" : "") + written + (written.endsWith(".") ? "0" : "");
+            if (const weight = float(value)) {
+                return weight;
+            } else {
+                return 0.0;
+            }
+        }
+    }
+    return 1.0;
+}
+
+// The first supported language with the highest weight wins. Weights above 1 are invalid.
+export function acceptedLanguage(raw: string): string {
+    const header: string[] = JSON.parse(raw);
+    const entries: string[] = (header[0] ?? "").split(",");
+    let best = "";
+    let weight = 0.0;
+    for (const entry of entries) {
+        const parts: string[] = entry.split(";");
+        const lang = supportedLanguage(parts[0] ?? "");
+        const q = quality(parts.slice(1, parts.length));
+        if (lang.length > 0 && q > weight && q <= 1.0) {
+            best = lang;
+            weight = q;
+        }
+    }
+    return best;
+}

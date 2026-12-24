@@ -1,4 +1,6 @@
 // Reserve one fifth for the reply, leaving at least half for small windows.
+import { digit, letter, mentions } from "./text.blasto";
+
 export function replyBudget(windowSize: u64): u64 {
     if (windowSize < 8192) return windowSize / 2;
     const reserve = windowSize / 5;
@@ -11,4 +13,39 @@ export function usageLevel(percent: u64): string {
     if (percent >= 85) return "high";
     if (percent >= 60) return "medium";
     return "low";
+}
+
+// A context window by model family. The catalog's own limit wins.
+export function modelWindow(model: string): u64 {
+    const id = model.toLowerCase();
+    if (mentions(id, ["claude", "anthropic"])) return 200000;
+    if (mentions(id, ["llama", "mistral", "mixtral", "qwen", "gemma", "deepseek", "ollama", "local", "@cf/"]) || phi(id)) return 32000;
+    if (mentions(id, ["gpt-4.1", "gpt-5", "gpt-6", "gemini-2.5", "gemini-3.5", "gemini-4-"]) || reasoning(id)) return 200000;
+    return 128000;
+}
+
+export function phi(id: string): boolean {
+    const parts: string[] = id.replaceAll("/", "-").split("-");
+    let i: u32 = 0;
+    while (i < parts.length) {
+        const part = parts[i] ?? "";
+        if (part.startsWith("phi") && digit(part.charAt(3) ?? "")) return true;
+        if (part === "phi" && digit((parts[i + 1] ?? "").charAt(0) ?? "")) return true;
+        i = i + 1;
+    }
+    return false;
+}
+
+export function reasoning(id: string): boolean {
+    const names: string[] = id.split("/");
+    return names.some(name => (name.startsWith("o3") || name.startsWith("o4")) && !alphanumeric(name.charAt(2) ?? ""));
+}
+
+export function alphanumeric(ch: string): boolean {
+    return letter(ch) || digit(ch);
+}
+
+export function windowFor(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return modelWindow(input[0] ?? "").toString();
 }

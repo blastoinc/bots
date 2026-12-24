@@ -27,6 +27,41 @@ export function invoke(op: string, input = "") {
   }
 }
 
+// JSON.stringify writes a lone surrogate as an escape that Blasto text cannot hold.
+const wellFormed = (json: string) => json.replace(/\\(?:ud[89a-f][0-9a-f]{2}|.)/g, m => m.length > 2 ? "\\ufffd" : m)
+
+type Fact = string | number | boolean | string[] | null | undefined
+// Named facts are grouped by type for blasto/facts.blasto. Null and undefined are left out. Lists pass through.
+function encode(data: Record<string, Fact> | unknown[]) {
+  if (Array.isArray(data)) return wellFormed(JSON.stringify(data))
+  const facts = { flags: {}, texts: {}, numbers: {}, lists: {} } as Record<string, Record<string, Fact>>
+  for (const [key, value] of Object.entries(data)) {
+    if (value == null) continue
+    const kind = typeof value === "boolean" ? "flags" : typeof value === "string" ? "texts" : typeof value === "number" ? "numbers" : "lists"
+    facts[kind][key] = value
+  }
+  return wellFormed(JSON.stringify(facts))
+}
+
+/** Runs a Blasto rule and reads its plain text result. */
+export const decide = (op: string, data: Record<string, Fact> | unknown[]) => invoke(op, encode(data))
+/** Runs a Blasto rule whose result is JSON. */
+export const rule = <T>(op: string, data: Record<string, Fact> | unknown[]): T => JSON.parse(decide(op, data))
+
+const remembered = new Map<string, string>()
+/** Remembers small, frequent decisions. The rules are deterministic. Never pass a secret or user content. */
+export function recall(op: string, data: Record<string, Fact> | unknown[]): string {
+  const input = JSON.stringify(data), key = op + " " + input
+  let result = remembered.get(key)
+  if (result === undefined) {
+    result = decide(op, data)
+    if (key.length > 512) return result
+    if (remembered.size >= 1000) remembered.delete(remembered.keys().next().value!)
+    remembered.set(key, result)
+  }
+  return result
+}
+
 function run(op: string, input: string): string {
   const values = [op, input];
   const maxBytes = 65536;

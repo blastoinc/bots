@@ -1,0 +1,84 @@
+// Tenant identity, roles, and who may see, post in or manage a shared space.
+import { Facts, bool, flag, quoted, record, text } from "./facts.blasto";
+import { wordy, yesNo } from "./text.blasto";
+
+export function identifier(value: string): boolean {
+    return value.length <= 128 && wordy(value, ".@+-");
+}
+
+export function identifierOp(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return yesNo(input.length === 1 && identifier(input[0] ?? ""));
+}
+
+// Everyone except the owner in the default workspace gets a separate storage prefix.
+export function identity(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const owner = identifier(text(input, "account")) ? text(input, "account") : "default";
+    const user = flag(input, "has_user") ? text(input, "user") : owner;
+    const home = user === owner && text(input, "workspace") === "default";
+    return record([
+        "valid", bool(identifier(user) && identifier(text(input, "workspace"))),
+        "owner", quoted(owner),
+        "user", quoted(user),
+        "prefix", quoted(home ? "" : "tenant/" + user + "/" + text(input, "workspace") + "/")
+    ]);
+}
+
+export function roleOk(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return yesNo(["viewer", "collaborator", "editor", "admin"].includes(input[0] ?? ""));
+}
+
+// Roles are empty when there is no membership. reader is person, bot, or unknown for an unrecognized bot ID.
+export interface SpaceInput {
+    reader: string;
+    owns: boolean;
+    scope: string;
+    same_workspace: boolean;
+    member: boolean;
+    human_role: string;
+    project_role: string;
+    bot_member: boolean;
+    bot_role: string;
+    bot_scope: string;
+}
+
+export interface SpaceAccess {
+    visible: boolean;
+    can_post: boolean;
+    can_manage: boolean;
+}
+
+export function spaceVisible(s: SpaceInput): boolean {
+    if (s.reader === "unknown") return false;
+    if (s.reader === "bot") {
+        if (s.scope === "system_wide") return s.bot_scope === "system_wide";
+        return s.owns && s.bot_member;
+    }
+    if (s.owns || s.scope === "system_wide") return true;
+    if (s.scope === "workspace") return s.same_workspace && s.member;
+    return s.member || s.project_role.length > 0;
+}
+
+export function spaceCanPost(s: SpaceInput): boolean {
+    const bot = s.reader === "bot";
+    if (bot && !s.owns) return false;
+    let role = bot ? s.bot_role : s.human_role;
+    if (role.length === 0 && s.scope === "shared") role = s.project_role;
+    return role.length > 0 && role !== "viewer";
+}
+
+export function spaceAccess(raw: string): string {
+    const spaces: SpaceInput[] = JSON.parse(raw);
+    const results: SpaceAccess[] = [];
+    for (const s of spaces) {
+        const visible = spaceVisible(s);
+        results.push({
+            visible: visible,
+            can_post: spaceCanPost(s),
+            can_manage: s.reader === "person" && visible && (s.owns || s.human_role === "admin")
+        });
+    }
+    return JSON.stringify(results);
+}

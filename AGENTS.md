@@ -1,6 +1,6 @@
 # Blasto Bots: agent guide
 
-TypeScript Cloudflare Worker (`src/`). Applies to Claude Code, Codex and all coding agents.
+Cloudflare Worker with its business rules in Blasto (`blasto/`) and a thin TypeScript bridge (`src/`). Applies to Claude Code, Codex and all coding agents.
 
 ## Rules
 
@@ -106,3 +106,9 @@ Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on
 
 ## Language Requirement (Blasto Only)
 All Cloudflare Worker application logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress Worker business logic back into TypeScript or JavaScript; keep TypeScript/JavaScript strictly limited to the minimal Cloudflare Worker / WASI runtime bridge and build/test tooling.
+
+- Put every new or changed rule in a `blasto/*.blasto` module and add its operation to `dispatch` in `blasto/main.blasto`. This covers routing, validation, permissions, limits, state changes and error choices.
+- Call rules through `decide`, `rule` or `recall` in `src/blasto-runtime.ts`. Use `recall` only for small values that are neither secret nor user content.
+- TypeScript may handle HTTP, storage, cryptography, provider calls, `Intl` formatting, binary file parsing, text search and UI templates. Never copy a Blasto rule into it.
+- A missing fact stops the module, so the request is refused. Never catch `BlastoRuntimeError` to allow access.
+- Test every operation in `test/blasto-rules.test.js`. Run `npm run test:blasto` and `npm run build:blasto`, then commit `generated/blasto` with its sources. CI runs `node scripts/build-blasto.mjs --check`.

@@ -1,0 +1,72 @@
+// Named values from the TypeScript bridge. Reading a value the bridge did not send stops the program,
+// so a mistake there refuses the request instead of choosing a default.
+export interface Facts {
+    flags: Map<string, boolean>;
+    texts: Map<string, string>;
+    numbers: Map<string, float>;
+    lists: Map<string, string[]>;
+}
+
+export function flag(facts: Facts, key: string): boolean {
+    if (const value = facts.flags.get(key)) {
+        return value;
+    } else {
+        const missing: boolean[] = [];
+        return missing[0];
+    }
+}
+
+export function text(facts: Facts, key: string): string {
+    if (const value = facts.texts.get(key)) {
+        return value;
+    } else {
+        const missing: string[] = [];
+        return missing[0];
+    }
+}
+
+export function number(facts: Facts, key: string): float {
+    if (const value = facts.numbers.get(key)) {
+        return value;
+    } else {
+        const missing: float[] = [];
+        return missing[0];
+    }
+}
+
+export function listed(facts: Facts, key: string, item: string): boolean {
+    if (const items = facts.lists.get(key)) {
+        return items.includes(item);
+    } else {
+        const missing: boolean[] = [];
+        return missing[0];
+    }
+}
+
+export function listSize(facts: Facts, key: string): u32 {
+    if (const items = facts.lists.get(key)) {
+        return items.length;
+    } else {
+        const missing: u32[] = [];
+        return missing[0];
+    }
+}
+
+export function quoted(value: string): string {
+    return JSON.stringify(value);
+}
+
+export function bool(value: boolean): string {
+    return value ? "true" : "false";
+}
+
+// Builds a JSON object from alternating names and JSON values.
+export function record(parts: string[]): string {
+    let json = "{";
+    let i: u32 = 0;
+    while (i < parts.length) {
+        json = json + (i > 0 ? "," : "") + JSON.stringify(parts[i]) + ":" + parts[i + 1];
+        i = i + 2;
+    }
+    return json + "}";
+}

@@ -1,0 +1,47 @@
+// Worker status, disk warnings and rounded capacity. An unknown measure is left out and stays null.
+import { Facts, bool, number, quoted, record, text } from "./facts.blasto";
+
+export function tenths(value: float): string {
+    return JSON.stringify(Math.floor(value * 10.0 + 0.5) / 10.0);
+}
+
+export function shown(input: Facts, key: string): string {
+    if (const value = input.numbers.get(key)) {
+        return tenths(value);
+    } else {
+        return "null";
+    }
+}
+
+export function below(input: Facts, key: string, limit: float): boolean {
+    if (const value = input.numbers.get(key)) {
+        return value < limit;
+    } else {
+        return false;
+    }
+}
+
+// Warn below 15% or 10 GB of free disk. A reported share wins over one worked out from the sizes.
+export function workerSummary(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let share = shown(input, "disk_pct");
+    let low = below(input, "disk_pct", 15.0) || below(input, "disk_free", 10.0);
+    if (share === "null" && input.numbers.has("disk_free") && input.numbers.has("disk_total")
+        && number(input, "disk_total") !== 0.0) {
+        const percent = number(input, "disk_free") / number(input, "disk_total") * 100.0;
+        share = tenths(percent);
+        low = low || percent < 15.0;
+    }
+    const status = match (text(input, "status")) {
+        "busy" => "busy", "online" => "online", "idle" => "online", "ready" => "online", _ => "offline"
+    };
+    return record([
+        "status", quoted(status),
+        "low_disk", bool(low),
+        "disk_free", shown(input, "disk_free"),
+        "disk_total", shown(input, "disk_total"),
+        "disk_pct", share,
+        "ram_free", shown(input, "ram_free"),
+        "ram_total", shown(input, "ram_total")
+    ]);
+}

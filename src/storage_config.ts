@@ -1,3 +1,4 @@
+import { rule } from "./blasto-runtime.ts"
 import { validUrl } from "./onboarding.ts"
 
 export const fields = {
@@ -52,21 +53,15 @@ export function validateStorage(input: unknown, current = defaultStorage) {
     const names = schema[data.provider]
     check(section, Object.keys(data).every(k => k === "provider" || names.includes(k)), "Unsupported fields. Use credential environment names only.")
     const clean: Record<string, string> = { provider: data.provider }
-    for (const name of names) {
-      const value = data[name]
-      const optional = ["endpoint", "prefix", "connection_env", "database_id", "hyperdrive_id"].includes(name) || (data.provider === "r2" && name === "bucket")
-      if (optional && (value === undefined || value === "")) continue
-      const key = section + "." + name
-      if (typeof value !== "string" || !value.trim()) {
-        check(key, false, "Required text")
-        continue
-      }
-      const text = value.trim()
-      if (name === "binding" || name.endsWith("_env"))
-        check(key, /^[A-Za-z_][A-Za-z0-9_]*$/.test(text), "Expected a binding or environment variable name")
-      else if (name === "endpoint") check(key, validUrl(text), "Use an HTTP(S) URL without credentials, query or fragment")
-      else check(key, (name === "prefix" ? /^[\w./-]+$/ : /^[\w.-]+$/).test(text), "Invalid storage identifier")
-      clean[name] = text
+    const text = (name: string) => typeof data[name] === "string" ? data[name].trim() : ""
+    const facts = names.map(name => ({ name, value: text(name), url: validUrl(text(name)),
+      state: data[name] === undefined ? "missing" : data[name] === "" ? "empty" : text(name) ? "text" : "blank" }))
+    // The first item names the provider.
+    const results = rule<{ name: string; message: string; keep: boolean }[]>("storage-fields",
+      [{ name: "provider", value: data.provider, url: false, state: "text" }, ...facts])
+    for (const { name, message, keep } of results) {
+      check(section + "." + name, !message, message)
+      if (keep) clean[name] = text(name)
     }
     Object.assign(config, { [section]: clean })
   }

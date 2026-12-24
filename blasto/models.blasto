@@ -1,0 +1,386 @@
+// Model catalog, legacy ID migration and the family and speed shown for each model.
+import { Facts, quoted, record, text } from "./facts.blasto";
+import { after, allDigits, before, charOf, digit, letter, mentions, wordChar, wordy } from "./text.blasto";
+
+export interface Alias {
+    key: string;
+    model: string;
+}
+
+export interface ModelCatalog {
+    openai: string[];
+    anthropic: string[];
+    xai: string[];
+    gemini: string[];
+    aliases: Alias[];
+}
+
+export function modelCatalog(): ModelCatalog {
+    return {
+        openai: ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
+        anthropic: ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6"],
+        xai: ["grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning", "grok-4.3", "grok-4.7"],
+        gemini: ["gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-carbon", "gemini-4-fable"],
+        aliases: [
+            { key: "gpt-4o", model: "gpt-6.2-sol" },
+            { key: "gpt-4o-mini", model: "gpt-6-luna" },
+            { key: "gpt-4.1", model: "gpt-6.2-sol" },
+            { key: "gpt-4.1-mini", model: "gpt-6-luna" },
+            { key: "gpt-4.1-nano", model: "gpt-6-luna" },
+            { key: "gpt-5", model: "gpt-6.2-sol" },
+            { key: "gpt-5-mini", model: "gpt-6-luna" },
+            { key: "gpt-5-nano", model: "gpt-6-luna" },
+            { key: "gpt-5-pro", model: "gpt-6.3-astra" },
+            { key: "gpt-5-codex", model: "gpt-6.3-astra" },
+            { key: "gpt-5.1", model: "gpt-6.2-sol" },
+            { key: "gpt-5.2", model: "gpt-6.2-sol" },
+            { key: "gpt-5.3", model: "gpt-6.2-sol" },
+            { key: "gpt-5.4", model: "gpt-6.2-sol" },
+            { key: "gpt-5.5", model: "gpt-6.2-sol" },
+            { key: "gpt-5.1-codex", model: "gpt-6.3-astra" },
+            { key: "gpt-5.2-codex", model: "gpt-6.3-astra" },
+            { key: "gpt-5.3-codex", model: "gpt-6.3-astra" },
+            { key: "codex", model: "gpt-6.3-astra" },
+            { key: "codex-1", model: "gpt-6.3-astra" },
+            { key: "codex-mini", model: "gpt-6-luna" },
+            { key: "codex-mini-latest", model: "gpt-6-luna" },
+            { key: "codex-latest", model: "gpt-6.3-astra" },
+            { key: "haiku", model: "claude-haiku-5-5" },
+            { key: "sonnet", model: "claude-sonnet-5-6" },
+            { key: "opus", model: "claude-opus-5-6" },
+            { key: "claude-3-5-haiku", model: "claude-haiku-5-5" },
+            { key: "claude-3-5-sonnet", model: "claude-sonnet-5-6" },
+            { key: "claude-3-7-sonnet", model: "claude-sonnet-5-6" },
+            { key: "claude-3-5", model: "claude-sonnet-5-6" },
+            { key: "claude-3-7", model: "claude-sonnet-5-6" },
+            { key: "claude-opus-4.5", model: "claude-opus-5-6" },
+            { key: "claude-opus-4.6", model: "claude-opus-5-6" },
+            { key: "claude-sonnet-4", model: "claude-sonnet-5-6" },
+            { key: "claude-opus-4", model: "claude-opus-5-6" },
+            { key: "claude-opus-4-5", model: "claude-opus-5-6" },
+            { key: "claude-opus-4-6", model: "claude-opus-5-6" },
+            { key: "grok-2", model: "grok-4.7" },
+            { key: "grok-3", model: "grok-4.7" },
+            { key: "grok-4", model: "grok-4.7" },
+            { key: "grok-4.1", model: "grok-4.7" },
+            { key: "grok-code-fast-1", model: "grok-4.20-0309-non-reasoning" },
+            { key: "gemini-1.5-pro", model: "gemini-4-fable" },
+            { key: "gemini-2.0-pro", model: "gemini-4-fable" },
+            { key: "gemini-2.5-pro", model: "gemini-4-fable" },
+            { key: "gemini-1.5-flash", model: "gemini-4-neon" },
+            { key: "gemini-2.0-flash", model: "gemini-4-neon" },
+            { key: "gemini-2.5-flash", model: "gemini-4-neon" },
+            { key: "gemini-2.0-flash-lite", model: "gemini-3.5-flash-lite" },
+            { key: "gemini-2.5-flash-lite", model: "gemini-3.5-flash-lite" }
+        ]
+    };
+}
+
+export function catalogJson(): string {
+    return JSON.stringify(modelCatalog());
+}
+
+// Installation aliases win over the built-in table.
+export function aliasOf(id: string, aliases: Alias[]): string {
+    for (const alias of aliases) {
+        if (alias.key === id) return alias.model;
+    }
+    const catalog: ModelCatalog = modelCatalog();
+    for (const alias of catalog.aliases) {
+        if (alias.key === id) return alias.model;
+    }
+    return "";
+}
+
+// Drops one release suffix: -latest, -20250101 or -2025-01-01.
+export function releaseBase(id: string): string {
+    if (id.endsWith("-latest")) return before(id, id.length - 7);
+    if (id.length > 9 && charOf(id, id.length - 9) === "-" && allDigits(after(id, id.length - 8)))
+        return before(id, id.length - 9);
+    if (id.length > 11 && charOf(id, id.length - 11) === "-") {
+        const date = after(id, id.length - 10);
+        const parts: string[] = date.split("-");
+        if (parts.length === 3) {
+            const year = parts[0] ?? "";
+            const month = parts[1] ?? "";
+            const day = parts[2] ?? "";
+            if (year.length === 4 && month.length === 2 && day.length === 2
+                && allDigits(year) && allDigits(month) && allDigits(day)) return before(id, id.length - 11);
+        }
+    }
+    return id;
+}
+
+export function gpt5(version: string): boolean {
+    return version === "5" || (version.startsWith("5.") && allDigits(after(version, 2)));
+}
+
+export function openaiFamily(base: string): string {
+    const parts: string[] = base.split("-");
+    const head = parts[0] ?? "";
+    const version = parts[1] ?? "";
+    let old = false;
+    if (head === "gpt" && (version === "4o" || version === "4.1" || gpt5(version))) {
+        old = parts.slice(2, parts.length).every(part =>
+            ["mini", "nano", "pro", "chat", "codex", "max", "spark"].includes(part));
+    } else if (head === "codex" && parts.length === 2) {
+        old = gpt5(version) || ["mini", "max", "pro"].includes(version);
+    }
+    if (!old) return "";
+    if (mentions(base, ["mini", "nano", "spark"])) return "gpt-6-luna";
+    return mentions(base, ["codex", "pro", "max"]) ? "gpt-6.3-astra" : "gpt-6.2-sol";
+}
+
+export function anthropicFamily(base: string): string {
+    let rest = base.stripPrefix("claude-");
+    for (const generation of ["3.5-", "3.7-", "3-5-", "3-7-", "3-"]) {
+        if (rest.startsWith(generation)) {
+            rest = rest.stripPrefix(generation);
+            break;
+        }
+    }
+    for (const family of ["haiku", "sonnet", "opus"]) {
+        if (!rest.startsWith(family)) continue;
+        const tail = after(rest, family.length);
+        const minor = after(tail, 3);
+        if (tail !== "" && tail !== "-4" && !((tail.startsWith("-4.") || tail.startsWith("-4-")) && allDigits(minor)))
+            return "";
+        if (family === "haiku") return "claude-haiku-5-5";
+        return family === "sonnet" ? "claude-sonnet-5-6" : "claude-opus-5-6";
+    }
+    return "";
+}
+
+export function xaiFamily(base: string): string {
+    const parts: string[] = base.split("-");
+    if ((parts[0] ?? "") !== "grok" || !["2", "3", "4", "4.1"].includes(parts[1] ?? "")) return "";
+    let i: u32 = 2;
+    while (i < parts.length) {
+        const part = parts[i] ?? "";
+        if (part === "non") {
+            if ((parts[i + 1] ?? "") !== "reasoning") return "";
+            i = i + 1;
+        } else if (!["mini", "fast", "reasoning"].includes(part) && !(part.length === 4 && allDigits(part))) {
+            return "";
+        }
+        i = i + 1;
+    }
+    if (base.includes("reasoning") && !base.includes("non-reasoning")) return "grok-4.20-0309-reasoning";
+    return mentions(base, ["mini", "fast", "non-reasoning"]) ? "grok-4.20-0309-non-reasoning" : "grok-4.7";
+}
+
+export function geminiFamily(base: string): string {
+    const parts: string[] = base.split("-");
+    if ((parts[0] ?? "") !== "gemini" || !["1.5", "2.0", "2.5"].includes(parts[1] ?? "")) return "";
+    let i: u32 = 2;
+    if ((parts[i] ?? "") === "pro") {
+        i = i + 1;
+    } else if ((parts[i] ?? "") === "flash") {
+        i = i + 1;
+        if ((parts[i] ?? "") === "lite") i = i + 1;
+    }
+    const release = parts[i] ?? "";
+    if (release.length === 3 && allDigits(release)) {
+        i = i + 1;
+    } else if (release === "preview") {
+        i = i + 1;
+        const month = parts[i] ?? "";
+        const day = parts[i + 1] ?? "";
+        if (month.length === 2 && day.length === 2 && allDigits(month) && allDigits(day)) i = i + 2;
+    }
+    if (i !== parts.length) return "";
+    if (base.includes("lite")) return "gemini-3.5-flash-lite";
+    return base.includes("flash") ? "gemini-4-neon" : "gemini-4-fable";
+}
+
+export function resolveBare(id: string, aliases: Alias[]): string {
+    if (id === "auto") return id;
+    const exact = aliasOf(id, aliases);
+    if (exact.length > 0) return exact;
+    const base = releaseBase(id);
+    const known = aliasOf(base, aliases);
+    if (known.length > 0) return known;
+    const openai = openaiFamily(base);
+    if (openai.length > 0) return openai;
+    const anthropic = anthropicFamily(base);
+    if (anthropic.length > 0) return anthropic;
+    const xai = xaiFamily(base);
+    return xai.length > 0 ? xai : geminiFamily(base);
+}
+
+// Returns the current ID, or empty text to keep the value unchanged. Only entire old chat IDs
+// match, so live and voice models, deployment names and arbitrary namespaces stay intact.
+export function migrated(value: string, aliases: Alias[]): string {
+    const id = value.trim().toLowerCase();
+    if (id.length === 0 || id.length > 256) return "";
+    if (id === "auto") return id;
+    const direct = aliasOf(id, aliases);
+    if (direct.length > 0) return direct;
+    let rest = id;
+    let vendors = "";
+    let looking = true;
+    while (looking) {
+        looking = false;
+        for (const vendor of ["openai/", "anthropic/", "google/", "x-ai/"]) {
+            if (rest.startsWith(vendor) && rest.length > vendor.length && aliasOf(rest, aliases).length === 0) {
+                vendors = vendors + vendor;
+                rest = after(rest, vendor.length);
+                looking = true;
+                break;
+            }
+        }
+    }
+    const current = resolveBare(rest, aliases);
+    if (current.length === 0 || (vendors.length > 0 && current === rest)) return "";
+    return vendors + current;
+}
+
+export function migrateModel(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const aliases: Alias[] = [];
+    if (const keys = input.lists.get("alias_keys")) {
+        if (const models = input.lists.get("alias_models")) {
+            let i: u32 = 0;
+            while (i < keys.length) {
+                aliases.push({ key: keys[i], model: models[i] });
+                i = i + 1;
+            }
+        } else {
+        }
+    } else {
+    }
+    return migrated(text(input, "value"), aliases);
+}
+
+export function modelNameOk(value: string): boolean {
+    const first = charOf(value, 0);
+    return value.length <= 200 && (wordChar(first) || first === "@") && wordy(value, "@.:/-");
+}
+
+export function providerNameOk(value: string): boolean {
+    const first = charOf(value, 0);
+    return value.length <= 200 && (letter(first) || digit(first)) && wordy(value, ".-");
+}
+
+export function nameCheck(raw: string): string {
+    const names: string[] = JSON.parse(raw);
+    const value = names[1] ?? "";
+    const ok = (names[0] ?? "") === "provider" ? providerNameOk(value) : modelNameOk(value);
+    return ok ? "yes" : "no";
+}
+
+export function familyOf(name: string): string {
+    const id = name.toLowerCase();
+    if (mentions(id, ["claude", "anthropic", "opus", "sonnet", "haiku"])) return "Claude";
+    if (mentions(id, ["gemini", "google", "fable", "carbon", "neon"])) return "Gemini";
+    if (mentions(id, ["grok", "xai"])) return "Grok";
+    if (mentions(id, ["gpt", "codex", "openai"]) || ["luna", "sol", "astra"].includes(id)
+        || (charOf(id, 0) === "o" && digit(charOf(id, 1)))) return "GPT";
+    return "Custom";
+}
+
+// A word with no letter directly before or after it.
+export function standsAlone(text: string, word: string): boolean {
+    let rest = text;
+    let previous = "";
+    while (rest.length >= word.length) {
+        const at = rest.indexOf(word) ?? rest.length;
+        if (at === rest.length) return false;
+        if (at > 0) previous = charOf(rest, at - 1);
+        if (!letter(previous) && !letter(charOf(rest, at + word.length))) return true;
+        previous = charOf(rest, at);
+        rest = after(rest, at + 1);
+    }
+    return false;
+}
+
+export function reasoningSeries(id: string): boolean {
+    let i: u32 = 0;
+    while (i < id.length) {
+        if (charOf(id, i) === "o" && digit(charOf(id, i + 1)) && !letter(charOf(id, i + 2))
+            && (i === 0 || !letter(charOf(id, i - 1)))) return true;
+        i = i + 1;
+    }
+    return false;
+}
+
+export function speedOf(model: string): string {
+    const id = model.toLowerCase();
+    for (const word of ["fast", "mini", "nano", "flash", "haiku", "lite", "instant", "luna", "non-reasoning"]) {
+        if (standsAlone(id, word)) return "fast";
+    }
+    for (const word of ["opus", "fable", "astra", "carbon", "grok-4.7", "pro", "codex", "deep", "reasoning", "max"]) {
+        if (standsAlone(id, word)) return "deep";
+    }
+    return reasoningSeries(id) ? "deep" : "standard";
+}
+
+export function displayName(model: string): string {
+    const name = match (model) {
+        "auto" => "Auto",
+        "gpt-6-luna" => "Luna",
+        "gpt-6.2-sol" => "Sol",
+        "gpt-6.3-astra" => "Astra",
+        "claude-haiku-5-5" => "Haiku 5.5",
+        "claude-sonnet-5-6" => "Sonnet 5.6",
+        "claude-opus-5-5" => "Opus 5.5",
+        "claude-opus-5-6" => "Opus 5.6",
+        "grok-4.3" => "Grok 4.3",
+        "grok-4.7" => "Grok 4.7",
+        "gemini-3.5-flash-lite" => "Flash Lite",
+        "gemini-4-neon" => "Neon",
+        "gemini-4-carbon" => "Carbon",
+        "gemini-4-fable" => "Fable",
+        _ => ""
+    };
+    if (name.length > 0) return name;
+    let start: u32 = 0;
+    let i: u32 = 0;
+    while (i < model.length) {
+        if (charOf(model, i) === "/") start = i + 1;
+        i = i + 1;
+    }
+    return after(model, start);
+}
+
+export function describeModel(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const model = input[0] ?? "";
+    const difficulty = input[1] ?? "auto";
+    if (model === "auto") {
+        const speed = match (difficulty) { "low" => "fast", "high" => "deep", _ => "standard" };
+        return record([
+            "family", quoted("Auto"),
+            "speed", quoted(speed),
+            "name", quoted("Auto")
+        ]);
+    }
+    return record([
+        "family", quoted(familyOf(model)),
+        "speed", quoted(speedOf(model)),
+        "name", quoted(displayName(model))
+    ]);
+}
+
+// Keep a bot's provider unless it clearly belongs to another model family.
+export function sameFamily(provider: string, model: string): boolean {
+    const a = familyOf(provider);
+    const b = familyOf(model);
+    return a === b || a === "Custom" || b === "Custom";
+}
+
+export function defaultGroup(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return match (input[0] ?? "") {
+        "openai" => "openai",
+        "codex" => "openai",
+        "anthropic" => "anthropic",
+        "claude" => "anthropic",
+        "xai" => "xai",
+        "grok" => "xai",
+        "gemini" => "gemini",
+        "gemini_cli" => "gemini",
+        "google" => "gemini",
+        _ => ""
+    };
+}

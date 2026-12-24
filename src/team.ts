@@ -1,10 +1,11 @@
+import { decide, recall } from "./blasto-runtime.ts"
 import { translator } from "./i18n/messages.ts"
 import type { Pointer } from "./storage.ts"
 import type { Context } from "./vibe.ts"
 import type { AttachmentRef } from "./attachments.ts"
 import type { Entry } from "./system-context.ts"
 import { buildContext, headings, type ContextFile } from "./context-budget.ts"
-import { compatible, describe, migrateModel, type ModelInfo, type SpeedMode } from "./models.ts"
+import { describe, type ModelInfo, type SpeedMode } from "./models.ts"
 import type { Settings } from "./core-connection.ts"
 
 export interface Bot {
@@ -125,43 +126,36 @@ export function recipients(bots: Bot[], room: Room, text: string) {
 export function handoff(bots: Bot[], from: Bot, to: string, hop: number, limit: number) {
   const t = translator("en")
   const target = bots.find((b) => b.name.toLowerCase() === to.toLowerCase())
-  if (!target) return t("unknown", { name: to })
-  if (target.id === from.id) return t("self", { name: to })
-  if (hop >= limit) return t("maxHops", { limit })
-  return target
-}
-
-const picked = (value?: string) => {
-  const name = value?.trim()
-  return name && name !== "auto" ? name : undefined
+  const verdict = decide("handoff", { found: !!target, own: target?.id === from.id, hop, limit })
+  if (target && verdict === "allow") return target
+  return verdict === "self" ? t("self", { name: to }) : verdict === "maxHops" ? t("maxHops", { limit }) : t("unknown", { name: to })
 }
 
 // Apply profile defaults only at use time. Editing a bot must never pin an inherited selection.
 export function withDefaults(bot: Bot, settings: Settings): Bot {
   const { routing } = bot
-  const inherit = !picked(routing.model) && !picked(routing.provider)
+  const { inherit, model, provider }: { inherit: boolean, model: string, provider: string } = JSON.parse(recall("turn-defaults", {
+    model: routing.model ?? "", provider: routing.provider ?? "",
+    default_model: settings.default_model ?? "", default_provider: settings.default_provider ?? "",
+  }))
   return { ...bot, routing: {
     ...routing,
-    ...(inherit && { model: picked(settings.default_model), provider: picked(settings.default_provider) }),
+    ...(inherit && { model: model || undefined, provider: provider || undefined }),
     speed_mode: routing.speed_mode ?? settings.speed_mode,
   } }
 }
 
 // Core selects the model unless the message or the bot names a provider or model.
 export function routeTurn(routing: Bot["routing"], options: TurnOptions) {
-  const override = picked(options.model)
-  const chosen = picked(options.provider)
-  const own = picked(routing.provider)
-  const selected = override ?? (chosen && chosen !== own ? undefined : picked(routing.model))
-  const model = selected && migrateModel(selected)
-  const provider = chosen ?? (override && !compatible(own ?? "", override) ? undefined : own)
-  const smart = options.smart_routing ?? routing.smart_routing ?? (model || provider ? undefined : true)
+  const { model, provider, auto_model_selection }: Record<string, string> = JSON.parse(recall("turn-route", {
+    model: options.model ?? "", provider: options.provider ?? "", smart: String(options.smart_routing ?? ""),
+    bot_model: routing.model ?? "", bot_provider: routing.provider ?? "", bot_smart: String(routing.smart_routing ?? ""),
+  }))
   const speed_mode = options.speed_mode ?? routing.speed_mode
   return {
-    difficulty: routing.difficulty, provider, model,
+    difficulty: routing.difficulty, provider: provider || undefined, model: model || undefined,
     ...(speed_mode && { speed_mode }),
-    // An explicit model already wins, so only an opt-out matters alongside it.
-    ...(smart !== undefined && !(smart && model) && { auto_model_selection: smart }),
+    ...(auto_model_selection && { auto_model_selection: auto_model_selection === "true" }),
   }
 }
 

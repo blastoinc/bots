@@ -1,0 +1,17 @@
+// Push subscription checks. Each state is text, or invalid for anything missing or empty.
+import { Facts, flag, text } from "./facts.blasto";
+
+export function subscriptionError(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const kind = text(input, "kind");
+    if (kind === "web") {
+        if (!flag(input, "endpoint")) return "Missing or invalid endpoint";
+        if (!flag(input, "https")) return "Push endpoint must use https";
+        if (!flag(input, "p256dh")) return "Missing or invalid p256dh key";
+        return flag(input, "auth") ? "" : "Missing or invalid auth key";
+    }
+    if (kind !== "apns" && kind !== "fcm") return "Push kind must be web, apns or fcm";
+    if (!["", "ios", "android"].includes(text(input, "platform"))) return "Invalid platform";
+    if (!flag(input, "token")) return "Missing or invalid token";
+    return flag(input, "device") ? "" : "Missing or invalid device_id";
+}

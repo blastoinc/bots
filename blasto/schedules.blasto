@@ -1,0 +1,78 @@
+// Schedule wording, chat requests, delivery timing and error replies.
+import { Facts, flag, number, quoted, record, text } from "./facts.blasto";
+
+export function scheduleFailure(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const source = text(input, "source");
+    let status: i64 = 502;
+    if (source === "api") status = i64(number(input, "status"));
+    if (source === "core" && [400, 403, 404, 409].includes(i64(number(input, "status")))) status = i64(number(input, "status"));
+    if (source === "syntax") status = 400;
+    const key = match (status) {
+        404 => "scheduleMissing", 403 => "forbidden", 400 => "scheduleInvalid", 503 => "scheduleUnavailable", _ => "scheduleFailed"
+    };
+    return record(["status", JSON.stringify(status), "key", quoted(key)]);
+}
+
+// Whole minutes read better than seconds.
+export function intervalLabel(raw: string): string {
+    const input: float[] = JSON.parse(raw);
+    const seconds = input[0];
+    const minutes = seconds / 60.0;
+    if (seconds === 60.0) return record(["key", quoted("scheduleMinute"), "count", "1"]);
+    if (Math.floor(minutes) === minutes) return record(["key", quoted("scheduleEvery"), "count", JSON.stringify(minutes)]);
+    return record(["key", quoted("scheduleSeconds"), "count", JSON.stringify(seconds)]);
+}
+
+export function countOf(value: string): i64 {
+    if (value.length === 0 || value.length > 15) return -1;
+    if (const count = i64(value)) {
+        return count;
+    } else {
+        return -1;
+    }
+}
+
+export function noRequest(): string {
+    return record(["kind", quoted("")]);
+}
+
+// The bridge finds the cadence in the message. The prompt must sit entirely before or after it.
+export function chatSchedule(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const leading = flag(input, "before");
+    if (leading === flag(input, "after")) return noRequest();
+    const side = quoted(leading ? "before" : "after");
+    const count = countOf(text(input, "count"));
+    if (count > 0) {
+        const minutes = text(input, "unit").toLowerCase().startsWith("h") ? count * 60 : count;
+        return record(["kind", quoted("interval"), "prompt", side, "every_minutes", JSON.stringify(minutes)]);
+    }
+    let hour = countOf(text(input, "hour"));
+    const minute = text(input, "minute").length > 0 ? text(input, "minute") : "00";
+    const period = text(input, "period").toLowerCase();
+    if (hour < 0 || countOf(minute) >= 60) return noRequest();
+    if (period.length > 0) {
+        if (hour < 1 || hour > 12) return noRequest();
+        hour = hour % 12 + (period === "p" ? 12 : 0);
+    } else if (hour > 23) {
+        return noRequest();
+    }
+    const time = hour.toString().padStart(2, "0") + ":" + minute;
+    return record(["kind", quoted("daily"), "prompt", side, "time", quoted(time)]);
+}
+
+// Milliseconds until the next result check. Unfinished work is checked again soon.
+export function pollDelay(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "complete")) return "4000";
+    return flag(input, "paused") ? "300000" : "30000";
+}
+
+// A job counts only when every part of its origin matches the schedule that asked for it.
+export function jobDelivery(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "same_schedule") || !flag(input, "same_run") || !flag(input, "same_owner") || !flag(input, "same_bot")
+        || !flag(input, "same_workspace") || !flag(input, "same_conversation") || text(input, "kind") !== "bots") return "skip";
+    return ["waiting", "running", "queued"].includes(text(input, "status")) ? "wait" : "deliver";
+}

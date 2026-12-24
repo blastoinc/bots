@@ -1,27 +1,17 @@
+import { recall } from "../blasto-runtime.ts"
+
 export const SUPPORTED_LANGUAGES = ["en", "es"] as const
 export type Language = typeof SUPPORTED_LANGUAGES[number]
 export const DEFAULT_LANGUAGE = "en"
 
 export function normalizeLanguage(tag: unknown): Language | null {
   if (typeof tag !== "string") return null
-  const primary = tag.trim().split("-")[0].toLowerCase()
-  return SUPPORTED_LANGUAGES.find(lang => lang === primary) ?? null
+  return (recall("language", [tag.trim().slice(0, 64)]) || null) as Language | null
 }
 
 export function languageFromAcceptLanguage(header?: string | null): Language | null {
-  let best: Language | null = null
-  let weight = 0
-  for (const entry of header?.split(",") ?? []) {
-    const [tag, ...params] = entry.split(";")
-    const lang = normalizeLanguage(tag)
-    const quality = params.find(p => /^\s*q\s*=/i.test(p))
-    const q = quality ? Number(quality.split("=")[1]) : 1
-    if (lang && q > weight && q <= 1) {
-      best = lang
-      weight = q
-    }
-  }
-  return best
+  // Browsers send short headers. The limit bounds the work for any other client.
+  return header ? (recall("accept-language", [header.slice(0, 1000)]) || null) as Language | null : null
 }
 
 export function requestLanguage(req: Request, db: SyncKvStorage, login = false): Language {

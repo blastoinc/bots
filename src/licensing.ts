@@ -1,3 +1,5 @@
+import { decide, rule } from "./blasto-runtime.ts"
+
 export interface LicenseConfig {
   // Optional Service Binding to Blasto Admin for Workers on the same Cloudflare account.
   ADMIN?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
@@ -34,15 +36,17 @@ const empty = { plan: null, expires_at: null, entitlements: null }
 // Project only public status fields. Admin's redemption response also contains the key.
 function describe(mode: string, claims: Claims, grace_until = claims.grace_until ?? null) {
   const { plan, expires_at = null, entitlements, tenant_id, license_id } = claims
-  const remaining = expires_at === null ? Infinity : Date.parse(expires_at) - Date.now()
-  let status = claims.status ?? "active"
-  if (status === "active" && (claims.valid === false || !plan || !entitlements)) status = "invalid"
-  if (status === "active" && !(remaining > 0)) status = "expired"
+  const remaining = expires_at === null ? 0 : Date.parse(expires_at) - Date.now()
+  const { trial_days, status, valid, is_comped, is_trial } = rule<{
+    status: string, valid: boolean, is_comped: boolean, is_trial: boolean, trial_days: number
+  }>("license-status", {
+    status: String(claims.status ?? "active"), refused: claims.valid === false, has_terms: !!plan && !!entitlements,
+    plan: String(plan ?? ""), expiry: expires_at === null ? "none" : Number.isFinite(remaining) ? "time" : "invalid",
+    remaining_ms: Number.isFinite(remaining) ? remaining : 0,
+  })
   return {
-    ok: true, api_version: "1", mode, valid: status === "active", status, plan,
-    is_comped: plan === "free_comp", is_trial: plan === "trial",
-    trial_days_remaining: plan === "trial" && Number.isFinite(remaining)
-      ? Math.max(0, Math.ceil(remaining / 86400000)) : null,
+    ok: true, api_version: "1", mode, valid, status, plan, is_comped, is_trial,
+    trial_days_remaining: trial_days < 0 ? null : trial_days,
     expires_at, entitlements, grace_until,
     ...(tenant_id && { tenant_id }), ...(license_id && { license_id }),
   }
@@ -121,9 +125,11 @@ export class Licensing {
     const cached = this.db.get<Cache>("license/cache")
     if (!activating && cached?.key === key && cached.url === this.url) {
       const hours = Number(this.env.BLASTO_LICENSE_GRACE_HOURS ?? 168)
-      const until = Math.min(cached.verified + hours * 3600000,
-        cached.result.expires_at ? Date.parse(cached.result.expires_at) : Infinity)
-      if (Number.isFinite(until) && until <= 8.64e15 && until > Date.now())
+      const expiry = cached.result.expires_at ? Date.parse(cached.result.expires_at) : null
+      const until = Number.isFinite(hours) && !Number.isNaN(expiry) ? Number(decide("license-grace", {
+        verified: cached.verified, hours, has_expiry: expiry !== null, expiry: expiry ?? 0, now: Date.now(),
+      })) : 0
+      if (until)
         return describe("grace", cached.result, new Date(until).toISOString())
     }
     return describe("online", { ...empty, status: "unavailable" })
@@ -181,14 +187,19 @@ export interface Manifest {
   renewUrl: string
 }
 
-function accessState(m: Manifest, now: number) {
-  const due = Date.parse(m.nextCheckInAt)
-  if (m.access !== "active" || (m.state !== "active" && m.state !== "grace") ||
-      typeof m.issuedAt !== "string" || !(Date.parse(m.issuedAt) <= now) ||
-      !(m.expires_at === null || (typeof m.expires_at === "string" && now < Date.parse(m.expires_at))) ||
-      typeof m.nextCheckInAt !== "string" || !Number.isFinite(m.offlineGraceHours) ||
-      m.offlineGraceHours < 0 || !(now < due + m.offlineGraceHours * 3600000)) return "suspended_unpaid"
-  return now < due ? "active" : "grace"
+type Access = "active" | "grace" | "suspended_unpaid" | "other"
+function accessState(m: Manifest, now: number, same_tenant: boolean, payment_required: boolean) {
+  const time = (value: unknown) => typeof value === "string" ? Date.parse(value) : NaN
+  const known = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
+  const issued = time(m.issuedAt), expiry = time(m.expires_at), due = time(m.nextCheckInAt)
+  const products: unknown = m.entitlements?.products
+  return decide("license-access", {
+    same_tenant, payment_required, access: String(m.access), state: String(m.state),
+    products: Array.isArray(products) ? products.filter(p => typeof p === "string") : [],
+    has_issued: known(issued), issued: issued || 0, unlimited: m.expires_at === null,
+    has_expiry: known(expiry), expiry: expiry || 0, has_due: known(due), due: due || 0,
+    has_grace: known(m.offlineGraceHours), grace_hours: known(m.offlineGraceHours) ? m.offlineGraceHours : 0, now,
+  }) as Access
 }
 
 export async function verifyManifest(token: string, publicKey: string): Promise<Manifest | null> {
@@ -243,8 +254,9 @@ export class Installation {
     if (!response || response.status >= 500) {
       const saved = this.db.get<{ token: string, at: number, hash: string, admin: string }>(cache)
       const hours = Number(this.env.LICENSE_OFFLINE_GRACE_HOURS ?? 72)
-      if (!saved || saved.admin !== admin || saved.hash !== hash || !Number.isFinite(hours) ||
-          !(saved.at <= Date.now() && Date.now() < saved.at + hours * 3600000)) return false
+      if (!saved || !Number.isFinite(hours) || decide("license-offline", {
+        same_key: saved.hash === hash, same_admin: saved.admin === admin, saved_at: saved.at, hours, now: Date.now(),
+      }) !== "allow") return false
       token = saved.token
     } else {
       // Even malformed denials invalidate prior approval.
@@ -255,12 +267,12 @@ export class Installation {
       token = data.signed
     }
     const m = await verifyManifest(token, pub)
-    if (!m || (tenant && m.tenant_id !== tenant)) return false
-    const products = m.entitlements?.products
-    if (!Array.isArray(products) || !(products.includes("bots") || products.includes("*"))) return false
-    this.renewUrl = m.renewUrl
+    if (!m) return false
     const now = Date.now()
-    if (response?.status === 402 || accessState(m, now) === "suspended_unpaid") return false
+    const access = accessState(m, now, !tenant || m.tenant_id === tenant, response?.status === 402)
+    if (access === "other") return false
+    this.renewUrl = m.renewUrl
+    if (access === "suspended_unpaid") return false
     if (response?.status === 200) this.db.put(cache, { token, at: now, hash, admin })
     return m
   }

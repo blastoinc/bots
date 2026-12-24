@@ -1,3 +1,4 @@
+import { recall } from "./blasto-runtime.ts"
 import { API_VERSION, coreClient, type Raw } from "./core-client.ts"
 import type { Settings } from "./core-connection.ts"
 import { normalizeLanguage, type Language } from "./i18n/languages.ts"
@@ -54,14 +55,14 @@ export function retrieve(docs: ReturnType<typeof articles>, query: string) {
 }
 
 function conversation(input: unknown) {
-  if (!Array.isArray(input) || !input.length || input.length > 24) return null
+  if (!Array.isArray(input) || input.length > 1000) return null
   const messages: { role: "user" | "assistant"; content: string }[] = []
   for (const item of input) {
     const content = typeof item?.content === "string" ? item.content.trim() : ""
-    if (!content || [...content].length > 4000 || (item.role !== "user" && item.role !== "assistant")) return null
+    if (!content || [...content].length > 4000 || typeof item.role !== "string") return null
     messages.push({ role: item.role, content })
   }
-  return messages.at(-1)?.role === "user" ? messages : null
+  return recall("help-conversation", messages.map(m => m.role)) === "yes" ? messages : null
 }
 
 export async function help(req: Request, settings: Settings, preferred: Language) {
@@ -79,8 +80,8 @@ export async function help(req: Request, settings: Settings, preferred: Language
   const messages = conversation(input?.messages)
   if (!input || !messages) return reply({ error: t("helpInvalid") }, 400)
   const { platform = "web", page = "" } = input
-  if (!["web", "mobile", "desktop"].includes(platform) || typeof page !== "string" ||
-      (input.language !== undefined && !["en", "es"].includes(input.language)))
+  const option = (value: unknown) => value === undefined ? "" : typeof value === "string" && value ? value : "invalid"
+  if (typeof page !== "string" || recall("help-options", [option(platform), option(input.language)]) !== "yes")
     return reply({ error: t("helpOptions") }, 400)
 
   const product = "bots"

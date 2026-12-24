@@ -1,0 +1,57 @@
+// Email addresses, invite codes, waitlist pages and what an Admin response allows.
+import { Facts, bool, flag, number, record, text } from "./facts.blasto";
+import { wordy, yesNo } from "./text.blasto";
+
+export function addressOk(email: string): boolean {
+    if (email.length > 254) return false;
+    const parts: string[] = email.split("@");
+    if (parts.length !== 2 || !wordy(parts[0] ?? "", ".+%-")) return false;
+    const labels: string[] = (parts[1] ?? "").split(".");
+    return labels.length > 1 && labels.every(label => wordy(label, "-"));
+}
+
+export function emailAddress(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const email = (input[0] ?? "").trim().toLowerCase();
+    return addressOk(email) ? email : "";
+}
+
+export function inviteAccepted(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const code = input[0] ?? "";
+    return yesNo(code.length > 0 && input.slice(1, input.length).includes(code));
+}
+
+export function whole(input: Facts, key: string): i64 {
+    return i64(number(input, key));
+}
+
+// Without paging parameters the whole list is one page. Numbers below 1 use the defaults.
+export function waitlistPage(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let size = Math.max(whole(input, "total"), 1);
+    if (flag(input, "paginate")) size = Math.min(100, whole(input, "limit") > 0 ? whole(input, "limit") : 20);
+    let offset = (whole(input, "page") > 0 ? whole(input, "page") - 1 : 0) * size;
+    if (flag(input, "has_offset")) offset = Math.max(0, whole(input, "offset"));
+    return record([
+        "offset", JSON.stringify(offset),
+        "page", JSON.stringify(offset / size + 1),
+        "page_size", JSON.stringify(size),
+        "total_pages", JSON.stringify(Math.max(1, (whole(input, "total") + size - 1) / size)),
+        "has_next", bool(flag(input, "paginate") && offset + size < whole(input, "total")),
+        "has_prev", bool(flag(input, "paginate") && offset > 0 && whole(input, "total") > 0)
+    ]);
+}
+
+// Only an explicit success authorizes setup. Everything unexpected is a failure.
+export function adminResponse(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const redeem = text(input, "path") === "invites/redeem";
+    if (redeem && (number(input, "status") === 401.0 || number(input, "status") === 503.0)) return "unavailable";
+    if (number(input, "status") >= 400.0 && text(input, "ok") === "false" && flag(input, "has_error")) return "refused";
+    if (number(input, "status") === 200.0 && text(input, "ok") === "true") {
+        if (redeem && flag(input, "redeemed")) return "redeemed";
+        if (text(input, "path") === "waitlist" && flag(input, "has_request") && text(input, "request_status") === "pending") return "recorded";
+    }
+    return "failed";
+}

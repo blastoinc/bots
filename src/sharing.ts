@@ -1,3 +1,4 @@
+import { decide, rule } from "./blasto-runtime.ts"
 import { actionContext, guardDownstream } from "./trust.ts"
 import type { Settings } from "./core-connection.ts"
 import { API_VERSION as api_version } from "./core-client.ts"
@@ -11,21 +12,25 @@ export interface Context {
   prefix: string
 }
 
-const identifier = (v: unknown): v is string => typeof v === "string" && /^[\w.@+-]{1,128}$/.test(v)
+const identifier = (v: unknown): v is string => typeof v === "string" && decide("identifier", [v]) === "yes"
 // The installation owner. Keep that account's original storage keys across username changes and upgrades.
-export function principal(db: SyncKvStorage) {
+function ownerAccount(db: SyncKvStorage) {
   const owner = db.get<{ user_id?: string; username: string }>("owner")
-  const account = owner?.user_id ?? owner?.username
+  return owner?.user_id ?? owner?.username
+}
+export function principal(db: SyncKvStorage) {
+  const account = ownerAccount(db)
   return identifier(account) ? account : "default"
 }
 
 export function identity(req: Request, db: SyncKvStorage): Context {
   // The gate authenticates the installation owner, or sets the header for other Blasto Core users.
-  const owner = principal(db)
-  const user = req.headers.get("X-Blasto-User-Id") ?? owner
+  const header = req.headers.get("X-Blasto-User-Id"), account = ownerAccount(db)
   const workspace = req.headers.get("X-Blasto-Workspace-Id") ?? "default"
-  if (!identifier(user) || !identifier(workspace)) throw Error("Invalid workspace or user")
-  const prefix = user === owner && workspace === "default" ? "" : "tenant/" + user + "/" + workspace + "/"
+  const { valid, user, prefix } = rule<{ valid: boolean, user: string, prefix: string }>("identity", {
+    account: typeof account === "string" ? account : "", has_user: header !== null, user: header ?? "", workspace,
+  })
+  if (!valid) throw Error("Invalid workspace or user")
   return { user, workspace, prefix }
 }
 
@@ -34,8 +39,7 @@ export function coreUser(db: SyncKvStorage, { user, prefix }: Context) {
   return prefix && user !== principal(db) ? user : undefined
 }
 
-const roles = ["viewer", "collaborator", "editor", "admin"] as const
-type Role = typeof roles[number]
+type Role = "viewer" | "collaborator" | "editor" | "admin"
 interface Owned {
   owner_user_id: string
   workspace_id: string
@@ -88,8 +92,8 @@ function strings(value: unknown) {
   return value.map(text)
 }
 function role(value: any): Role {
-  if (!roles.includes(value)) throw Error("Invalid role")
-  return value
+  if (typeof value !== "string" || decide("role", [value]) !== "yes") throw Error("Invalid role")
+  return value as Role
 }
 
 function ownership(db: SyncKvStorage, { user, workspace }: Context) {
@@ -100,34 +104,32 @@ function ownership(db: SyncKvStorage, { user, workspace }: Context) {
 }
 
 // A bot ID limits the view to what that bot may see. Without one, the signed-in person is the reader.
+const member = (s: Space, user: string) => s.participants.find(m => m.kind === "human" && m.id === user)
+interface SpaceAccess { visible: boolean, can_post: boolean, can_manage: boolean }
 function spaceAccess(db: SyncKvStorage, context: Context, botId?: string | null, actor?: Bot) {
   const { owns, project, access } = ownership(db, context)
-  const human = (s: Space) => s.participants.find(m => m.kind === "human" && m.id === context.user)
-  const visible = (s: Space) => {
-    if (botId != null) {
-      if (!actor) return false
-      if (s.scope === "system_wide") return actor.visibility_scope === "system_wide"
-      return owns(s) && s.participants.some(m => m.bot_id === actor.id)
+  const facts = (s: Space) => {
+    const human = member(s, context.user), bot = actor && s.participants.find(m => m.bot_id === actor.id)
+    return {
+      reader: actor ? "bot" : botId == null ? "person" : "unknown", owns: owns(s), scope: s.scope,
+      same_workspace: s.workspace_id === context.workspace, member: !!human, human_role: human?.role ?? "",
+      project_role: (s.project_id && access(project(s.project_id))) || "",
+      bot_member: !!bot, bot_role: bot?.role ?? "", bot_scope: actor?.visibility_scope ?? "",
     }
-    if (owns(s) || s.scope === "system_wide") return true
-    if (s.scope === "workspace") return s.workspace_id === context.workspace && !!human(s)
-    return !!human(s) || !!(s.project_id && access(project(s.project_id)))
   }
-  const canPost = (s: Space) => {
-    if (actor && !owns(s)) return false
-    const member = actor ? s.participants.find(m => m.bot_id === actor.id) : human(s)
-    const permission = member?.role ?? (s.scope === "shared" && s.project_id && access(project(s.project_id)))
-    return !!permission && permission !== "viewer"
+  return (spaces: Space[]) => {
+    const results: SpaceAccess[] = []
+    for (let i = 0; i < spaces.length; i += 500) results.push(...rule<SpaceAccess[]>("space-access", spaces.slice(i, i + 500).map(facts)))
+    return results
   }
-  return { human, visible, canPost }
 }
 
 /** Whether the signed-in person may read a space, or post in it. */
 export function spaceAllows(db: SyncKvStorage, context: Context, id: string, action: "read" | "post") {
   const space = db.get<Space>("space/" + id)
   if (!space) return false
-  const { visible, canPost } = spaceAccess(db, context)
-  return visible(space) && (action === "read" || canPost(space))
+  const { visible, can_post } = spaceAccess(db, context)([space])[0]
+  return visible && (action === "read" || can_post)
 }
 
 export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot[], vibeUrl: string | undefined,
@@ -221,10 +223,10 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const botId = new URL(req.url).searchParams.get("bot_id") ?? req.headers.get("X-Blasto-Bot-Id")
     ?? (sub === "messages" ? d.bot_id ?? d.author?.bot_id : undefined)
   const actor = bots.find(b => b.id === botId)
-  const { human, visible, canPost } = spaceAccess(db, context, botId, actor)
+  const access_to = spaceAccess(db, context, botId, actor)
   if (get && !id) {
-    const spaces = list<Space>("space/").filter(visible).map(s => ({ ...s, can_post: canPost(s) }))
-    return json({ spaces })
+    const spaces = list<Space>("space/"), allowed = access_to(spaces)
+    return json({ spaces: spaces.map((s, i) => ({ ...s, can_post: allowed[i].can_post })).filter((_, i) => allowed[i].visible) })
   }
   if (post && !id) {
     if (botId != null) return forbidden()
@@ -246,8 +248,9 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
   const s = db.get<Space>("space/" + id)
   if (!s) return missing()
   const save = () => db.put("space/" + id, { ...s, updated_at: now })
+  const { visible, can_post, can_manage } = access_to([s])[0]
   if (sub === "participants") {
-    if (botId != null || !visible(s) || (!owns(s) && human(s)?.role !== "admin")) return forbidden()
+    if (!can_manage) return forbidden()
     if (remove && target) {
       if (target === s.owner_user_id) return forbidden()
       s.participants = s.participants.filter(m => m.id !== target)
@@ -276,15 +279,15 @@ export async function collaborate(db: SyncKvStorage, context: Context, bots: Bot
     save()
     return json({ participant })
   }
-  if (!visible(s)) return forbidden()
+  if (!visible) return forbidden()
   if (sub !== "messages" || target) return missing()
   const prefix = "chat/" + id + "/"
   if (get) return json({ messages: list(prefix, 100).reverse() })
   if (!post) return missing()
-  if (!canPost(s)) return forbidden()
+  if (!can_post) return forbidden()
   const author = actor
     ? { id: actor.id, kind: "bot", bot_id: actor.id, display_name: actor.name }
-    : { id: user, kind: "human", display_name: human(s)?.display_name ?? user }
+    : { id: user, kind: "human", display_name: member(s, user)?.display_name ?? user }
   const attachments: AttachmentRef[] = resolveAttachments(db, context, d.attachment_ids)
   const content = attachments.length && blank(d.content) ? "" : text(d.content)
   const postBody = { space_id: id, author, content, mentions: strings(d.mentions), ...(attachments.length > 0 && { attachments }) }

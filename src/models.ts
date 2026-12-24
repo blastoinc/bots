@@ -1,6 +1,7 @@
 import { callCore, type Settings } from "./core-connection.ts"
 import { en } from "./i18n/messages.ts"
 import type { Bot } from "./team.ts"
+import { recall } from "./blasto-runtime.ts"
 
 // A requested execution mode is independent of the model's capability tier.
 export const SPEED_MODES = ["standard", "fast", "speed"] as const
@@ -48,84 +49,33 @@ export interface CoreCatalog {
   speed_modes: SpeedMode[]
 }
 
-// Setup, the picker and legacy selections share these canonical IDs.
-const luna = "gpt-6-luna", sol = "gpt-6.2-sol", astra = "gpt-6.3-astra"
-const haiku = "claude-haiku-5-5", sonnet = "claude-sonnet-5-6", opus55 = "claude-opus-5-5", opus = "claude-opus-5-6"
-const quickGrok = "grok-4.20-0309-non-reasoning", reasoningGrok = "grok-4.20-0309-reasoning", grok43 = "grok-4.3", grok = "grok-4.7"
-const lite = "gemini-3.5-flash-lite", neon = "gemini-4-neon", carbon = "gemini-4-carbon", fable = "gemini-4-fable"
-export const CHAT_MODELS = {
-  openai: [luna, sol, astra],
-  anthropic: [haiku, sonnet, opus55, opus],
-  xai: [quickGrok, reasoningGrok, grok43, grok],
-  gemini: [lite, neon, carbon, fable],
-}
-const chatModels = Object.values(CHAT_MODELS).flat()
-const names: Record<string, string> = {
-  [luna]: "Luna", [sol]: "Sol", [astra]: "Astra",
-  [haiku]: "Haiku 5.5", [sonnet]: "Sonnet 5.6", [opus55]: "Opus 5.5", [opus]: "Opus 5.6",
-  [grok43]: "Grok 4.3", [grok]: "Grok 4.7",
-  [lite]: "Flash Lite", [neon]: "Neon", [carbon]: "Carbon", [fable]: "Fable",
-}
+type Vendor = "openai" | "anthropic" | "xai" | "gemini"
+type Catalog = Record<Vendor, string[]> & { aliases: { key: string, model: string }[] }
+// Model IDs, legacy aliases and their rules live in blasto/models.blasto.
+const catalog = (): Catalog => JSON.parse(recall("model-catalog", []))
+export const chatModels = (vendor: Vendor) => catalog()[vendor]
+export const modelAliases = (): Record<string, string> =>
+  Object.fromEntries(catalog().aliases.map(({ key, model }) => [key, model]))
+const label = (model: string, difficulty: string): { family: string, speed: ModelInfo["speed"], name: string } =>
+  JSON.parse(recall("model-label", [model, difficulty]))
+const isName = (kind: "model" | "provider", value: string) => recall("model-name", [kind, value]) === "yes"
+const vendors = ["openai", "anthropic", "xai", "gemini"] as const
 const voiceModels = ["gpt-4o-realtime-preview", "gpt-4o-mini-realtime-preview", "gemini-2.5-flash-live", "grok-voice"]
 
-const families: [RegExp, string][] = [
-  [/claude|anthropic|opus|sonnet|haiku/i, "Claude"],
-  [/gemini|google|fable|carbon|neon/i, "Gemini"],
-  [/grok|xai/i, "Grok"],
-  [/gpt|codex|openai|^o\d|^luna$|^sol$|^astra$/i, "GPT"],
-]
-const fast = /(?:^|[^a-z])(?:fast|mini|nano|flash|haiku|lite|instant|luna|non-reasoning)(?![a-z])/i
-const deep = /(?:^|[^a-z])(?:opus|fable|astra|carbon|grok-4\.7|pro|codex|deep|reasoning|max|o\d)(?![a-z])/i
-const valid = /^[\w@][\w@.:/-]{0,199}$/
-
-const familyOf = (name: string) => families.find(([match]) => match.test(name))?.[1] ?? "Custom"
-
-export const MODEL_ALIASES: Record<string, string> = {
-  "gpt-4o": sol, "gpt-4o-mini": luna, "gpt-4.1": sol, "gpt-4.1-mini": luna, "gpt-4.1-nano": luna,
-  "gpt-5": sol, "gpt-5-mini": luna, "gpt-5-nano": luna, "gpt-5-pro": astra, "gpt-5-codex": astra,
-  "gpt-5.1": sol, "gpt-5.2": sol, "gpt-5.3": sol, "gpt-5.4": sol, "gpt-5.5": sol,
-  "gpt-5.1-codex": astra, "gpt-5.2-codex": astra, "gpt-5.3-codex": astra,
-  codex: astra, "codex-1": astra, "codex-mini": luna, "codex-mini-latest": luna, "codex-latest": astra,
-  haiku, sonnet, opus, "claude-3-5-haiku": haiku, "claude-3-5-sonnet": sonnet, "claude-3-7-sonnet": sonnet,
-  "claude-3-5": sonnet, "claude-3-7": sonnet, "claude-opus-4.5": opus, "claude-opus-4.6": opus,
-  "claude-sonnet-4": sonnet, "claude-opus-4": opus, "claude-opus-4-5": opus, "claude-opus-4-6": opus,
-  "grok-2": grok, "grok-3": grok, "grok-4": grok, "grok-4.1": grok, "grok-code-fast-1": quickGrok,
-  "gemini-1.5-pro": fable, "gemini-2.0-pro": fable, "gemini-2.5-pro": fable,
-  "gemini-1.5-flash": neon, "gemini-2.0-flash": neon, "gemini-2.5-flash": neon,
-  "gemini-2.0-flash-lite": lite, "gemini-2.5-flash-lite": lite,
-}
-
 // Match entire old chat IDs only. Live/voice models, deployment names and arbitrary namespaces stay intact.
-export function migrateModel(value: string, aliases?: Record<string, string>): string {
+export function migrateModel(value: string, aliases: Record<string, string> = {}): string {
   if (typeof value !== "string" || !value) return ""
-  const id = value.trim().toLowerCase()
-  if (id === "auto") return id
-  if (aliases && Object.hasOwn(aliases, id)) return aliases[id]
-  if (Object.hasOwn(MODEL_ALIASES, id)) return MODEL_ALIASES[id]
-  const vendor = /^(openai|anthropic|google|x-ai)\/(.+)$/.exec(id)
-  if (vendor) {
-    const current = migrateModel(vendor[2], aliases)
-    return current === vendor[2] ? value : vendor[1] + "/" + current
-  }
-  const base = id.replace(/-(?:latest|\d{8}|\d{4}-\d{2}-\d{2})$/, "")
-  if (aliases && Object.hasOwn(aliases, base)) return aliases[base]
-  if (Object.hasOwn(MODEL_ALIASES, base)) return MODEL_ALIASES[base]
-  if (/^(?:gpt-(?:4o|4\.1|5(?:\.\d+)?)(?:-(?:mini|nano|pro|chat|codex|max|spark))*|codex-(?:5(?:\.\d+)?|mini|max|pro))$/.test(base))
-    return /mini|nano|spark/.test(base) ? luna : /codex|pro|max/.test(base) ? astra : sol
-  if (/^(?:claude-)?(?:3(?:[.-][57])?-)?(?:haiku|sonnet|opus)(?:-4(?:[.-]\d+)?)?$/.test(base))
-    return base.includes("haiku") ? haiku : base.includes("sonnet") ? sonnet : opus
-  if (/^grok-(?:[23]|4(?:\.1)?)(?:-mini|-fast|-reasoning|-non-reasoning|-\d{4})*$/.test(base)) {
-    if (base.includes("reasoning") && !base.includes("non-reasoning")) return reasoningGrok
-    return /mini|fast|non-reasoning/.test(base) ? quickGrok : grok
-  }
-  if (/^gemini-(?:1\.5|2\.[05])(?:-pro|-flash|-flash-lite)?(?:-\d{3}|-preview(?:-\d\d-\d\d)?)?$/.test(base))
-    return base.includes("lite") ? lite : base.includes("flash") ? neon : fable
-  return value
+  // Only an alias found in the value can match, so the rest stay on this side.
+  const id = value.toLowerCase()
+  const known = Object.entries(aliases).filter(([key]) => id.includes(key))
+  return recall("model-migrate", {
+    value, alias_keys: known.map(([key]) => key), alias_models: known.map(([, model]) => model),
+  }) || value
 }
 
 export function voiceModelName(value: unknown) {
   if (value === undefined || value === "") return "auto"
-  if (typeof value !== "string" || !valid.test(value)) throw Error(en.invalidModel)
+  if (typeof value !== "string" || !isName("model", value)) throw Error(en.invalidModel)
   return value
 }
 
@@ -135,33 +85,25 @@ export function modelName(value: unknown, aliases?: Record<string, string>) {
 
 export function providerName(value: unknown) {
   if (value === undefined || value === null || value === "" || value === "auto") return
-  if (typeof value !== "string" || !/^[a-zA-Z0-9][\w.-]{0,199}$/.test(value)) throw Error(en.invalidProvider)
+  if (typeof value !== "string" || !isName("provider", value)) throw Error(en.invalidProvider)
   return value
 }
 
 export function describe(model: string, difficulty: Bot["routing"]["difficulty"] = "auto"): ModelInfo {
-  if (model === "auto")
-    return { model, family: "Auto", speed: difficulty === "low" ? "fast" : difficulty === "high" ? "deep" : "standard" }
-  return { model, family: familyOf(model), speed: fast.test(model) ? "fast" : deep.test(model) ? "deep" : "standard" }
+  const { family, speed } = label(model, difficulty)
+  return { model, family, speed }
 }
 
 export function botModel(bot: Bot, override = "auto") {
   return describe(override === "auto" ? bot.routing.model || "auto" : override, bot.routing.difficulty)
 }
 
-// Keep a bot's provider unless it clearly belongs to another model family.
-export function compatible(provider: string, model: string) {
-  const a = familyOf(provider)
-  const b = familyOf(model)
-  return a === b || a === "Custom" || b === "Custom"
-}
-
 const list = (models: string[], extra: (string | undefined)[]) =>
-  [...new Set(["auto", ...models, ...extra.filter((m): m is string => !!m && valid.test(m))])].map((m) => describe(m))
+  [...new Set(["auto", ...models, ...extra.filter((m): m is string => !!m && isName("model", m))])].map((m) => describe(m))
 export const voiceCatalog = (configured?: string) => list(voiceModels, [configured])
 
 const entry = (model: string, speed_modes: SpeedMode[] = [...SPEED_MODES]): ModelEntry => ({
-  ...describe(model), name: model === "auto" ? "Auto" : Object.hasOwn(names, model) ? names[model] : model.split("/").at(-1)!,
+  ...describe(model), name: label(model, "auto").name,
   provider: null, tiers: [], connected: null, online: null, status: null, allowed: true,
   speed_mode: speed_modes.includes("standard") ? "standard" : speed_modes[0], speed_modes,
 })
@@ -173,7 +115,7 @@ function modes(row: any, parent?: Modes): Modes {
   return { speed_modes, speed_mode: speed_modes.includes(mode) ? mode : speed_modes[0] }
 }
 
-const isModel = (value: unknown): value is string => typeof value === "string" && valid.test(value) && value !== "auto"
+const isModel = (value: unknown): value is string => typeof value === "string" && value !== "auto" && isName("model", value)
 const online = (row: any, fallback: boolean): boolean =>
   typeof row.online === "boolean" ? row.online : row.status === "online" ? true : row.status === "offline" ? false : fallback
 
@@ -192,12 +134,8 @@ function configuredProviders(config: any) {
 }
 
 function defaultModels(provider: string, type: string): string[] {
-  const group = [provider, type].find(id => /^(openai|codex|anthropic|claude|xai|grok|gemini|gemini_cli|google)$/.test(id))
-  if (!group) return []
-  if (group === "codex" || group === "openai") return CHAT_MODELS.openai
-  if (group === "claude" || group === "anthropic") return CHAT_MODELS.anthropic
-  if (group === "grok" || group === "xai") return CHAT_MODELS.xai
-  return CHAT_MODELS.gemini
+  const group = recall("model-group", [provider]) || recall("model-group", [type])
+  return group ? chatModels(group as Vendor) : []
 }
 
 // Accept /api/ai/models, /api/config and the original bare provider list.
@@ -207,7 +145,7 @@ export function coreCatalog(result: any, fallback?: CoreCatalog): CoreCatalog | 
   let rows: any[] = Array.isArray(raw) ? raw : raw?.providers
   if (!Array.isArray(rows) || !rows.length) rows = configuredProviders(result?.config) ?? rows
   if (!Array.isArray(rows)) return
-  const model_aliases = { ...(fallback?.model_aliases ?? MODEL_ALIASES) }
+  const model_aliases = { ...(fallback?.model_aliases ?? modelAliases()) }
   const aliases = raw?.model_aliases
   for (const [key, model] of Object.entries(aliases && typeof aliases === "object" && !Array.isArray(aliases) ? aliases : {})) {
     if (isModel(key) && !(key in Object.prototype) && isModel(model)) model_aliases[key.toLowerCase()] = model
@@ -268,7 +206,7 @@ export function modelChoices(live?: CoreCatalog, extra: (string | undefined)[] =
   }
   const saved = extra.filter(isModel).map(m => migrateModel(m, live?.model_aliases))
     .filter(model => choices.has(model) || !live?.models.some(m => m.model === model))
-  return list(live?.models.length ? [...choices.keys()] : chatModels, saved).map(({ model }) =>
+  return list(live?.models.length ? [...choices.keys()] : vendors.flatMap(chatModels), saved).map(({ model }) =>
     choices.get(model) ?? entry(model, live?.speed_modes))
 }
 

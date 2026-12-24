@@ -1,0 +1,50 @@
+// Which provider and model runs one bot turn, and who may receive a handoff.
+import { Facts, bool, flag, number, quoted, record, text } from "./facts.blasto";
+import { Alias, migrated, sameFamily } from "./models.blasto";
+
+export function picked(value: string): string {
+    const name = value.trim();
+    return name === "auto" ? "" : name;
+}
+
+// A bot inherits the workspace selection only while it names neither a model nor a provider.
+export function turnDefaults(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const inherit = picked(text(input, "model")).length === 0 && picked(text(input, "provider")).length === 0;
+    return record([
+        "inherit", bool(inherit),
+        "model", quoted(inherit ? picked(text(input, "default_model")) : ""),
+        "provider", quoted(inherit ? picked(text(input, "default_provider")) : "")
+    ]);
+}
+
+// Core selects the model unless the message or the bot names a provider or model.
+export function turnRoute(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const override = picked(text(input, "model"));
+    const chosen = picked(text(input, "provider"));
+    const own = picked(text(input, "bot_provider"));
+    let selected = override;
+    if (override.length === 0 && (chosen.length === 0 || chosen === own)) selected = picked(text(input, "bot_model"));
+    const none: Alias[] = [];
+    const current = migrated(selected, none);
+    const model = current.length > 0 ? current : selected;
+    let provider = chosen;
+    if (chosen.length === 0 && !(override.length > 0 && !sameFamily(own, override))) provider = own;
+    let smart = text(input, "smart").length > 0 ? text(input, "smart") : text(input, "bot_smart");
+    if (smart.length === 0 && model.length === 0 && provider.length === 0) smart = "true";
+    // An explicit model already wins, so only an opt-out matters alongside it.
+    if (smart === "true" && model.length > 0) smart = "";
+    return record([
+        "model", quoted(model),
+        "provider", quoted(provider),
+        "auto_model_selection", quoted(smart)
+    ]);
+}
+
+export function handoffRule(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "found")) return "unknown";
+    if (flag(input, "own")) return "self";
+    return number(input, "hop") >= number(input, "limit") ? "maxHops" : "allow";
+}

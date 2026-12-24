@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 17,
+  "revision": 18,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -35,7 +35,7 @@
   },
   "architecture": {
     "boundaries": [
-      "Worker and Node use the same compiled Blasto module for request and workspace routing, fleet status fallback, context budgets, and app-switcher catalog, URL and entitlement decisions. Each WASI Preview 1 invocation has isolated memory, arguments and output. TypeScript owns authorization, bindings and I/O.",
+      "Worker and Node use the same compiled Blasto module for business rules: request and workspace routing, fleet status, context windows and budgets, the app switcher, model catalog and migration, turn routing and handoffs, guardrail decisions, Core sign-in and license decisions, sharing roles, signup, setup steps, schedules, version control operations, storage settings, push subscriptions, worksheets, upload decisions, saved context, remote control, help validation and language selection. Each WASI Preview 1 invocation has isolated memory, arguments and output. A missing input stops the module and refuses the request. TypeScript verifies signatures, reads bindings, performs I/O and enforces these decisions.",
       "spec/optional-endpoints.blastospec lists optional Blasto Core calls by interface. Older Core versions may omit them. Use the fallback behavior of the matching consumes entry.",
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
       "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",

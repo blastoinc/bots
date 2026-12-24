@@ -1,0 +1,34 @@
+// Upload decisions. The types and limits come from ATTACHMENT_POLICY, the only list of both.
+import { Facts, flag, listed, number, text } from "./facts.blasto";
+
+export function mediaType(sent: string): boolean {
+    return ["image/", "audio/", "video/", "font/"].some(prefix => sent.startsWith(prefix));
+}
+
+// Decides on the name, declared type and size before any content is read. empty_entry is a harmless
+// empty file inside an archive.
+export function attachmentCheck(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const sent = text(input, "sent");
+    const size = number(input, "size");
+    if (listed(input, "blocked_extensions", text(input, "extension")) || listed(input, "blocked_types", sent)) return "attachmentBlocked";
+    if (text(input, "category").length === 0) return "attachmentType";
+    if (size === 0.0) return flag(input, "nested") ? "empty_entry" : "attachmentEmpty";
+    if (size > number(input, "max_bytes")) return "attachmentTooLarge";
+    const generic = sent.length === 0 || sent === "application/octet-stream" || listed(input, "accepted", sent);
+    // Browsers have no fixed types for source files, but media is never text.
+    if (!generic && (text(input, "category") !== "text" || mediaType(sent))) return "attachmentMismatch";
+    return "";
+}
+
+export function attachmentTotal(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (number(input, "count") > number(input, "max_count")) return "attachmentCount";
+    return number(input, "bytes") > number(input, "max_bytes") ? "attachmentTotal" : "";
+}
+
+// Only listed images open in the page. Everything else downloads.
+export function attachmentDisposition(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "inline") && listed(input, "inline_types", text(input, "content_type")) ? "inline" : "attachment";
+}

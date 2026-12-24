@@ -1,0 +1,162 @@
+// Risk tiers, guardrail routes, request validation and approval outcomes.
+import { Facts, bool, flag, listSize, listed, number, quoted, record, text } from "./facts.blasto";
+import { yesNo } from "./text.blasto";
+
+export function riskTier(action: string, requested: string): string {
+    if (requested === "high_risk") return requested;
+    if (["email.read", "calendar.read", "payments.read", "files.read", "contacts.read", "tasks.read", "jobs.read",
+        "connector.read", "model.infer"].includes(action)) return requested === "write_reversible" ? requested : "read";
+    if (["email.draft", "calendar.write", "tasks.write", "jobs.submit", "jobs.run", "jobs.append", "jobs.pause",
+        "jobs.resume", "caps.update", "leases.issue", "connector.write"].includes(action)) return "write_reversible";
+    return "high_risk";
+}
+
+export function riskOp(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return riskTier(input[0] ?? "", input[1] ?? "");
+}
+
+// CarPlay is a fact about the device, so a request body cannot replace it.
+export function trustSurface(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let surface = text(input, "fallback");
+    if (text(input, "header").length > 0) surface = text(input, "header");
+    if (flag(input, "has_surface") && text(input, "header") !== "carplay") surface = text(input, "surface");
+    const known = ["api", "web", "desktop", "mobile", "admin", "carplay", "worker", "pulse", "vibe"].includes(surface);
+    return known ? surface : "";
+}
+
+export function trustFeatures(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const supported = flag(input, "current") && text(input, "api_version") === "v1" && text(input, "base") === "/api/trust";
+    const flags: string[] = [];
+    if (supported) {
+        for (const name of ["risk_tiers", "approvals", "hard_caps", "audit", "undo", "scoped_leases", "secret_redaction",
+            "kill_switch", "dry_run", "circuit_breakers"]) {
+            if (listed(input, "enabled", name)) flags.push(name);
+        }
+    }
+    return record([
+        "supported", bool(supported),
+        "flags", JSON.stringify(flags)
+    ]);
+}
+
+export interface TrustRoute {
+    flag: string;
+    fields: string;
+}
+
+export function trustPattern(route: string): TrustRoute {
+    const audit = "actor bot tenant action risk_tier surface from to q limit";
+    const stop = "scope scope_id reason surface";
+    if (route === "GET /approvals") return { flag: "approvals", fields: "status bot user risk_tier" };
+    if (route === "POST /approvals/:id/approve") return { flag: "approvals", fields: "reason surface spoken_confirmation" };
+    if (route === "POST /approvals/:id/deny") return { flag: "approvals", fields: "reason surface" };
+    if (route === "GET /caps") return { flag: "hard_caps", fields: "" };
+    if (route === "PUT /caps") return { flag: "hard_caps", fields: "scope bot_id daily monthly" };
+    if (route === "GET /usage") return { flag: "hard_caps", fields: "bot_id" };
+    if (route === "GET /audit") return { flag: "audit", fields: audit };
+    if (route === "GET /audit/export") return { flag: "audit", fields: audit + " format" };
+    if (route === "POST /audit/:id/undo") return { flag: "undo", fields: "reason surface" };
+    if (route === "POST /redact") return { flag: "secret_redaction", fields: "value" };
+    if (route === "GET /kill-switch") return { flag: "kill_switch", fields: "" };
+    if (route === "POST /kill-switch/pause") return { flag: "kill_switch", fields: stop };
+    if (route === "POST /kill-switch/resume") return { flag: "kill_switch", fields: stop };
+    if (route === "GET /breakers") return { flag: "circuit_breakers", fields: "" };
+    if (route === "POST /breakers/:id/reset") return { flag: "circuit_breakers", fields: "reason surface" };
+    if (route === "POST /dry-run")
+        return { flag: "dry_run", fields: "action payload risk_tier bot_id task_id store_id org_id surface usage" };
+    return { flag: "", fields: "" };
+}
+
+export function trustRoute(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const route: TrustRoute = trustPattern(input[0] ?? "");
+    return JSON.stringify(route);
+}
+
+// Money may use up to six decimals. Other limits are whole numbers.
+export function trustLimit(raw: string): string {
+    const limit: Facts = JSON.parse(raw);
+    if (!flag(limit, "number") || number(limit, "value") < 0.0) return "no";
+    if (text(limit, "metric") === "spend_usd") return yesNo(flag(limit, "cents"));
+    return yesNo(["tool_calls", "tokens", "outbound_actions"].includes(text(limit, "metric")) && flag(limit, "whole"));
+}
+
+export function onlyFields(input: Facts, key: string, fields: string[]): boolean {
+    if (const names = input.lists.get(key)) {
+        return names.every(name => fields.includes(name));
+    } else {
+        return false;
+    }
+}
+
+// Each field state is missing, blank, text or other, so no value needs to cross except short names.
+export function trustBodyOk(input: Facts): boolean {
+    const route: TrustRoute = trustPattern(text(input, "route"));
+    if (route.flag.length === 0) return false;
+    const fields: string[] = route.fields.split(" ");
+    if (!onlyFields(input, "query", fields) || !onlyFields(input, "keys", fields)) return false;
+    if (!flag(input, "has_body")) return true;
+    if (listSize(input, "query") > 0) return false;
+    if (text(input, "spoken") !== "missing" && text(input, "spoken") !== "true") return false;
+    if (text(input, "reason") === "other" || number(input, "reason_length") > 1000.0) return false;
+    if ((text(input, "route") === "POST /breakers/:id/reset" || text(input, "route") === "POST /kill-switch/resume")
+        && text(input, "reason") !== "text") return false;
+    if (route.flag === "kill_switch") {
+        const named = ["bot", "store", "org"].includes(text(input, "scope"));
+        if (!named && !["user", "tenant", "global"].includes(text(input, "scope"))) return false;
+        if (text(input, "scope_id") !== (named ? "text" : "missing")) return false;
+    }
+    if (route.flag === "hard_caps") {
+        if (!["bot", "user", "tenant"].includes(text(input, "scope"))) return false;
+        if (text(input, "bot_id") !== (text(input, "scope") === "bot" ? "text" : "missing")) return false;
+        if (!flag(input, "limits_ok")) return false;
+    }
+    if (route.flag === "dry_run") {
+        if (text(input, "action_state") !== "text") return false;
+        if (text(input, "risk_state") !== "missing" && !["read", "write_reversible", "high_risk"].includes(text(input, "risk"))) return false;
+    }
+    return true;
+}
+
+export function trustBody(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return record([
+        "valid", bool(trustBodyOk(input)),
+        "risk_tier", quoted(riskTier(text(input, "action"), text(input, "risk")))
+    ]);
+}
+
+export function trustDecision(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const decision = input[0] ?? "";
+    let code = input[1] ?? "";
+    if (decision === "allow") {
+        return record([
+            "allow", bool(true),
+            "status", JSON.stringify(200),
+            "code", quoted("")
+        ]);
+    }
+    if (code.length === 0) code = decision === "approval_required" ? "approval_required" : "unavailable";
+    const status = match (code) { "cap_exceeded" => 429, "carplay_forbidden" => 403, "forbidden" => 403, _ => 409 };
+    return record([
+        "allow", bool(false),
+        "status", JSON.stringify(status),
+        "code", quoted(code)
+    ]);
+}
+
+// An unknown action has no lease scope, so nothing can run under it.
+export function leaseScope(action: string): string {
+    return match (action) {
+        "github.merge" => "github:merge",
+        "connector.read" => "connector:read",
+        "connector.invoke" => "connector:invoke",
+        "vcs.review" => "vcs:review",
+        "message.send" => "message:send",
+        _ => ""
+    };
+}

@@ -72,6 +72,8 @@ For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wran
 
 With `CORE_SSO_URL` set, people sign in with Blasto Core and their Core role decides what they can do. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core). The rest of this section describes the local owner account.
 
+Cloudflare Turnstile is optional. Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to disable it. Set both to protect browser login, setup, waitlist and recovery forms. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core).
+
 Open **Security** in the sidebar. All sign-in methods grant full owner access.
 
 - **Owner** changes the username or password after checking the current password. Credentials use salted PBKDF2-SHA256. Saving signs out other browser sessions. Signed session cookies expire after 30 days. **Sign out** revokes the current cookie.

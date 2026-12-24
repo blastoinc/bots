@@ -25,6 +25,7 @@ import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./wor
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
 import type { SsoConfig } from "./core-sso.ts"
+import type { TurnstileConfig } from "./turnstile.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
 import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound, type Schedule } from "./core-client.ts"
@@ -65,7 +66,7 @@ const capabilities = {
 }
 const metadata = { ok: true, api_version: API_VERSION, capabilities }
 
-export interface Config extends VcsConfig, StorageEnv, EmailConfig, SsoConfig {
+export interface Config extends VcsConfig, StorageEnv, EmailConfig, SsoConfig, TurnstileConfig {
   CORE_URL?: string
   CORE_API_TOKEN?: string
   VIBE_URL?: string

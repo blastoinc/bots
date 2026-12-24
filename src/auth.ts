@@ -10,6 +10,7 @@ import { principal } from "./sharing.ts"
 import { address, send, type EmailConfig } from "./email.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
+import { clientIp, requireTurnstile, turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts"
 
 interface Owner {
   email?: string
@@ -91,6 +92,21 @@ function limited(db: SyncKvStorage, key: string) {
   return false
 }
 
+function loginKey(req: Request) {
+  return "loginAttempts:" + clientIp(req)
+}
+
+function loginBlocked(db: SyncKvStorage, req: Request) {
+  const now = Date.now()
+  return (db.get<number[]>(loginKey(req)) ?? []).filter(time => time > now - 15 * 60_000).length >= 5
+}
+
+function recordLoginFailure(db: SyncKvStorage, req: Request) {
+  const now = Date.now()
+  const key = loginKey(req)
+  db.put(key, [...(db.get<number[]>(key) ?? []).filter(time => time > now - 15 * 60_000), now])
+}
+
 async function confirm(t: ReturnType<typeof translator>, db: SyncKvStorage, env: EmailConfig, purpose: Purpose, d: Record<string, unknown>) {
   const hash = await digest(text(d.token))
   const invalid = () => fail(t("invalidCode"))
@@ -164,9 +180,15 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   if (get && path === ssoPath + "callback") return handleCallback(req, db, env, http)
   if (post && path === ssoPath + "backchannel-logout") return handleBackchannelLogout(req, db, env, http)
   if (post && path === "/api/login") {
+    if (loginBlocked(db, req)) return fail(t("retryLater"), 429)
     const d = await req.json<Record<string, unknown> | null>().catch(() => null)
-    const token = await passwordLogin(d?.username, d?.password, db, env, http)
-    return ok({ ok: true, token }, sessionCookie(origin, token))
+    try {
+      const token = await passwordLogin(d?.username, d?.password, db, env, http)
+      return ok({ ok: true, token }, sessionCookie(origin, token))
+    } catch (error) {
+      if (error instanceof SsoError && (error.status === 401 || error.status === 403)) recordLoginFailure(db, req)
+      throw error
+    }
   }
   if (post && /^\/api\/(setup|auth\/(forgot-password|reset-password|verify-email\/\w+))$/.test(path))
     return fail(t("ssoManaged"), 409)
@@ -207,11 +229,15 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   return new Request(req, { headers })
 }
 
-const page = (body: string, language: Language) => new Response(body, {
-  headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
+const turnstileCsp = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://challenges.cloudflare.com"
+const page = (body: string, language: Language, csp?: string) => new Response(body, {
+  headers: {
+    ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY",
+    ...(csp && { "Content-Security-Policy": csp }),
+  },
 })
 
-export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig & SsoConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | Request | undefined> {
+export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig & SsoConfig & TurnstileConfig = {}, defer?: (task: Promise<unknown>) => void): Promise<Response | Request | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
   const t = translator(lang)
@@ -223,10 +249,27 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   const get = method === "GET"
   const post = method === "POST"
   const admin = signup(env, http, lang)
-  if ((post || method === "OPTIONS") && (path === "/api/v1/waitlist" || path === "/api/waitlist"))
+  const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
+  const waitlistCors = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  }
+  const challenge = async (action: string, headers?: Record<string, string>) =>
+    bearer ? undefined : requireTurnstile(req, env, http, action, t, headers)
+  if ((post || method === "OPTIONS") && (path === "/api/v1/waitlist" || path === "/api/waitlist")) {
+    if (post) {
+      const blocked = await challenge("waitlist", waitlistCors)
+      if (blocked) return blocked
+    }
     return admin.waitlist(req)
+  }
   if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
+  if (post && path === "/api/login") {
+    const blocked = await challenge("login")
+    if (blocked) return blocked
+  }
   if (env.CORE_SSO_URL) {
     try {
       return await coreGate(req, db, http, env, lang, read, denied)
@@ -241,6 +284,8 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   const keyHash = db.get<string>("apiKey")
   const body = async () => (await req.json<Record<string, unknown>>().catch(() => null)) ?? {}
   if (post && path === "/api/auth/forgot-password") {
+    const blocked = await challenge("forgot-password")
+    if (blocked) return blocked
     const email = address((await body()).email)
     const requestReset = async () => {
       if (!limited(db, "resetRequests") && email && owner?.verified && email === owner.email)
@@ -250,18 +295,31 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     else await requestReset()
     return ok({ ok: true })
   }
-  if (post && path === "/api/auth/reset-password")
+  if (post && path === "/api/auth/reset-password") {
+    const blocked = await challenge("reset-password")
+    if (blocked) return blocked
     return confirm(t, db, env, "password_reset", await body())
-  if (post && path === "/api/auth/verify-email/confirm")
+  }
+  if (post && path === "/api/auth/verify-email/confirm") {
+    if (!(owner && await validSession(db, owner, read(sessionName)))) {
+      const blocked = await challenge("verify-email")
+      if (blocked) return blocked
+    }
     return confirm(t, db, env, "email_verification", await body())
+  }
   if (post && path === "/api/setup") {
+    const blocked = await challenge("setup")
+    if (blocked) return blocked
     if (owner) return fail(t("configured"), 409)
     return saveOwner(admin, t, env, db, await body())
   }
   if (post && path === "/api/login") {
+    if (loginBlocked(db, req)) return fail(t("retryLater"), 429)
     const d = await body()
-    if (!owner || !await matches(owner, d.password) || text(d.username) !== owner.username)
+    if (!owner || !await matches(owner, d.password) || text(d.username) !== owner.username) {
+      recordLoginFailure(db, req)
       return fail(t("incorrect"), 401)
+    }
     return ok({}, await session(owner))
   }
 
@@ -290,14 +348,14 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   }
 
   const token = read(sessionName)
-  const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion") || read("CF_Authorization")
   const signedIn = owner && await validSession(db, owner, token)
   const authorized = owner && (signedIn || (keyHash && bearer && equal(await digest(bearer), keyHash))
     || (access && jwt && await verifyAccess(access, jwt, http)))
   if (get && path === "/") {
     const language = authorized ? lang : requestLanguage(req, db, true)
-    return page(authorized ? html(language) : loginPage(!owner, !!github, language), language)
+    const siteKey = turnstileSiteKey(env)
+    return page(authorized ? html(language) : loginPage(!owner, !!github, language, siteKey), language, siteKey ? turnstileCsp : undefined)
   }
   if (get && path === "/api/auth/session")
     return ok({ authenticated: !!authorized, setup_required: !owner, sso_enabled: false, sso_login_url: null })

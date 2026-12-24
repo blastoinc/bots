@@ -24,7 +24,7 @@ function switcher(lang: Language = "en") {
 const accept = Object.values(ATTACHMENT_POLICY.categories).flatMap(c => c.types.flatMap(x => x.extensions))
   .filter((x, i, all) => x.lastIndexOf(".") === 0 && all.indexOf(x) === i).join(",")
 
-export function html(lang: Language = "en") {
+export function html(lang: Language = "en", urls: Record<string, string> = {}) {
   const t = translator(lang)
   return String.raw`<!doctype html>
 <html lang="${lang}" dir="ltr">
@@ -167,10 +167,11 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
 ${switcherStyle}
 </style></head>
 ${pageBody}
-<header class="blasto-topbar">${switcherHeader}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
+<header class="blasto-topbar">${switcherHeader(lang, urls)}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
 <button type="button" class="icon-btn" id="account" aria-controls="navSheet" aria-label="${t("account")}"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="8" r="4"/><path d="M3.5 19a7.5 7.5 0 0 1 15 0"/></svg></button>
 <button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
-<div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button id="logout">${t("logout")}</button></div></header>
+<nav class="blasto-topbar-nav"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div></div></nav>
+<button id="logout">${t("logout")}</button></header>
 ${navSheet(t)}
 <main>
 <nav id="nav"></nav>
@@ -1990,7 +1991,7 @@ const {openRemote,openVault}=(()=>{
 ${remoteScript}
 return {openRemote,openVault}
 })()
-${switcherScript}
+${switcherScript(lang)}
 ${helpScript}
 ${aiKeysScript}
 ${schedulesScript}
@@ -2013,21 +2014,21 @@ const authErrorCss = `.auth-error{display:flex;align-items:flex-start;gap:12px;t
 const authHead = `${pageHead}
 <style>
 ${baseStyle}
-body{display:grid;align-content:center;justify-items:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));font-size:16px}
-.auth-card{width:min(420px,100%);padding:24px;background:var(--blasto-surface-glass);border:1px solid var(--blasto-card-line);border-top:3px solid var(--blasto-module-accent);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-raised);text-align:center}
+body{display:flex;flex-direction:column;min-height:100dvh;margin:0;font-size:16px}
+.auth-card{width:min(420px,calc(100% - 32px));margin:auto;padding:24px;background:var(--blasto-surface-glass);border:1px solid var(--blasto-card-line);border-top:3px solid var(--blasto-module-accent);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-raised);text-align:center}
 h1{margin:16px 0 0;font:700 26px/1.2 var(--blasto-font-display)}
 h2{margin:8px 0 16px;font:600 18px/1.3 var(--blasto-font-heading)}
-label{display:block;margin:12px 0;color:var(--muted);text-align:left}
-input,select{display:block;width:100%;margin-top:6px}
-form>button,.primary{width:100%;margin:12px 0}
+.auth-card label{display:block;margin:12px 0;color:var(--muted);text-align:left}
+.auth-card input,.auth-card select{display:block;width:100%;margin-top:6px}
+.auth-card form>button,.auth-card .primary{width:100%;margin:12px 0}
 summary{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--blasto-accent-text);cursor:pointer}
 a:not(.primary){display:inline-flex;align-items:center;min-height:44px}
-.auth-tools{display:grid;gap:10px}
-.auth-tools select{margin:0}
+${switcherStyle}
 ${authErrorCss}
 </style></head>
-${pageBody}<main class="auth-card">`
-const authTools = (lang: Language) => `<div class="auth-tools">${switcher(lang)}<div data-blasto-theme-control></div></div>`
+${pageBody}`
+const authBar = (lang: Language, urls: Record<string, string> = {}) =>
+  `<header class="blasto-topbar">${switcherHeader(lang, urls)}<div class="blasto-topbar-nav">${switcher(lang)}<div data-blasto-theme-control></div></div></header>`
 const authErrorBanner = (message = "") => {
   const text = message.trim()
   return `<div id="auth-error" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"${text ? "" : " hidden"}>
@@ -2038,12 +2039,13 @@ const authErrorBanner = (message = "") => {
 const authErrorReveal = `const banner=document.getElementById('auth-error')
 if(banner&&!banner.hidden){banner.scrollIntoView({block:'center'});banner.focus()}`
 
-export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "") {
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "", urls: Record<string, string> = {}) {
   const t = translator(lang)
   const widget = (action: string) => turnstileWidget(siteKey, action)
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
-${authTools(lang)}
+${authBar(lang, urls)}
+<main class="auth-card">
 <h1>Blasto Bots</h1>
 <h2>${setup?t('createOwner'):t('login')}</h2>
 ${authErrorBanner(error)}
@@ -2076,6 +2078,7 @@ ${widget("waitlist")}
 ${kitScript}
 ${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}
 <script>
+${switcherScript(lang)}
 BlastoUI.initTheme()
 document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
@@ -2140,11 +2143,12 @@ submit(document.getElementById('login'),'/api/${setup ? "setup" : "login"}',${JS
 }
 
 /** Sign-in through Blasto Core. message explains a refusal and leave is where to switch accounts. */
-export function ssoPage(lang: Language, message = "", leave = "") {
+export function ssoPage(lang: Language, message = "", leave = "", urls: Record<string, string> = {}) {
   const t = translator(lang)
   return `<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
-${authTools(lang)}
+${authBar(lang, urls)}
+<main class="auth-card">
 <h1>Blasto Bots</h1>
 <h2>${t("login")}</h2>
 ${authErrorBanner(message)}
@@ -2152,6 +2156,7 @@ ${authErrorBanner(message)}
 ${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}</main>
 ${kitScript}
 <script>
+${switcherScript(lang)}
 BlastoUI.initTheme()
 const signIn=document.getElementById('signIn')
 signIn.classList.add('btn','btn-primary')
@@ -2168,9 +2173,16 @@ ${authErrorReveal}
 </script></html>`
 }
 
-export function billingLocked(lang: Language, renewUrl: string) {
+export function billingLocked(lang: Language, renewUrl: string, urls: Record<string, string> = {}) {
   const t = translator(lang)
   return `<!doctype html><html lang="${lang}" dir="ltr">
-${authHead}Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
-<a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main></body></html>`
+${authHead}
+${authBar(lang, urls)}
+<main class="auth-card">Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
+<a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main>
+${kitScript}
+<script>
+${switcherScript(lang)}
+BlastoUI.initTheme()
+</script></body></html>`
 }

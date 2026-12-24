@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 import { JSDOM, VirtualConsole } from "jsdom"
 register("../../scripts/loader.mjs", import.meta.url)
-const { html, loginPage } = await import("../../src/ui.ts")
+const { html, loginPage, ssoPage, billingLocked } = await import("../../src/ui.ts")
 const { js } = await import("../../src/blasto-ui.ts")
 const { App } = await import("../../src/app.ts")
 const { catalogs } = await import("../../src/i18n/messages.ts")
@@ -85,7 +85,8 @@ async function workspace(t, options) {
 test("the phone sheet holds navigation and tools, locks scrolling and returns focus", async t => {
   const { $, document, window, errors } = await workspace(t, { phone: true })
   const sheet = $("navSheet"), menu = $("menu")
-  assert.ok(sheet.contains($("nav")) && sheet.contains($("logout")) && sheet.contains($("language")))
+  assert.ok(sheet.contains($("nav")) && sheet.contains($("language")))
+  assert.equal($("logout").parentElement, document.querySelector("header"))
   assert.equal(sheet.hidden, true)
   menu.focus()
   menu.click()
@@ -110,7 +111,8 @@ test("the phone sheet holds navigation and tools, locks scrolling and returns fo
 test("wide screens keep navigation in the page", async t => {
   const { $, document } = await workspace(t)
   assert.equal($("nav").parentElement, document.querySelector("main"))
-  assert.equal($("headerActions").parentElement, document.querySelector("header"))
+  assert.equal($("headerActions").parentElement.className, "blasto-topbar-nav")
+  assert.equal($("logout").parentElement, document.querySelector("header"))
 })
 
 test("appearance follows the Core profile, saves changes and reports a local save", async t => {
@@ -205,6 +207,34 @@ test("every sidebar page and panel opens without a script error", async t => {
     assert.doesNotMatch(failures.join("\n"), /undefined|is not a|null|before initialization/i, id)
     if (process.env.SHOW) console.log(id, failures)
     for (const dialog of window.document.querySelectorAll("dialog")) dialog.close()
+  }
+})
+
+test("every Bots page uses the unified top bar, switcher and signed-in Sign out", async t => {
+  const pages = [
+    ["app", html("en"), true],
+    ["login", loginPage(false, false, "en"), false],
+    ["sso", ssoPage("en"), false],
+    ["billing", billingLocked("en", "https://admin.blasto.dev/"), false],
+  ]
+  for (const [name, page, signedIn] of pages) {
+    const { $, document } = await open(t, { page, reply: ({ path }) =>
+      path === "/api/app-switcher" ? Response.json({ error: "unauthorized" }, { status: 401 }) : undefined })
+    const header = document.querySelector("header.blasto-topbar")
+    assert.ok(header, name)
+    const button = $("appSwitch").querySelector("button")
+    assert.equal(button.getAttribute("aria-haspopup"), "menu", name)
+    assert.match(button.textContent, /Blasto Bots/, name)
+    assert.match(button.textContent, /▾/, name)
+    assert.ok(header.querySelector(".blasto-topbar-nav"), name)
+    if (signedIn) {
+      assert.equal($("logout").textContent, en.logout, name)
+      assert.equal(header.lastElementChild, $("logout"), name)
+    } else assert.equal($("logout"), null, name)
+    button.click()
+    assert.equal($("appMenu").hidden, false, name)
+    assert.equal($("appRows").children.length, 6, name)
+    assert.equal($("appRows").children[4].getAttribute("aria-current"), "page", name)
   }
 })
 

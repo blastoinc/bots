@@ -21,7 +21,7 @@ export function switcherIcon(path: string) {
   const app = apps.find(([id]) => path === "/repo-icons/" + id + ".svg")
   if (app) return new Response(app[3], { headers: {
     "Content-Type": "image/svg+xml", "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "private, max-age=86400", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+    "Cache-Control": "public, max-age=86400", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
   } })
 }
 
@@ -70,4 +70,38 @@ export function appSwitcher(manifest: Manifest, env: Config & LicenseConfig, use
   for (const c of JSON.stringify({ current_app, entitled_apps }))
     revision = Math.imul(revision ^ c.charCodeAt(0), 16777619) >>> 0
   return { api_version: "1", switcher: { current_app, revision, entitled_apps } }
+}
+
+type SwitcherEnv = {
+  COMMAND_CENTER_PUBLIC_URL?: string
+  COMMAND_CENTER_URL?: string
+  CORE_PUBLIC_URL?: string
+  CORE_URL?: string
+  CORE_SSO_URL?: string
+  VIBE_PUBLIC_URL?: string
+  VIBE_URL?: string
+  PULSE_PUBLIC_URL?: string
+  PULSE_URL?: string
+  BOTS_PUBLIC_URL?: string
+  PUBLIC_URL?: string
+  ADMIN_PUBLIC_URL?: string
+  BLASTO_LOCAL_MODE?: string
+}
+
+/** Configured public origins for the top-bar switcher. Tenant URLs win when a manifest is present. */
+export function configuredSwitcherUrls(env: SwitcherEnv = {}, manifest?: Manifest) {
+  const urls = manifest?.tenant?.instance_urls ?? manifest?.instance_urls
+  const configured = {
+    "command-center": env.COMMAND_CENTER_PUBLIC_URL || env.COMMAND_CENTER_URL,
+    core: env.CORE_PUBLIC_URL || env.CORE_URL || env.CORE_SSO_URL,
+    vibe: env.VIBE_PUBLIC_URL || env.VIBE_URL,
+    pulse: env.PULSE_PUBLIC_URL || env.PULSE_URL,
+    bots: env.BOTS_PUBLIC_URL || env.PUBLIC_URL,
+    admin: env.ADMIN_PUBLIC_URL,
+  }
+  const local = env.BLASTO_LOCAL_MODE === "true"
+  return Object.fromEntries(apps.flatMap(([id]) => {
+    const web_url = origin(urls?.[id] ?? configured[id], local)
+    return web_url ? [[id, web_url]] : []
+  }))
 }

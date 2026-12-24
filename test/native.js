@@ -224,7 +224,9 @@ test("switcher requires authentication, uses signed products and Core scopes, an
   const get = (token, path = "/api/app-switcher") => service.fetch(new Request("https://bots.test" + path,
     { headers: token ? { Authorization: "Bearer " + token } : {} }))
   assert.equal((await get()).status, 401)
-  assert.equal((await get(null, "/repo-icons/bots.svg")).status, 401)
+  const icon = await get(null, "/repo-icons/bots.svg")
+  assert.equal(icon.status, 200)
+  assert.equal(icon.headers.get("Content-Type"), "image/svg+xml")
   const response = await get("session")
   assert.match(response.headers.get("cache-control"), /no-store/)
   const { switcher } = await response.json()

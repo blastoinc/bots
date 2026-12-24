@@ -10,6 +10,7 @@ import { principal } from "./sharing.ts"
 import { aiKeyRoute, aiKeySessions } from "./ai-keys.ts"
 import { address, send, type EmailConfig } from "./email.ts"
 import { themePath } from "./theme.ts"
+import { configuredSwitcherUrls } from "./app-switcher.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
 import { clientIp, requireTurnstile, turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts"
@@ -213,7 +214,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
     authenticated: apiKey || !!user, setup_required: false, sso_enabled: true, sso_login_url: ssoPath + "login",
     ...(user && { user }),
   })
-  if (get && path === "/") return apiKey || session ? page(html(lang), lang, appCsp) : signInPage(req, db, env)
+  if (get && path === "/") return apiKey || session ? page(html(lang, configuredSwitcherUrls(env)), lang, appCsp) : signInPage(req, db, env)
   if (!apiKey && !session) return denied("unauthorized", 401)
 
   if (identity && session) identity.user = session
@@ -360,7 +361,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
         headers.set("Content-Type", "text/html; charset=utf-8")
         headers.set("X-Frame-Options", "DENY")
         if (siteKey) headers.set("Content-Security-Policy", turnstileCsp)
-        return new Response(loginPage(false, true, language, siteKey, translator(language)("denied")), { status: 403, headers })
+        return new Response(loginPage(false, true, language, siteKey, translator(language)("denied"), configuredSwitcherUrls(env)), { status: 403, headers })
       }
       headers.append("Set-Cookie", await session(owner))
       headers.set("Location", "/")
@@ -376,7 +377,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   if (get && path === "/") {
     const language = authorized ? lang : requestLanguage(req, db, true)
     const siteKey = turnstileSiteKey(env)
-    return page(authorized ? html(language) : loginPage(!owner, !!github, language, siteKey), language, siteKey ? turnstileCsp : authorized ? appCsp : undefined)
+    return page(authorized ? html(language, configuredSwitcherUrls(env)) : loginPage(!owner, !!github, language, siteKey, "", configuredSwitcherUrls(env)), language, siteKey ? turnstileCsp : authorized ? appCsp : undefined)
   }
   if (get && path === "/api/auth/session")
     return ok({ authenticated: !!authorized, setup_required: !owner, sso_enabled: false, sso_login_url: null })

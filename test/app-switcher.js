@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 import { readFileSync } from "node:fs"
 register("../scripts/loader.mjs", import.meta.url)
-const { appSwitcher, switcherIcon } = await import("../src/app-switcher.ts")
+const { appSwitcher, configuredSwitcherUrls, switcherIcon } = await import("../src/app-switcher.ts")
 
 const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
 const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
@@ -56,6 +56,13 @@ test("reject missing, placeholder and non-origin URLs even in local mode", () =>
   }
   assert.deepEqual(list(m, { COMMAND_CENTER_PUBLIC_URL: urls.core, CORE_URL: urls.core, VIBE_URL: urls.vibe,
     PULSE_PUBLIC_URL: urls.pulse, BOTS_PUBLIC_URL: "https://[::1]:8443" }), ids.slice(0, -1))
+})
+
+test("configured switcher URLs keep tenant origins and drop placeholders", () => {
+  assert.deepEqual(configuredSwitcherUrls(env, manifest), Object.fromEntries(ids.map(id => [id, urls[id].slice(0, -1)])))
+  assert.deepEqual(configuredSwitcherUrls({ PUBLIC_URL: "https://bots.test", CORE_SSO_URL: "https://core.test" }),
+    { core: "https://core.test", bots: "https://bots.test" })
+  assert.deepEqual(configuredSwitcherUrls({ PUBLIC_URL: "https://example.com" }), {})
 })
 
 test("only canonical same-origin SVG assets are served byte for byte", async () => {

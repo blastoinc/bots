@@ -134,7 +134,7 @@ Attach files with the paperclip or drop them on the composer, in chats and in Sh
 
 The server checks the content of each file, not only its name. Programs, scripts, web pages and macro files are blocked, also inside archives. Files stay private to the uploader's workspace unless they are posted in a Shared Space, where everyone who can read the space can download them. There is no automatic deletion yet.
 
-Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps recent messages in full, summarizes older ones from the last 200, and picks the memories and file sections that match the question. Jobs also carry references to the original files so the worker can open them in the same workspace. Select **Context** below the message box to see the estimated use.
+Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps recent messages in full, summarizes older ones from the last 200, and picks the memories and file sections that match the question. Jobs also carry references to the original files so the worker can open them in the same workspace. Open **Details** below the message box to see the estimated use.
 
 | Bots API | Request |
 | --- | --- |

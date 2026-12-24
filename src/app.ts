@@ -7,6 +7,7 @@ import { normalizeLanguage, requestLanguage, type Language } from "./i18n/langua
 import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
+import { approveWaitlist, approveWaitlistBulk, listWaitlist } from "./signup.ts"
 import { metadata as vcsMetadata, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
@@ -525,6 +526,30 @@ class Workspace {
     }
   }
 
+  private async manageWaitlist(req: Request, url: URL) {
+    const t = translator(requestLanguage(req, this.db))
+    const deny = (status: number, error: string) => json({ error }, { status })
+    if (this.context.prefix) return deny(403, t("forbidden"))
+    const method = req.method
+    const origin = url.origin
+    if (method === "GET" && url.pathname === "/api/waitlist")
+      return json(listWaitlist(this.db, url.searchParams), { headers: { "Cache-Control": "no-store" } })
+    if (method === "POST" && url.pathname === "/api/waitlist/approve") {
+      const body = await req.json<{ ids?: unknown }>().catch(() => null)
+      const summary = await approveWaitlistBulk(this.db, this.env, body?.ids, origin)
+      if (!summary) return deny(400, t("waitlistBulkInvalid"))
+      return json(summary)
+    }
+    const match = url.pathname.match(/^\/api\/waitlist\/([\w-]+)\/approve$/)
+    if (method === "POST" && match) {
+      const result = await approveWaitlist(this.db, this.env, match[1], origin)
+      if (!result) return deny(404, t("missing"))
+      if ("skipped" in result) return json({ request: result.request, skipped: true, email: "skipped" })
+      return json(result)
+    }
+    return deny(404, t("missing"))
+  }
+
   private async setupAndEmail(req: Request, path: string) {
     const method = req.method
     const owner = this.db.get<{ email?: string; verified?: boolean }>("owner")
@@ -870,6 +895,8 @@ class Workspace {
       const method = req.method
       if (/^\/api\/(setup\/walkthrough|email|notifications\/email|invites)(\/|$)/.test(pathname))
         return await this.setupAndEmail(req, pathname)
+      if (pathname === "/api/waitlist" || pathname === "/api/waitlist/approve" || /^\/api\/waitlist\/[\w-]+\/approve$/.test(pathname))
+        return await this.manageWaitlist(req, url)
       if (/^\/api\/(health|snapshots|storage\/(status|objects))(\/|$)/.test(pathname)) {
         const team = this.team()
         return await this.resilience(req, pathname, team)

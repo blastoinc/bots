@@ -366,6 +366,10 @@ function auth(http = async () => { throw Error("Unexpected fetch") }, config = e
     get: key => structuredClone(map.get(key)),
     put(key, value) { writes++; map.set(key, structuredClone(value)) },
     delete(key) { writes++; map.delete(key) },
+    list({ prefix, reverse, limit }) {
+      const entries = [...map].filter(([k]) => k.startsWith(prefix)).sort()
+      return structuredClone((reverse ? entries.reverse() : entries).slice(0, limit))
+    },
   }
   const app = new App(db, config, async () => { writes++ })
   async function request(path, method = "GET", data, headers = {}) {
@@ -656,7 +660,7 @@ const email = "owner@example.com"
 const code = mail => mail.text.match(/[a-f0-9]{64}/)[0]
 
 test("branded multipart templates escape markup and support binding and outbox", async () => {
-  for (const kind of ["welcome_signup","email_verification","password_reset","security_alert","invite","notification"]) {
+  for (const kind of ["welcome_signup","email_verification","password_reset","security_alert","invite","notification","waitlist_approved"]) {
     const mail = template(kind, "<b>&")
     assert.match(mail.text, /Blasto Bots.*\n\n<b>&/)
     assert.match(mail.html, /Blasto Bots.*&lt;b&gt;&amp;/)

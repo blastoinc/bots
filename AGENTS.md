@@ -92,7 +92,7 @@ Follow Blasto Core `spec/trust-guardrails.blasto.blastospec` v1. Check each work
 
 ## Invite-only signup
 
-Keep BlastoSpec v5 discovery flags `invite_only_signup` and `waitlist_enabled` synchronized with the Worker. Redeem invites through Blasto Admin only for initial owner creation. Preserve existing login and recovery flows. Limit public signup CORS to the two waitlist routes. Use `BLASTO_INVITE_CODES` only in offline tests.
+Keep BlastoSpec v5 discovery flags `invite_only_signup` and `waitlist_enabled` synchronized with the Worker. Redeem invites through Blasto Admin only for initial owner creation. Preserve existing login and recovery flows. Limit public signup CORS to the two waitlist routes. Use `BLASTO_INVITE_CODES` only in offline tests. After a successful public waitlist submission, store the request for the installation owner. Owner waitlist list, single approval and bulk approval stay authenticated, send approval email through the existing EMAIL helper, and treat missing email configuration as a skipped non-fatal delivery.
 
 Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual.
 

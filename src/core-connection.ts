@@ -67,6 +67,21 @@ export async function coreRequest(s: Settings, path: string, body: unknown, time
   return res
 }
 
+const walkthroughState = "/api/state"
+const walkthroughProgress = "/api/setup/walkthrough/progress"
+
+/** Records this backend with Core setup. Failures stay silent so startup and login keep working. */
+export async function acknowledgeWalkthrough(s: Settings) {
+  if (!s.core_url || !s.core_token) return false
+  try {
+    await callCore(s, walkthroughState, undefined, 5000)
+    await callCore(s, walkthroughProgress, { client: "bots" }, 5000)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function answer(job: Result) {
   if (job.status === "waiting" || job.status === "running") return null
   if (job.status === "completed" || job.status === "review") {

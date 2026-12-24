@@ -31,6 +31,7 @@ function setup(t, job = () => ({ status: "completed", report: "Done" }), binding
   }
   const tasks = []
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/api/setup/walkthrough/progress") return Response.json({ ok: true })
     if (init.method !== "POST") return Response.json(job())
     tasks.push(JSON.parse(init.body))
     return Response.json({ task_ids: ["job"] })

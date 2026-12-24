@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 9,
+  "revision": 10,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -20,6 +20,7 @@
       "Flat JSON responses stay flat. The declared envelope applies only to endpoints returning data:object.",
       "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/security, /auth/github) are protected by these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
+      "After GET /api/state or PUT /api/settings on an authenticated workspace with a Core URL and token, Bots verifies Core with GET /api/state and posts {\"client\":\"bots\"} to Core POST /api/setup/walkthrough/progress once per Core connection. The call is fire-and-forget. A 404, timeout or network error never fails startup, login or settings. GET requests stay read-only.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Optional Cloudflare Turnstile is off unless both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or TURNSTILE_REQUIRED is true. When enforced, public browser forms accept optional cf-turnstile-response. Missing or invalid tokens fail closed. Bearer-authenticated API calls and the Core PKCE callback stay unchanged. POST /api/login allows five failed attempts per client per 15 minutes.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
@@ -2821,7 +2822,17 @@
           "path": "/api/onboarding/status"
         }
       ],
-      "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable."
+      "optional_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/state"
+        },
+        {
+          "method": "POST",
+          "path": "/api/setup/walkthrough/progress"
+        }
+      ],
+      "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable. If Core walkthrough progress is missing or fails, skip the client acknowledgment and keep startup and login working."
     },
     {
       "service": "vibe",

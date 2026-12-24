@@ -322,6 +322,7 @@ test("Core jobs include file text and workspace-scoped references, with images o
   const { upload, api, app, map } = setup({ CORE_URL: "https://core.test", CORE_API_TOKEN: "test-token" })
   const jobs = []
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/api/setup/walkthrough/progress") return Response.json({ ok: true })
     if (init.method !== "POST") return new Response(null, { status: 404 })
     jobs.push(JSON.parse(init.body))
     return Response.json({ task_ids: ["job"] })

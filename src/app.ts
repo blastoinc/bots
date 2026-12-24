@@ -19,7 +19,7 @@ import {
   ATTACHMENT_POLICY, attachmentRecord, attachmentResponse, blank, conversationFiles, inspection, ownsAttachment,
   readUpload, resolveAttachments, saveAttachment, withImages,
 } from "./attachments.ts"
-import { defaults, type Settings, type Result, callCore, answer } from "./core-connection.ts"
+import { defaults, type Settings, type Result, callCore, answer, acknowledgeWalkthrough } from "./core-connection.ts"
 import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
@@ -147,6 +147,8 @@ export class App {
   private browsers = new Map<string, Browsers>()
   private catalogs = new Map<string, LiveCatalog>()
   private setups = new Set<string>()
+  private walkthroughAcks = new Map<string, string>()
+  private walkthroughPending = new Map<string, Promise<void>>()
 
   constructor(
     private db: SyncKvStorage,
@@ -156,7 +158,7 @@ export class App {
     private database?: Database,
   ) {}
 
-  async fetch(req: Request) {
+  async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {
     try {
       const context = identity(req, this.db)
       const path = new URL(req.url).pathname
@@ -181,13 +183,38 @@ export class App {
         return json({ ...apiInfo, error: t("safeModeError") }, { status: 503 })
       this.active++
       try {
-        return await this.workspace(context).fetch(req)
+        const workspace = this.workspace(context)
+        const response = await workspace.fetch(req)
+        if ((read && path === "/api/state") || (req.method === "PUT" && path === "/api/settings"))
+          this.ackWalkthrough(workspace, context.prefix, defer)
+        return response
       } finally {
         this.active--
       }
     } catch (e) {
       return json({ error: errorText(e) }, { status: 400 })
     }
+  }
+
+  // One acknowledgment per Core connection. Do not persist: GET requests must stay read-only.
+  private ackWalkthrough(workspace: Workspace, prefix: string, defer?: (task: Promise<unknown>) => void) {
+    const settings = workspace.connection()
+    if (!settings.core_url || !settings.core_token) return
+    const key = settings.core_url + "\0" + settings.core_token
+    if (this.walkthroughAcks.get(prefix) === key) return
+    const pending = this.walkthroughPending.get(prefix)
+    if (pending) {
+      defer?.(pending)
+      return
+    }
+    const task = acknowledgeWalkthrough(settings).then(ok => {
+      if (ok) this.walkthroughAcks.set(prefix, key)
+    }).finally(() => {
+      if (this.walkthroughPending.get(prefix) === task) this.walkthroughPending.delete(prefix)
+    })
+    this.walkthroughPending.set(prefix, task)
+    if (defer) defer(task)
+    else void task
   }
 
   private workspace(context: Context) {
@@ -287,6 +314,10 @@ class Workspace {
     const settings = { ...team.settings }
     normalizeCoreKeys(settings)
     return { ...team, settings: { ...defaults, ...settings } }
+  }
+
+  connection() {
+    return this.settings(this.savedTeam()?.settings)
   }
 
   settings(saved: Settings = defaults): typeof defaults & Settings {

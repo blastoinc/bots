@@ -32,7 +32,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       return Response.json({ ok: false, code: "DATABASE_UNAVAILABLE", error: localize(database.message, requestLanguage(req, db)) },
         { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } })
     const admitted = await gate(req, db, fetch, env, defer)
-    return admitted instanceof Response ? admitted : app.fetch(admitted ?? req)
+    return admitted instanceof Response ? admitted : app.fetch(admitted ?? req, defer)
   }
   return {
     async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {

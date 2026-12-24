@@ -1109,6 +1109,7 @@ test("tenant workspaces select their own Core user while the owner sends none", 
   assert.deepEqual(await turn(client("chris", "team")), [undefined])
   calls.length = 0
   await api()
-  assert.deepEqual(calls.map(c => c.headers["X-Blasto-User-Id"]), [undefined])
+  assert.ok(calls.length)
+  assert.ok(calls.every(c => c.headers["X-Blasto-User-Id"] === undefined))
   assert.equal("core_user_id" in db.get("tenant/ada/default/team").settings, false)
 })

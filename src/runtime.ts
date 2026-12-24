@@ -1,3 +1,4 @@
+import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
 import { appSwitcher, switcherIcon } from "./app-switcher.ts"
@@ -16,7 +17,9 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
   const license = new Installation(db, env)
   async function handle(req: Request, defer?: (task: Promise<unknown>) => void) {
     const url = new URL(req.url)
-    if (url.pathname === "/healthz" && req.method === "GET") return Response.json({ ok: true })
+    // Only the method and a bounded path prefix cross the WASI boundary.
+    const route = invoke("request", (req.method + " " + url.pathname).slice(0, 64))
+    if (route === "probe") return Response.json({ ok: true })
     const manifest = await license.authorize()
     if (!manifest) {
       const lang = requestLanguage(req, db)
@@ -26,7 +29,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
         if (target.protocol === "https:" && !target.username && !target.password) renewUrl = target.href
       } catch { /* invalid configuration */ }
       const headers = { "Cache-Control": "no-store" }
-      if (url.pathname === "/" && req.method === "GET")
+      if (route === "home")
         return new Response(billingLocked(lang, renewUrl), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
       return Response.json({ ok: false, status: "suspended_unpaid", code: "LICENSE_SUSPENDED",
         error: translator(lang)("billingLocked"), renewUrl }, { status: 402, headers })
@@ -38,18 +41,17 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     const admitted = await gate(req, db, fetch, env, defer, identity)
     if (admitted instanceof Response) return admitted
     if (req.method === "GET") {
-      if (url.pathname === "/api/app-switcher")
+      if (route === "switcher")
         return Response.json(appSwitcher(manifest, env, identity.user), { headers: { "Cache-Control": "private, no-store" } })
       const icon = switcherIcon(url.pathname)
       if (icon) return icon
     }
     const response = await app.fetch(admitted ?? req, defer)
-    if (req.method === "GET" && url.pathname === "/api/state/unread" && response.ok)
+    if (route === "unread" && response.ok)
       response.headers.set("X-Blasto-Switcher-Revision", String(appSwitcher(manifest, env, identity.user).switcher.revision))
     return response
   }
-  return {
-    async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {
+  async function respond(req: Request, defer?: (task: Promise<unknown>) => void) {
       const url = new URL(req.url)
       if (env.BLASTO_LOCAL_MODE !== "true" || !loopback(url)) return handle(req, defer)
       const origin = req.headers.get("Origin")
@@ -75,6 +77,16 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       if (res.headers.get("Content-Type")?.includes("text/html"))
         return new Response((await res.text()).replaceAll("Max-Age=31536000; Secure", "Max-Age=31536000"), res)
       return res
+  }
+  return {
+    async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {
+      try {
+        return await respond(req, defer)
+      } catch (e) {
+        // Routing runs in Blasto before the app; a Wasm failure is a 503, not a 400.
+        if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
+        throw e
+      }
     },
     async alarm() {
       // Install the next idle check first. App may replace it with an earlier job.

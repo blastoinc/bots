@@ -1,0 +1,27 @@
+// Only exact GET routes have special behavior in the authorization pipeline.
+export function requestRoute(request: string): string {
+    if (request === "GET /healthz") return "probe";
+    if (request === "GET /") return "home";
+    if (request === "GET /api/app-switcher") return "switcher";
+    if (request === "GET /api/state/unread") return "unread";
+    return "app";
+}
+
+export function under(path: string, root: string): boolean {
+    return path === root || path.startsWith(root + "/");
+}
+
+// Match whole path segments. The host extracts IDs and checks access.
+export function workspaceRoute(path: string): string {
+    if (under(path, "/api/context/system") || under(path, "/api/worksheets")) return "planning";
+    if (path === "/api/health" || path === "/api/workers" || path === "/api/capabilities") return "discovery";
+    if (under(path, "/api/setup/walkthrough") || under(path, "/api/email")
+        || under(path, "/api/notifications/email") || under(path, "/api/invites")) return "setup";
+    if (path === "/api/waitlist" || path === "/api/waitlist/approve") return "waitlist";
+    if (under(path, "/api/health") || under(path, "/api/snapshots")
+        || under(path, "/api/storage/status") || under(path, "/api/storage/objects")) return "resilience";
+    if (path.startsWith("/api/trust/")) return "trust";
+    if (path.startsWith("/api/vcs/")) return "vcs";
+    if (under(path, "/api/attachments")) return "attachments";
+    return "other";
+}

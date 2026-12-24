@@ -1,3 +1,4 @@
+import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
 import { actionContext, discover, invokeConnector, previewJob, redactJob, safetyFailure, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
@@ -221,6 +222,7 @@ export class App {
         this.active--
       }
     } catch (e) {
+      if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       return json({ error: errorText(e) }, { status: 400 })
     }
   }
@@ -843,7 +845,7 @@ class Workspace {
   }
 
   // Responses are { ok, api_version, ...fields } or { ok, api_version, error: { code, message } }.
-  private async versioned(req: Request, [, resource, botId, id, sub]: RegExpMatchArray) {
+  private async versioned(req: Request, resource?: string, botId?: string, id = "", sub?: string) {
     const team = this.savedTeam()
     const s = this.settings(team?.settings)
     const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
@@ -895,6 +897,7 @@ class Workspace {
     } catch (e) {
       const failure = trustFailure(e)
       if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.core_token, true)
+      if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
       const error = { code, message: errorText(e, s.core_token) }
       return json({ ok: false, api_version: API_VERSION, error }, { status })
@@ -905,7 +908,9 @@ class Workspace {
     const lang = requestLanguage(req, this.db)
     const t = translator(lang)
     const url = new URL(req.url)
-    if (/^\/api\/(context\/system|worksheets)(\/|$)/.test(url.pathname)) return this.planning(req, url)
+    // All classified roots fit in 64 characters. Keep IDs in the original URL.
+    const family = invoke("workspace", url.pathname.slice(0, 64))
+    if (family === "planning") return this.planning(req, url)
     const { pathname, searchParams } = url
     const schedule = pathname.match(scheduleRoute)
     if (schedule) {
@@ -918,29 +923,30 @@ class Workspace {
         return scheduleError(e, lang, this.connection().core_token)
       }
     }
+    if (family === "discovery") return this.versioned(req, pathname.slice("/api/".length))
     const versioned = pathname.match(
-      /^\/api\/(?:(capabilities|health|workers)|(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?)$/,
+      /^\/api\/(?:bots\/([\w-]+)\/)?browser\/sessions(?:\/([\w-]+)(?:\/(control|action|stream))?)?$/,
     )
     if (versioned) {
       // Unscoped browser aliases also support remote sessions created with an explicit mode.
-      const [, resource, botId, id] = versioned
-      const remoteAlias = !resource && !botId && (id
+      const [, botId, id, sub] = versioned
+      const remoteAlias = !botId && (id
         ? req.method === "PATCH" || this.db.get("remote/" + id) || this.db.get("remote-alias/" + id)
         : req.method === "POST" && (await req.clone().json<Raw>().catch(() => null))?.mode)
-      if (!remoteAlias) return this.versioned(req, versioned)
+      if (!remoteAlias) return this.versioned(req, undefined, botId, id, sub)
     }
     try {
       const method = req.method
-      if (/^\/api\/(setup\/walkthrough|email|notifications\/email|invites)(\/|$)/.test(pathname))
+      if (family === "setup")
         return await this.setupAndEmail(req, pathname)
-      if (pathname === "/api/waitlist" || pathname === "/api/waitlist/approve" || /^\/api\/waitlist\/[\w-]+\/approve$/.test(pathname))
+      if (family === "waitlist" || /^\/api\/waitlist\/[\w-]+\/approve$/.test(pathname))
         return await this.manageWaitlist(req, url)
-      if (/^\/api\/(health|snapshots|storage\/(status|objects))(\/|$)/.test(pathname)) {
+      if (family === "resilience") {
         const team = this.team()
         return await this.resilience(req, pathname, team)
       }
       const connector = pathname.match(/^\/api\/connectors\/custom\/([^/]+)\/invoke$/)
-      if (pathname.startsWith("/api/trust/") || pathname.startsWith("/api/vcs/") || connector) {
+      if (family === "trust" || family === "vcs" || connector) {
         const team = this.savedTeam()
         const settings = this.settings(team?.settings)
         if (connector && method === "POST") {
@@ -948,14 +954,14 @@ class Workspace {
           check((team?.bots ?? starters().bots).some(b => b.id === d?.bot_id), en.invalid)
           return json(await invokeConnector(settings, connector[1], d, actionContext(req, d)), { headers: { "Cache-Control": "no-store" } })
         }
-        if (pathname.startsWith("/api/vcs/")) return await vcsRequest(req, this.env, this.db, settings, team?.bots ?? starters().bots)
+        if (family === "vcs") return await vcsRequest(req, this.env, this.db, settings, team?.bots ?? starters().bots)
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
         /^\/api\/(ai|storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
-      if (/^\/api\/attachments(\/|$)/.test(pathname)) return await this.attachments(req, url) ?? missing()
+      if (family === "attachments") return await this.attachments(req, url) ?? missing()
       if (!match) {
         const s = this.settings(this.savedTeam()?.settings)
         if ((method === "GET" && pathname === "/api/help/docs") || (method === "POST" && pathname === "/api/help/ask"))
@@ -1526,6 +1532,7 @@ class Workspace {
     } catch (e) {
       const failure = trustFailure(e)
       if (failure) return trustResponse(failure, lang, this.settings(this.savedTeam()?.settings).core_token)
+      if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       return json({ ok: false, api_version: API_VERSION, error: localize(errorText(e), lang) }, { status: 400 })
     }
   }

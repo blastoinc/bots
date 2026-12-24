@@ -3,9 +3,11 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 13,
+  "revision": 14,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
+    "blasto",
+    "wasm32-wasip1",
     "typescript",
     "cloudflare-worker",
     "node"
@@ -33,6 +35,7 @@
   },
   "architecture": {
     "boundaries": [
+      "Worker and Node use the same compiled Blasto module for request and workspace routing, fleet status fallback and context budgets. Each WASI Preview 1 invocation has isolated memory, arguments and output. TypeScript owns authorization, bindings and I/O.",
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
       "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",
       "Blasto Vibe owns chat and code workspaces and source control; Bots reaches them only through the declared vibe.* interfaces.",

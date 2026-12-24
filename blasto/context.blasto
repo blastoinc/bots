@@ -1,0 +1,14 @@
+// Reserve one fifth for the reply, leaving at least half for small windows.
+export function replyBudget(windowSize: u64): u64 {
+    if (windowSize < 8192) return windowSize / 2;
+    const reserve = windowSize / 5;
+    if (reserve < 4096) return 4096;
+    if (reserve > 16384) return 16384;
+    return reserve;
+}
+
+export function usageLevel(percent: u64): string {
+    if (percent >= 85) return "high";
+    if (percent >= 60) return "medium";
+    return "low";
+}

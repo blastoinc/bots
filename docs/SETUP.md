@@ -66,6 +66,7 @@ An installer or script must supply these values itself and never ask the user fo
 | Database connection | Binding `HYPERDRIVE` or `DB` | `DATABASE_URL` |
 | Blasto Core | Secrets `CORE_URL` and `CORE_API_TOKEN` | The same names |
 | Owner invites | Secret `BLASTO_INVITE_SERVICE_SECRET` | The same name |
+| Optional Turnstile | `TURNSTILE_SITE_KEY` and secret `TURNSTILE_SECRET_KEY` | The same names |
 | License | Secrets `BLASTO_LICENSE_KEY` and `LICENSE_ED25519_PUBLIC_KEY` | The same names |
 | Domain | A custom domain route on the Worker | `PUBLIC_URL` and a TLS proxy |
 
@@ -129,6 +130,7 @@ Then configure Blasto Bots:
 - **Timing.** A changed role or ended session takes effect within 15 seconds. Sign-out in Core reaches Blasto Bots immediately, and **Sign out** here ends the Core session too. If Core is unavailable, requests return 503 and sessions resume when it is back.
 - **Local credentials.** Owner password, GitHub and Cloudflare Access sign-in are off. The API key for paired apps keeps full installation access, whatever the Core role of the person using it. Revoke it under **Security** if you do not need it.
 - **Older apps.** `POST /api/login` accepts a Core username and password. Accounts that need two-factor authentication must sign in from a browser.
+- **Turnstile.** Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to require a valid token on login, setup, waitlist, password recovery and email verification. Partial configuration, or `TURNSTILE_REQUIRED=true` without both keys, fails closed. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY`. Native apps keep using system-browser Core PKCE sign-in.
 - **Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. If there was never one, the first visitor with a valid invite code creates it.
 
 ## API quick reference
@@ -142,6 +144,7 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 | POST /api/auth/sso/backchannel-logout | Signed `logout_token` from Blasto Core |
 | GET /api/setup/walkthrough | Six steps, `api_version`, `capabilities`, email check and progress |
 | POST /api/setup/walkthrough/progress | Optional booleans `dismissed` and `mobile` |
+| POST /api/login | Public `username` and `password`. Five failed attempts per client per 15 minutes. Optional `cf-turnstile-response` when Turnstile is configured |
 | POST /api/auth/forgot-password | Public `email`, generic success, five requests per workspace per 15 minutes |
 | POST /api/auth/reset-password | Public `token` and `password` |
 | POST /api/auth/verify-email/request | Empty object, uses saved owner address |

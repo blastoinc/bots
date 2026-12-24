@@ -1795,8 +1795,13 @@ load().then(helpCenter.shortcut)
 </script></html>`
 }
 
-export function loginPage(setup: boolean, github: boolean, lang: Language = "en") {
+const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+const turnstileWidget = (siteKey: string, action: string) =>
+  siteKey ? `<div class="cf-turnstile" data-sitekey="${escapeAttr(siteKey)}" data-action="${action}"></div>` : ""
+
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "") {
   const t = translator(lang)
+  const widget = (action: string) => turnstileWidget(siteKey, action)
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
 <style>
@@ -1814,6 +1819,7 @@ ${setup?'<label>'+t('inviteCode')+'<input name="invite_code" required></label>':
 <label>${t("username")}<input name="username" autocomplete="username" required></label>
 ${setup?'<label>'+t('recovery')+'<input type="email" name="email" autocomplete="email"></label>':''}
 <label>${t("password")}${setup?t('minimum'):''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
+${widget(setup ? "setup" : "login")}
 <button>${setup?t('create'):t('login')}</button>
 </form>
 ${github?`<a href="/auth/github/login">${t("github")}</a>`:''}
@@ -1823,21 +1829,27 @@ ${setup?`
 <label>${t("name")}<input name="name" autocomplete="name" required></label>
 <label>${t("waitlistEmail")}<input name="email" type="email" autocomplete="email" required></label>
 <input type="hidden" name="language" value="${lang}">
+${widget("waitlist")}
 <button>${t("joinWaitlist")}</button>
 </form><a href="https://blasto.dev/#waitlist">blasto.dev/#waitlist</a></details>`: `
 <details><summary>${t("forgot")}</summary>
-<form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label><button>${t("requestCode")}</button></form></details>
+<form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label>${widget("forgot-password")}<button>${t("requestCode")}</button></form></details>
 <details><summary>${t("reset")}</summary>
 <form method="post" data-action="reset-password"><label>${t("resetCode")}<input name="token" required></label>
-<label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button>${t("reset")}</button></form></details>
+<label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>${widget("reset-password")}<button>${t("reset")}</button></form></details>
 <details><summary>${t("verifyEmail")}</summary>
-<form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label><button>${t("verifyEmail")}</button></form></details>`}
+<form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label>${widget("verify-email")}<button>${t("verifyEmail")}</button></form></details>`}
 <p id="notice" role="alert"></p>
+${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}
 <script>
 document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
   location.reload()
 }
+${siteKey ? `const resetTurnstile=form=>{
+  const widget=form.querySelector('.cf-turnstile')
+  if(window.turnstile&&widget)turnstile.reset(widget)
+}` : "const resetTurnstile=()=>{}"}
 for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
   e.preventDefault()
   const action=form.dataset.action
@@ -1849,6 +1861,7 @@ for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async
     action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
     action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))}
   if(res.ok)form.reset()
+  else resetTurnstile(form)
 }
 document.getElementById('login').onsubmit=async e=>{
   e.preventDefault()
@@ -1858,6 +1871,7 @@ document.getElementById('login').onsubmit=async e=>{
   else {
     const data=await res.json()
     document.getElementById('notice').textContent=data.message||data.error
+    resetTurnstile(e.target)
   }
 }
 </script></html>`

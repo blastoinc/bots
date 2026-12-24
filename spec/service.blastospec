@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 8,
+  "revision": 9,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -21,6 +21,7 @@
       "Shipped routes not yet listed under provides (/api/state, /api/bots, /api/rooms, /api/threads/{id}/messages, /api/settings, /api/onboarding, /api/core/test, /api/setup, /api/security, /auth/github) are protected by these same rules.",
       "Keep the flat responses for /api/setup/walkthrough, /api/setup/walkthrough/progress, /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences. Walkthrough progress and preferences are workspace-scoped.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
+      "Optional Cloudflare Turnstile is off unless both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or TURNSTILE_REQUIRED is true. When enforced, public browser forms accept optional cf-turnstile-response. Missing or invalid tokens fail closed. Bearer-authenticated API calls and the Core PKCE callback stay unchanged. POST /api/login allows five failed attempts per client per 15 minutes.",
       "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
       "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior.",
       "GET /api/core/test also accepts /api/foreman/test. PUT /api/settings and stored workspace settings prefer core_url, core_token, core_project and core_submit_path over foreman_url, foreman_token, foreman_project and foreman_submit_path. Save the core_* names on the next team write. GET /api/state returns both sets of nonsecret fields and has_token, never either token. CORE_URL and CORE_API_TOKEN take precedence over FOREMAN_URL and FOREMAN_API_TOKEN respectively.",
@@ -83,7 +84,8 @@
         "With CORE_SSO_URL set, Blasto Core enforces MFA and the Blasto Bots role of each user. Otherwise RBAC and MFA are target requirements: every successful sign-in (password, GitHub, Cloudflare Access or API key) grants full owner access.",
         "Once MFA is enabled, no session is issued until the challenge succeeds.",
         "Browser writes require the same origin except between loopback origins in explicit local mode.",
-        "Secrets and provider credentials are never returned to clients, logged or committed; a newly generated API key is shown once."
+        "Secrets and provider credentials are never returned to clients, logged or committed; a newly generated API key is shown once.",
+        "Cloudflare Turnstile stays optional. When both keys are configured, or TURNSTILE_REQUIRED is true, public browser login, setup, waitlist and recovery requests verify the token with Siteverify and fail closed on partial configuration."
       ]
     },
     "vcs_providers": [
@@ -119,6 +121,11 @@
     {
       "id": "invite-only-signup",
       "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
+      "severity": "must"
+    },
+    {
+      "id": "optional-turnstile",
+      "rule": "Cloudflare Turnstile is optional for each installation. When neither TURNSTILE_SITE_KEY nor TURNSTILE_SECRET_KEY is set and TURNSTILE_REQUIRED is not true, browser forms render no widget and public auth, waitlist and recovery endpoints accept requests without a token. When both keys are set, or TURNSTILE_REQUIRED is true, verify cf-turnstile-response with Siteverify, require success, matching hostname and action, and fail closed if configuration is partial. Do not require Turnstile on the Core PKCE callback or on bearer-authenticated API calls. POST /api/login rate-limits failed attempts even when Turnstile is off.",
       "severity": "must"
     },
     {
@@ -417,10 +424,14 @@
             "invite_code": {
               "type": "string",
               "required": true
+            },
+            "cf-turnstile-response": {
+              "type": "string",
+              "required": false
             }
           },
           "response_fields": {},
-          "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup. Missing credentials or Admin 401 or 503 return 503 INVITE_SERVICE_UNAVAILABLE. Preserve 429 RATE_LIMITED and Retry-After."
+          "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup. Missing credentials or Admin 401 or 503 return 503 INVITE_SERVICE_UNAVAILABLE. Preserve 429 RATE_LIMITED and Retry-After. When Turnstile is enforced, require a valid cf-turnstile-response for action setup."
         },
         {
           "method": "GET",
@@ -502,6 +513,10 @@
             "password": {
               "type": "string",
               "required": true
+            },
+            "cf-turnstile-response": {
+              "type": "string",
+              "required": false
             }
           },
           "response_fields": {
@@ -512,7 +527,7 @@
               "type": "string"
             }
           },
-          "notes": "Sets the session cookie. A local owner receives an empty object. With CORE_SSO_URL set, uses the Blasto Core password grant and adds ok and token, which also works as a bearer. Returns 401 for wrong credentials, 403 without Blasto Bots access or when two-factor authentication is needed and 503 when Blasto Core is unavailable."
+          "notes": "Sets the session cookie. A local owner receives an empty object. With CORE_SSO_URL set, uses the Blasto Core password grant and adds ok and token, which also works as a bearer. Returns 401 for wrong credentials, 403 without Blasto Bots access or when two-factor authentication is needed and 503 when Blasto Core is unavailable. Five failed attempts from the same client in 15 minutes return 429. When Turnstile is enforced, require a valid cf-turnstile-response for action login."
         },
         {
           "method": "POST",
@@ -556,6 +571,10 @@
             "source": {
               "type": "string",
               "required": false
+            },
+            "cf-turnstile-response": {
+              "type": "string",
+              "required": false
             }
           },
           "response_fields": {
@@ -569,7 +588,7 @@
               "type": "object"
             }
           },
-          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400."
+          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400. When Turnstile is enforced, require a valid cf-turnstile-response for action waitlist."
         },
         {
           "method": "POST",
@@ -599,6 +618,10 @@
             "source": {
               "type": "string",
               "required": false
+            },
+            "cf-turnstile-response": {
+              "type": "string",
+              "required": false
             }
           },
           "response_fields": {
@@ -612,7 +635,7 @@
               "type": "object"
             }
           },
-          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400."
+          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400. When Turnstile is enforced, require a valid cf-turnstile-response for action waitlist."
         },
         {
           "method": "GET",
@@ -1412,7 +1435,7 @@
         {"method": "GET", "path": "/api/storage/objects/{id}", "auth": "bearer_or_session", "notes": "Implemented. Reads a stored object such as a bot icon."},
         {"method": "GET", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Returns email notification preferences."},
         {"method": "PUT", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Saves email notification preferences."},
-        {"method": "POST", "path": "/api/auth/verify-email/confirm", "auth": "bearer_or_session", "notes": "Implemented. Confirms an email verification code."},
+        {"method": "POST", "path": "/api/auth/verify-email/confirm", "auth": "bearer_or_session", "notes": "Implemented. Confirms an email verification code. When Turnstile is enforced, unauthenticated browser requests require cf-turnstile-response for action verify-email. Bearer and session callers stay unchanged."},
         {"method": "PUT", "path": "/api/security/owner", "auth": "bearer_or_session", "notes": "Implemented. Updates the owner security settings."}
       ]
     },

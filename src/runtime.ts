@@ -1,7 +1,7 @@
 import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
-import { appSwitcher, switcherIcon } from "./app-switcher.ts"
+import { appSwitcher, configuredSwitcherUrls, switcherIcon } from "./app-switcher.ts"
 import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
@@ -32,6 +32,8 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       "Content-Type": asset[1] + "; charset=utf-8", "X-Content-Type-Options": "nosniff",
       "Cache-Control": "public, max-age=" + (url.search ? "31536000, immutable" : "3600"),
     } })
+    const icon = req.method === "GET" && switcherIcon(url.pathname)
+    if (icon) return icon
     const manifest = await license.authorize()
     if (!manifest) {
       const lang = requestLanguage(req, db)
@@ -42,7 +44,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       } catch { /* invalid configuration */ }
       const headers = { "Cache-Control": "no-store" }
       if (route === "home")
-        return new Response(billingLocked(lang, renewUrl), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
+        return new Response(billingLocked(lang, renewUrl, configuredSwitcherUrls(env, undefined, url.hostname), url.hostname), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
       return Response.json({ ok: false, status: "suspended_unpaid", code: "LICENSE_SUSPENDED",
         error: translator(lang)("billingLocked"), renewUrl }, { status: 402, headers })
     }
@@ -55,8 +57,6 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     if (req.method === "GET") {
       if (route === "switcher")
         return Response.json(appSwitcher(manifest, env, identity.user), { headers: { "Cache-Control": "private, no-store" } })
-      const icon = switcherIcon(url.pathname)
-      if (icon) return icon
     }
     const response = await app.fetch(admitted ?? req, defer)
     if (route === "unread" && response.ok)

@@ -3,6 +3,7 @@ import { cookie, digest, equal, noStore, random } from "./auth.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
 import { decode, parse } from "./providers.ts"
+import { configuredSwitcherUrls } from "./app-switcher.ts"
 import { ssoPage } from "./ui.ts"
 
 export interface SsoConfig {
@@ -224,7 +225,7 @@ export function signInPage(request: Request, db: SyncKvStorage, env: SsoConfig, 
   const language = requestLanguage(request, db, true)
   // Core would sign the same account in again, so offer to leave it.
   const leave = error?.key === "ssoDenied" ? logoutUrl(env, new URL(request.url).origin) : undefined
-  return new Response(ssoPage(language, error && translator(language)(error.key), leave), {
+  return new Response(ssoPage(language, error && translator(language)(error.key), leave, configuredSwitcherUrls(env, undefined, new URL(request.url).hostname), new URL(request.url).hostname), {
     status: error?.status ?? 200,
     headers: { ...noStore, "Content-Language": language, "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" },
   })

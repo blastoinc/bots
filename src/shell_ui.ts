@@ -209,7 +209,7 @@ function placeNav(){
   BlastoUI.closeNavSheet()
   if(wide.matches){
     document.querySelector('main').prepend($('nav'))
-    document.querySelector('header').append($('headerActions'))
+    document.querySelector('.blasto-topbar-nav').append($('headerActions'))
   }else{
     $('sheetPages').append($('nav'))
     $('sheetTools').append($('headerActions'))

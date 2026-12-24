@@ -1,6 +1,7 @@
 import { requestRoute, workspaceRoute } from "./routes.blasto";
 import { fleetStatus } from "./health.blasto";
 import { replyBudget, usageLevel } from "./context.blasto";
+import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 
 function main(op: string, input: string): void {
     if (op === "request") {
@@ -16,6 +17,12 @@ function main(op: string, input: string): void {
     } else if (op === "usage") {
         const percent: u64[] = JSON.parse(input);
         console.log(usageLevel(percent[0]));
+    } else if (op === "switcher") {
+        console.log(switcherApi(input));
+    } else if (op === "switcher-urls") {
+        console.log(switcherUrls(input));
+    } else if (op === "switcher-menu") {
+        console.log(switcherMenu(input));
     } else {
         fail("Invalid operation");
     }
@@ -58,3 +65,9 @@ test(fleetStatus(["recovering", "offline"]) === "offline");
 test(fleetStatus(["offline", "unhealthy"]) === "unhealthy");
 test(fleetStatus(["unhealthy", "degraded"]) === "degraded");
 test(fleetStatus(["unknown"]) === "offline");
+test(switcherSibling("bots.dev.blasto.dev", "command-center") === "https://command.dev.blasto.dev");
+test(switcherSibling("bots.blasto.dev", "admin") === "https://admin.blasto.dev");
+test(switcherSibling("bots.test", "vibe") === "");
+test(switcherOrigin("https://example.com", false) === "");
+test(switcherOrigin("http://localhost:8080", true) === "http://localhost:8080");
+test(switcherOrigin("http://localhost:8080", false) === "");

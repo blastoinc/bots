@@ -91,7 +91,7 @@ Protected API requests without valid credentials return JSON with HTTP 401. Brow
 
 ## Local development
 
-The Worker and native server share a Blasto module for route selection, fleet health and context budgets. The checked-in `generated/blasto/program.wasm` lets Wrangler, Docker and Node tests run without Rust.
+The Worker and native server share a Blasto module for route selection, fleet health, context budgets and app-switcher decisions. The checked-in `generated/blasto/program.wasm` lets Wrangler, Docker and Node tests run without Rust.
 
 To change `blasto/`, use Node 22, Blasto 0.7.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to your compiler path if needed. Run `npm run test:blasto` for native and WASI tests, then `npm run build:blasto` to rebuild the release module. Run `npm run typecheck` and `npm test` before committing the module with its sources.
 
@@ -385,6 +385,6 @@ Colors, buttons, notices and the phone navigation sheet come from the Blasto UI 
 
 ### Cross-app switcher
 
-With two or more available apps, select Blasto Bots in the header or press Cmd/Ctrl+K to search. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu.
+Every Bots page uses the unified top bar. Select Blasto Bots in the top left to open the six-app menu, or press Cmd/Ctrl+K to search. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu. Sign out stays at the far right while you are signed in.
 
-Authenticated `GET /api/app-switcher` uses the verified installation manifest and Core product scopes. Signed `tenant.instance_urls` or `instance_urls` entries keyed by app ID take precedence over `COMMAND_CENTER_PUBLIC_URL`, `CORE_PUBLIC_URL`, `VIBE_PUBLIC_URL`, `PULSE_PUBLIC_URL`, `BOTS_PUBLIC_URL` and `ADMIN_PUBLIC_URL`. The first five also accept `COMMAND_CENTER_URL`, `CORE_URL` (then `CORE_SSO_URL`), `VIBE_URL`, `PULSE_URL` and `PUBLIC_URL`, respectively. Configure public HTTPS origins without paths, credentials, queries or fragments. Local HTTP requires `BLASTO_LOCAL_MODE=true` and localhost or 127.0.0.1. Admin requires an explicit destination and Core operator access. Core sign-in reuses the browser session without passing credentials in links.
+Authenticated `GET /api/app-switcher` uses the verified installation manifest and Core product scopes. Signed `tenant.instance_urls` or `instance_urls` entries keyed by app ID take precedence over `COMMAND_CENTER_PUBLIC_URL`, `CORE_PUBLIC_URL`, `VIBE_PUBLIC_URL`, `PULSE_PUBLIC_URL`, `BOTS_PUBLIC_URL` and `ADMIN_PUBLIC_URL`. The first five also accept `COMMAND_CENTER_URL`, `CORE_URL` (then `CORE_SSO_URL`), `VIBE_URL`, `PULSE_URL` and `PUBLIC_URL`, respectively. Configure public HTTPS origins without paths, credentials, queries or fragments. Local HTTP requires `BLASTO_LOCAL_MODE=true` and localhost or 127.0.0.1. When those URLs are unset and the page is on `*.dev.blasto.dev` or `*.blasto.dev`, the menu falls back to the matching sibling origins. Admin in the API payload still requires an explicit destination and Core operator access. Core sign-in reuses the browser session without passing credentials in links.

@@ -1,0 +1,214 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-trust",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Proxy Blasto Core trust and guardrails for the workspace: approvals, caps, audit, undo, redaction, pause, breakers and dry runs. Leases stay server-side and scoped to one bot, task and action.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "core-owns-trust",
+      "rule": "Blasto Core owns approvals, caps, immutable audit and undo, lease secrets, pauses and breakers. Use the workspace credential.",
+      "severity": "must"
+    },
+    {
+      "id": "no-principal-override",
+      "rule": "Never forward identity overrides from a request body or query. Bots adds X-Blasto-User-Id on Core requests when the workspace user is not the installation owner.",
+      "severity": "must"
+    },
+    {
+      "id": "leases",
+      "rule": "Keep task leases in request memory only. Scope each lease to one bot, task and action.",
+      "severity": "must"
+    },
+    {
+      "id": "commit-before-effect",
+      "rule": "Require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch.",
+      "severity": "must"
+    },
+    {
+      "id": "dry-run",
+      "rule": "Dry runs never dispatch, consume budget, issue approvals or write local state. Keep previews redacted.",
+      "severity": "must"
+    },
+    {
+      "id": "localize",
+      "rule": "Localize trust errors by code in English and Spanish.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.trust.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "trust_guardrails",
+        "risk_tiers",
+        "approvals",
+        "hard_caps",
+        "audit",
+        "undo",
+        "scoped_leases",
+        "secret_redaction",
+        "kill_switch",
+        "dry_run",
+        "circuit_breakers"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/trust/approvals",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/approvals/{id}/approve",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/approvals/{id}/deny",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/caps",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/trust/caps",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/usage",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/audit",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/audit/export",
+          "auth": "bearer_or_session",
+          "notes": "CSV returns text/csv with the same filters as JSON."
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/audit/{id}/undo",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/redact",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/kill-switch",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/kill-switch/pause",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/kill-switch/resume",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/trust/breakers",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/breakers/{id}/reset",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/dry-run",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/connectors/custom/{id}/invoke",
+          "auth": "bearer_or_session",
+          "notes": "Require a workspace bot, task_id, action and optional payload and approval_id."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.trust.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "trust_guardrails"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/capabilities"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/evaluate"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/actions/commit"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/leases"
+        },
+        {
+          "method": "POST",
+          "path": "/api/trust/dry-run"
+        }
+      ],
+      "fallback_behavior": "Older installations keep their existing chat flow when Core does not advertise trust_guardrails."
+    }
+  ]
+}

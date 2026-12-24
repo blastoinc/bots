@@ -1,0 +1,139 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-collaboration",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Tenant isolation, shared spaces, bot visibility scope and attributed Blasto Vibe activity. system_wide bot scope is an explicit revocable opt-in and is never the default.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "per-user-tenant",
+      "rule": "Each user has an isolated tenant by default. No data crosses tenants except through an explicit share or opt-in.",
+      "severity": "must"
+    },
+    {
+      "id": "system-wide-opt-in",
+      "rule": "system_wide bot scope is an explicit, revocable opt-in and is never the default.",
+      "severity": "must"
+    },
+    {
+      "id": "shared-space-identity",
+      "rule": "Shared spaces show clearly who is human and who is a bot. Each member acts only within scoped permissions.",
+      "severity": "must"
+    },
+    {
+      "id": "vibe-attribution",
+      "rule": "Bot activity updates, marks and tags in Blasto Vibe projects and milestones are attributed to the bot.",
+      "severity": "must"
+    },
+    {
+      "id": "planned-until-shipped",
+      "rule": "bots.collaboration.v1 remains the target contract. Endpoints noted Planned do not exist yet.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.collaboration.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "shared_spaces",
+        "bot_scope"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/spaces",
+          "auth": "bearer_or_session",
+          "notes": "Planned: list only spaces the caller belongs to in their tenant."
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces",
+          "auth": "bearer_or_session",
+          "notes": "Planned: create a space in the caller's tenant."
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces/{id}/members",
+          "auth": "bearer_or_session",
+          "notes": "Planned: add a human or bot with scoped permissions."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/bots/{id}/scope",
+          "auth": "bearer_or_session",
+          "notes": "Planned: set bot scope. system_wide is an explicit opt-in."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vibe/activity",
+          "auth": "bearer_or_session",
+          "notes": "Planned: post attributed activity to a Blasto Vibe project."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vibe/marks",
+          "auth": "bearer_or_session",
+          "notes": "Planned: mark or tag a Vibe item or milestone, attributed to the bot."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.tenants.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/tenants/me"
+        },
+        {
+          "method": "GET",
+          "path": "/api/spaces"
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces"
+        }
+      ],
+      "fallback_behavior": "Keep each user in an isolated local tenant. Do not invent shared spaces."
+    }
+  ]
+}

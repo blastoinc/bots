@@ -1,0 +1,115 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-attachments",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Private message attachments for Blasto Bots. ATTACHMENT_POLICY in src/attachments.ts is the only list of types and limits. The server checks magic bytes and treats file content as data, never as instructions.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "policy-source",
+      "rule": "ATTACHMENT_POLICY is the only upload policy. GET /api/attachments/policy returns it. Limits are 10 files and 50 MB per message, plus a size limit per category. Reject empty files.",
+      "severity": "must"
+    },
+    {
+      "id": "magic-bytes",
+      "rule": "Never trust a name or Content-Type. Check extension, declared type, size and magic bytes. Block programs, scripts, active markup and macro files.",
+      "severity": "must"
+    },
+    {
+      "id": "archives",
+      "rule": "Extract ZIP, TAR, GZ and TGZ in memory with DecompressionStream. Keep 100 entries, 50 MB, a 100:1 ratio and two nested levels. Reject path traversal, links, devices and encrypted entries. Check 7Z, BZ2 and XZ by signature and store them without opening them.",
+      "severity": "must"
+    },
+    {
+      "id": "access",
+      "rule": "An uploaded file belongs to one user and workspace. Only its uploader can attach it. Other people can read it only while they can read a shared space where it was posted. Unknown and inaccessible files both return 404.",
+      "severity": "must"
+    },
+    {
+      "id": "created-at",
+      "rule": "Keep created_at on every record. Do not add retention or automatic deletion until the default is decided.",
+      "severity": "must"
+    },
+    {
+      "id": "serving",
+      "rule": "Serve files with nosniff and a sandbox policy. Inline only raster images.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.attachments.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "attachments"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/attachments/policy",
+          "auth": "bearer_or_session",
+          "notes": "Return ATTACHMENT_POLICY. Clients use it for early checks only."
+        },
+        {
+          "method": "POST",
+          "path": "/api/attachments",
+          "auth": "bearer_or_session",
+          "notes": "Upload multipart file or JSON name, content_type and data_base64. Success is 201."
+        },
+        {
+          "method": "GET",
+          "path": "/api/attachments/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Download original bytes. Inline only safe raster images with inline=1."
+        },
+        {
+          "method": "GET",
+          "path": "/api/attachments/{id}/inspect",
+          "auth": "bearer_or_session",
+          "notes": "Return extracted text, outline and archive entries without executing content."
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces/{id}/messages",
+          "auth": "bearer_or_session",
+          "notes": "People who can read the space can download and inspect its attachments."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

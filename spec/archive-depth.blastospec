@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "operation": "bots.attachments.archive-depth.v1",
+  "revision": 1,
+  "purpose": "Accept or reject an archive by nested depth.",
+  "inputs": {
+    "depth": {
+      "min": 0,
+      "max": 8,
+      "unit": "levels"
+    }
+  },
+  "output": {
+    "min": 0,
+    "max": 1,
+    "unit": "accepted"
+  },
+  "examples": [
+    {
+      "id": "flat",
+      "rule": "A single-level archive is accepted.",
+      "inputs": {
+        "depth": 1
+      },
+      "expected": 1
+    },
+    {
+      "id": "nested",
+      "rule": "Two nested levels is the maximum accepted depth.",
+      "inputs": {
+        "depth": 2
+      },
+      "expected": 1
+    },
+    {
+      "id": "deep",
+      "rule": "Three nested levels is rejected.",
+      "inputs": {
+        "depth": 3
+      },
+      "expected": 0
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-context-budget",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Build every bot prompt through src/context-budget.ts. Chat, voice, handoffs, dry runs and GET /api/threads/{id}/context share that module. Clients only display context_usage.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "single-builder",
+      "rule": "src/context-budget.ts is the only module that builds prompts from messages, memories and files. Never copy that logic into src/ui.ts or another client.",
+      "severity": "must"
+    },
+    {
+      "id": "window",
+      "rule": "The estimated prompt never exceeds the model window minus the reply budget. Reply budget is 20 percent of the window, from 4096 to 16384 tokens, and never more than half the window.",
+      "severity": "must"
+    },
+    {
+      "id": "history",
+      "rule": "Read at most 200 messages. Keep recent messages in full and summarize older ones without a model call.",
+      "severity": "must"
+    },
+    {
+      "id": "files-and-memories",
+      "rule": "Always list files and include only the sections that match the question. Memory selection stays within 6000 tokens. Give the worker workspace-scoped references to the originals.",
+      "severity": "must"
+    },
+    {
+      "id": "additive-fields",
+      "rule": "Keep attachments, attachment_ids and context_usage additive for web, bots-mobile and bots-desktop.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.context-budget.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "context_budget"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/threads/{id}/context",
+          "auth": "bearer_or_session",
+          "notes": "Return the same context_usage the next turn would use. Optional model and parent_id."
+        },
+        {
+          "method": "POST",
+          "path": "/api/threads/{id}/messages",
+          "auth": "bearer_or_session",
+          "notes": "Build the prompt through context-budget before dispatch or dry run."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

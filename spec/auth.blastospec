@@ -1,0 +1,258 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-auth",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Sign-in, setup, recovery, waitlist, Turnstile, GitHub, Cloudflare Access, API keys and optional Blasto Core SSO for Blasto Bots. Local owner credentials stay in use unless CORE_SSO_URL is set.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "invite-only-setup",
+      "rule": "Initial owner creation requires a valid invite redeemed through Blasto Admin POST /api/v1/invites/redeem. Accept invite_code or inviteCode. Existing login and recovery never require an invite.",
+      "severity": "must"
+    },
+    {
+      "id": "core-sso",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Accept only RS256 tokens for this issuer and client. Introspect at sign-in and at most every 15 seconds. Refuse requests while Core is unavailable. Never accept local owner, GitHub or Cloudflare Access credentials while Core sign-in is on.",
+      "severity": "must"
+    },
+    {
+      "id": "sso-tenancy",
+      "rule": "Set X-Blasto-User-Id in the gate for everyone except Core owners and API key holders. Without bots:chat, bots:manage or bots:admin a session is read-only except Help questions. Core owners act as the installation owner.",
+      "severity": "must"
+    },
+    {
+      "id": "optional-turnstile",
+      "rule": "Turnstile stays off unless both keys are set or TURNSTILE_REQUIRED is true. When enforced, public browser forms verify cf-turnstile-response and fail closed. Bearer API calls and the Core PKCE callback stay unchanged.",
+      "severity": "must"
+    },
+    {
+      "id": "login-rate-limit",
+      "rule": "POST /api/login allows five failed attempts per client per 15 minutes, even when Turnstile is off. Further attempts return 429.",
+      "severity": "must"
+    },
+    {
+      "id": "recovery",
+      "rule": "Owner email is optional. Password recovery requires a verified email and a single-use code. Preserve forgot-password, reset-password, verify-email request and confirm.",
+      "severity": "must"
+    },
+    {
+      "id": "secrets",
+      "rule": "Never log tokens, passwords or CORE_SSO_CLIENT_SECRET. A newly generated API key is shown once. Session cookies are HttpOnly and expire after 30 days.",
+      "severity": "must"
+    },
+    {
+      "id": "waitlist-cors",
+      "rule": "Public signup CORS is limited to POST and OPTIONS on /api/waitlist and /api/v1/waitlist.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.auth.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "invite_only_signup",
+        "waitlist_enabled",
+        "invite_codes",
+        "waitlist"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/setup",
+          "auth": "none",
+          "notes": "Create the first owner with username, password, optional email and invite_code. Return a session cookie."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/session",
+          "auth": "none",
+          "notes": "Public sign-in status, including setup_required and optional SSO fields."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/login",
+          "auth": "none",
+          "notes": "Requires CORE_SSO_URL. Redirect to Blasto Core /authorize with state, nonce and S256 PKCE."
+        },
+        {
+          "method": "GET",
+          "path": "/api/auth/sso/callback",
+          "auth": "none",
+          "notes": "Requires CORE_SSO_URL. Exchange the code and set a session cookie."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/sso/backchannel-logout",
+          "auth": "none",
+          "notes": "Requires CORE_SSO_URL. A signed logout token ends every local session of its sid."
+        },
+        {
+          "method": "POST",
+          "path": "/api/login",
+          "auth": "none",
+          "notes": "Password sign-in. Rate-limit failed attempts. When Turnstile is enforced, require action login."
+        },
+        {
+          "method": "POST",
+          "path": "/api/logout",
+          "auth": "none",
+          "notes": "Clear the session cookie and revoke the current session."
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/waitlist",
+          "auth": "none",
+          "notes": "Public waitlist proxy to Blasto Admin. OPTIONS returns 204."
+        },
+        {
+          "method": "POST",
+          "path": "/api/waitlist",
+          "auth": "none",
+          "notes": "Public waitlist proxy to Blasto Admin. OPTIONS returns 204."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/forgot-password",
+          "auth": "none",
+          "notes": "Always succeed. Send a reset code only for a verified matching owner email."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/reset-password",
+          "auth": "none",
+          "notes": "Confirm a single-use reset code and set a new password."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/verify-email/request",
+          "auth": "bearer_or_session",
+          "notes": "Send a verification code to the saved owner email."
+        },
+        {
+          "method": "POST",
+          "path": "/api/auth/verify-email/confirm",
+          "auth": "bearer_or_session",
+          "notes": "Confirm an email verification code."
+        },
+        {
+          "method": "GET",
+          "path": "/api/security",
+          "auth": "bearer_or_session",
+          "notes": "Return owner security settings without secrets."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/security/owner",
+          "auth": "bearer_or_session",
+          "notes": "Update owner username, password or email after checking the current password."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/security/github",
+          "auth": "bearer_or_session",
+          "notes": "Save GitHub OAuth client settings for the local owner."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/security/access",
+          "auth": "bearer_or_session",
+          "notes": "Save Cloudflare Access settings for the local owner."
+        },
+        {
+          "method": "POST",
+          "path": "/api/security/apiKey",
+          "auth": "bearer_or_session",
+          "notes": "Generate an installation API key and show it once."
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/security/apiKey",
+          "auth": "bearer_or_session",
+          "notes": "Revoke the installation API key."
+        },
+        {
+          "method": "GET",
+          "path": "/auth/github/login",
+          "auth": "none",
+          "notes": "Start GitHub OAuth for the allowed username."
+        },
+        {
+          "method": "GET",
+          "path": "/auth/github/callback",
+          "auth": "none",
+          "notes": "Finish GitHub OAuth and set a session cookie."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.sso.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/authorize"
+        },
+        {
+          "method": "GET",
+          "path": "/logout"
+        },
+        {
+          "method": "GET",
+          "path": "/.well-known/jwks.json"
+        },
+        {
+          "method": "POST",
+          "path": "/token"
+        },
+        {
+          "method": "POST",
+          "path": "/introspect"
+        },
+        {
+          "method": "POST",
+          "path": "/revoke"
+        }
+      ],
+      "fallback_behavior": "Used only when CORE_SSO_URL is set. Refuse access with 503 while Blasto Core is unavailable and never fall back to local credentials."
+    }
+  ]
+}

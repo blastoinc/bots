@@ -1,0 +1,122 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-vcs",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Source control for GitHub, Bitbucket and Origin. Bind a repository per product, list pipelines and pull requests, and run guarded writes with optional bot_id, task_id and approval_id.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "providers",
+      "rule": "Support github, bitbucket and origin. Detect the provider from the repository when omitted.",
+      "severity": "must"
+    },
+    {
+      "id": "guarded-writes",
+      "rule": "Guarded source control accepts approval_id on retry. For bot source control, supply bot_id and task_id together.",
+      "severity": "must"
+    },
+    {
+      "id": "bindings",
+      "rule": "A product binding selects the repository when the request omits repo. Reject a provider that does not match the binding.",
+      "severity": "must"
+    },
+    {
+      "id": "dry-run",
+      "rule": "Optional dry_run previews provider writes without dispatch.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.vcs.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "vcs_github",
+        "vcs_bitbucket",
+        "vcs_origin"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/vcs/providers",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/bindings",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/bindings",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/vcs/bindings",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines/{runId}/rerun",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls/{number}/comments",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls/{number}/merge",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

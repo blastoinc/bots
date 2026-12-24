@@ -1,0 +1,110 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-vibe",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Bridge from Blasto Bots to Blasto Vibe workspaces, chat, code and project activity. Bots reaches Vibe only through declared vibe interfaces.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "boundary",
+      "rule": "Blasto Vibe owns chat and code workspaces and source control. Bots reaches them only through the declared vibe interfaces.",
+      "severity": "must"
+    },
+    {
+      "id": "attribution",
+      "rule": "Bot activity updates and marks in Blasto Vibe are attributed to the bot.",
+      "severity": "must"
+    },
+    {
+      "id": "context-bind",
+      "rule": "Optional store_id, org_id and surface bind Vibe activity to the same Core context as chat and connectors.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.vibe.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "vibe_bridge"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/vibe/bridge",
+          "auth": "bearer_or_session",
+          "notes": "Forward to vibe.workspace.v1."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vibe/context/sync",
+          "auth": "bearer_or_session",
+          "notes": "Sync learned context with a trusted Vibe URL."
+        },
+        {
+          "method": "POST",
+          "path": "/api/threads/{id}/link-vibe",
+          "auth": "bearer_or_session",
+          "notes": "Link a thread to a Vibe project."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "vibe",
+      "interface": "vibe.workspace.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health"
+        },
+        {
+          "method": "POST",
+          "path": "/api/chat"
+        },
+        {
+          "method": "POST",
+          "path": "/api/code"
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable. Do not invent workspace results."
+    }
+  ]
+}

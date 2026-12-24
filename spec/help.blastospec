@@ -1,0 +1,93 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-help",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "In-app Help and docs for Blasto Bots. Articles ship in English and Spanish with stable IDs. The assistant retrieves only bundled Bots articles and keeps localized excerpts when AI is unavailable.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "stable-ids",
+      "rule": "Keep Help article IDs stable so citations open the same topic across languages.",
+      "severity": "must"
+    },
+    {
+      "id": "bundled-only",
+      "rule": "Retrieve only bundled Blasto Bots articles. Use the authenticated workspace Core connection for AI answers.",
+      "severity": "must"
+    },
+    {
+      "id": "fallback",
+      "rule": "When AI is unavailable, preserve localized excerpts and set ai_configured false.",
+      "severity": "must"
+    },
+    {
+      "id": "history",
+      "rule": "Keep chat history isolated by user and workspace in sessionStorage. Preserve #help/docs, #help/assistant and their ?help= equivalents.",
+      "severity": "must"
+    },
+    {
+      "id": "read-only-help",
+      "rule": "A read-only Core session may still ask Help questions.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.help.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "in_app_docs",
+        "help_assistant"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/help/docs",
+          "auth": "bearer_or_session",
+          "notes": "Return localized articles, categories and stable IDs. Optional lang query."
+        },
+        {
+          "method": "POST",
+          "path": "/api/help/ask",
+          "auth": "bearer_or_session",
+          "notes": "Answer from bundled articles. Accept language, platform, page and messages."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

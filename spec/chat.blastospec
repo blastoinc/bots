@@ -1,0 +1,232 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-chat",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Workspace bots, rooms, DMs, pins, files, model routing and visible bot handoffs. Chat turns go through Blasto Core. The resolved model, family and speed stay visible, including when selection is auto.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "tenant-isolation",
+      "rule": "Each user is isolated by default. No chat, bot or room data crosses tenants except through an explicit share or opt-in.",
+      "severity": "must"
+    },
+    {
+      "id": "visible-handoffs",
+      "rule": "Bot-to-bot messages stay visible. A handoff stops at the hop limit, refuses unknown or self targets, and records the sending bot.",
+      "severity": "must"
+    },
+    {
+      "id": "visible-model",
+      "rule": "The resolved model, family and speed are always visible, including when selection is auto.",
+      "severity": "must"
+    },
+    {
+      "id": "icons",
+      "rule": "Bot icons and bubble colors keep readable contrast. Icons are stored separately from team records.",
+      "severity": "must"
+    },
+    {
+      "id": "core-jobs",
+      "rule": "Submit Core jobs directly once with matching task and job IDs. Dry runs never dispatch. Never retry an ambiguous dispatch.",
+      "severity": "must"
+    },
+    {
+      "id": "safety",
+      "rule": "Core safety screens bot chats and room messages. A 403 safety_blocked includes a category and a plain-language reason. For an S4 crisis, show the caring safe_response with crisis resources.",
+      "severity": "must"
+    },
+    {
+      "id": "flat-state",
+      "rule": "GET /api/state returns both core_* and foreman_* nonsecret fields and has_token, never either token. CORE_URL and CORE_API_TOKEN take precedence.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.chat.workspace.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "threads",
+        "groups",
+        "pins",
+        "model_picker",
+        "bot_icons",
+        "bubble_colors",
+        "smart_routing"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/capabilities",
+          "auth": "bearer_or_session",
+          "notes": "Advertise chat, invite, help, attachment and context capabilities."
+        },
+        {
+          "method": "GET",
+          "path": "/api/state",
+          "auth": "bearer_or_session",
+          "notes": "Return workspace bots, rooms, settings and unread counts without secrets."
+        },
+        {
+          "method": "GET",
+          "path": "/api/bots",
+          "auth": "bearer_or_session",
+          "notes": "List workspace bots."
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots",
+          "auth": "bearer_or_session",
+          "notes": "Create a bot with name, role, instructions, routing and optional files or icon."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/bots/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Update a bot. POST /api/bots accepts the same routing object."
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/bots/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Delete a bot and remove it from rooms."
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/{id}/icon",
+          "auth": "bearer_or_session",
+          "notes": "Store a bot icon apart from the team record."
+        },
+        {
+          "method": "POST",
+          "path": "/api/icons/generate",
+          "auth": "bearer_or_session",
+          "notes": "Generate a bot icon from a prompt or seed."
+        },
+        {
+          "method": "GET",
+          "path": "/api/bots/{id}/files/{fileId}",
+          "auth": "bearer_or_session",
+          "notes": "Download a bot instruction file as plain text."
+        },
+        {
+          "method": "GET",
+          "path": "/api/rooms",
+          "auth": "bearer_or_session",
+          "notes": "List workspace rooms."
+        },
+        {
+          "method": "POST",
+          "path": "/api/rooms",
+          "auth": "bearer_or_session",
+          "notes": "Create a room with member bot IDs."
+        },
+        {
+          "method": "GET",
+          "path": "/api/threads/{id}/messages",
+          "auth": "bearer_or_session",
+          "notes": "Read a DM or room thread. Optional parent_id. Include context_usage after the first turn."
+        },
+        {
+          "method": "POST",
+          "path": "/api/threads/{id}/messages",
+          "auth": "bearer_or_session",
+          "notes": "Post a chat turn. Accept answer, mode, voice_model, attachment_ids, dry_run and schedule phrases."
+        },
+        {
+          "method": "POST",
+          "path": "/api/threads/{id}/voice",
+          "auth": "bearer_or_session",
+          "notes": "Post a voice turn with the same fields as a message."
+        },
+        {
+          "method": "POST",
+          "path": "/api/threads/{id}/read",
+          "auth": "bearer_or_session",
+          "notes": "Mark a thread read."
+        },
+        {
+          "method": "GET",
+          "path": "/api/threads/{id}/context",
+          "auth": "bearer_or_session",
+          "notes": "Read-only context usage for the thread. Clients only display context_usage."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/settings",
+          "auth": "bearer_or_session",
+          "notes": "Save workspace settings. Prefer core_url, core_token, core_project and core_submit_path."
+        },
+        {
+          "method": "GET",
+          "path": "/api/core/test",
+          "auth": "bearer_or_session",
+          "notes": "Test the Core connection. Also accept /api/foreman/test."
+        },
+        {
+          "method": "GET",
+          "path": "/api/foreman/test",
+          "auth": "bearer_or_session",
+          "notes": "Compatibility alias for GET /api/core/test."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.jobs.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/state"
+        },
+        {
+          "method": "POST",
+          "path": "/api/tasks/submit"
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs/{id}"
+        }
+      ],
+      "fallback_behavior": "Keep the last known workspace view and report that Blasto Core is unavailable. Do not invent job results."
+    }
+  ]
+}

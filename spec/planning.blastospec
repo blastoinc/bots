@@ -1,0 +1,106 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-planning",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Planning Worksheets and structured clarifying questions. Worksheets are workspace-scoped decision documents with sections, defaults, notes, progress and submit. Answered decisions can be learned into System Context.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "structured-prompts",
+      "rule": "Structured clarifying prompts offer dropdowns, checkboxes, suggested ideas and optional custom input.",
+      "severity": "must"
+    },
+    {
+      "id": "workspace-scope",
+      "rule": "Planning data is workspace-scoped. Forgotten or other-tenant worksheets stay hidden.",
+      "severity": "must"
+    },
+    {
+      "id": "submit-learn",
+      "rule": "Submit saves the worksheet and adds answered decisions to System Context when learning is enabled, unless learn is false.",
+      "severity": "must"
+    },
+    {
+      "id": "flat-responses",
+      "rule": "Keep flat worksheet responses and optional structured answer inputs on chat and onboarding. Messages may include human_question.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.planning.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "worksheets",
+        "structured_questions"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/worksheets",
+          "auth": "bearer_or_session",
+          "notes": "List workspace worksheets."
+        },
+        {
+          "method": "POST",
+          "path": "/api/worksheets",
+          "auth": "bearer_or_session",
+          "notes": "Create a draft from a goal or custom sections."
+        },
+        {
+          "method": "GET",
+          "path": "/api/worksheets/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Return sections, choices, defaults and answers. format=markdown exports."
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/worksheets/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Update answers and progress. Omitted answers remain unchanged."
+        },
+        {
+          "method": "POST",
+          "path": "/api/worksheets/{id}/submit",
+          "auth": "bearer_or_session",
+          "notes": "Submit decisions and learn them when enabled unless learn is false."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

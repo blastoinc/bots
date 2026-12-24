@@ -1,0 +1,154 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-storage",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Database, object storage, migrations and crash recovery. Setup recommends Hyperdrive with MySQL and also offers D1. Built-in Durable Object or SQLite storage stays available. One installation owns a database at a time.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "database-choice",
+      "rule": "Setup offers hyperdrive and d1 and recommends hyperdrive. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node uses STORAGE_BACKEND=mysql and DATABASE_URL.",
+      "severity": "must"
+    },
+    {
+      "id": "ownership",
+      "rule": "Saved provider metadata never switches the database on upgrade. Every write checks installation ownership. An empty pinned installation restores before serving or returns 503 DATABASE_UNAVAILABLE.",
+      "severity": "must"
+    },
+    {
+      "id": "no-secrets",
+      "rule": "Never log connection strings or driver messages.",
+      "severity": "must"
+    },
+    {
+      "id": "outbox",
+      "rule": "With D1, Hyperdrive or direct MySQL, record each change in the durable outbox before committing it to the database.",
+      "severity": "must"
+    },
+    {
+      "id": "recovery",
+      "rule": "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces.",
+      "severity": "must"
+    },
+    {
+      "id": "owner-only",
+      "rule": "Migration and recovery routes are for the installation owner in the default workspace only.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.storage.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "versioned_migrations",
+        "crash_recovery_rollback"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/storage/config",
+          "auth": "bearer_or_session",
+          "notes": "Return database and object storage config without credentials."
+        },
+        {
+          "method": "GET",
+          "path": "/api/storage/status",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/storage/objects",
+          "auth": "bearer_or_session",
+          "notes": "Store an object such as a bot icon."
+        },
+        {
+          "method": "GET",
+          "path": "/api/storage/objects/{id}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/migrations/status",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/migrations/run",
+          "auth": "bearer_or_session",
+          "notes": "Apply pending migrations unless dry_run is true."
+        },
+        {
+          "method": "GET",
+          "path": "/api/recovery/snapshots",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/snapshots",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/rollback",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/recovery/crash-report",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/snapshots",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/snapshots",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/health/recover",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

@@ -1,0 +1,61 @@
+{
+  "version": 2,
+  "operation": "bots.auth.login.rate.v1",
+  "revision": 1,
+  "purpose": "Return the HTTP status for a password login after recent failures.",
+  "inputs": {
+    "prior_failures": {
+      "min": 0,
+      "max": 10,
+      "unit": "failures"
+    },
+    "password_ok": {
+      "min": 0,
+      "max": 1,
+      "unit": "flag"
+    }
+  },
+  "output": {
+    "min": 200,
+    "max": 429,
+    "unit": "http_status"
+  },
+  "examples": [
+    {
+      "id": "ok",
+      "rule": "A correct password with no recent failures signs in.",
+      "inputs": {
+        "prior_failures": 0,
+        "password_ok": 1
+      },
+      "expected": 200
+    },
+    {
+      "id": "wrong",
+      "rule": "A wrong password before the limit returns 401.",
+      "inputs": {
+        "prior_failures": 4,
+        "password_ok": 0
+      },
+      "expected": 401
+    },
+    {
+      "id": "blocked",
+      "rule": "Five recent failures block the next attempt with 429.",
+      "inputs": {
+        "prior_failures": 5,
+        "password_ok": 0
+      },
+      "expected": 429
+    },
+    {
+      "id": "blocked-ok",
+      "rule": "Five recent failures block even a correct password.",
+      "inputs": {
+        "prior_failures": 5,
+        "password_ok": 1
+      },
+      "expected": 429
+    }
+  ]
+}

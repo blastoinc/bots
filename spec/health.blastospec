@@ -1,0 +1,117 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-health",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Health, worker telemetry and recovery status for the workspace Core connection. Authenticated health includes service capabilities. Worker recovery uses the shared authorization path.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "liveness",
+      "rule": "GET /healthz is liveness only and stays available during license suspension.",
+      "severity": "must"
+    },
+    {
+      "id": "authenticated-health",
+      "rule": "Authenticated GET /api/health includes service and capabilities. Anonymous health without workspace data is planned.",
+      "severity": "must"
+    },
+    {
+      "id": "workers",
+      "rule": "Worker telemetry and recovery go through Blasto Core. Dry run on worker recovery previews without dispatch.",
+      "severity": "must"
+    },
+    {
+      "id": "status",
+      "rule": "GET /api/health/status returns health status and snapshots.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.health.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "health",
+        "worker_telemetry"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/healthz",
+          "auth": "none"
+        },
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "auth": "none",
+          "notes": "Authenticated callers receive service and capabilities."
+        },
+        {
+          "method": "GET",
+          "path": "/api/health/status",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/workers",
+          "auth": "bearer_or_session",
+          "notes": "Return fleet telemetry from Core."
+        },
+        {
+          "method": "GET",
+          "path": "/api/workers/telemetry",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.workers.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/nodes/{id}/telemetry"
+        }
+      ],
+      "fallback_behavior": "Report workers as unavailable. Do not invent telemetry."
+    }
+  ]
+}

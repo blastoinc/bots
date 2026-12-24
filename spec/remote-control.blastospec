@@ -1,0 +1,201 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-remote-control",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Live browser sessions, remote desktop control, login metadata and 1Password configuration. Blasto Core performs credential fills and relays WebAuthn. Standalone preview stores no credential values.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "control-visible",
+      "rule": "The user can take control of the live browser and hand it back to the AI. Who holds control is always shown.",
+      "severity": "must"
+    },
+    {
+      "id": "workspace-scope",
+      "rule": "Remote sessions, login metadata and 1Password configuration are workspace-scoped.",
+      "severity": "must"
+    },
+    {
+      "id": "no-preview-secrets",
+      "rule": "Standalone preview stores no credential values and cannot perform real fills or authentication.",
+      "severity": "must"
+    },
+    {
+      "id": "remote-mode",
+      "rule": "POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior.",
+      "severity": "must"
+    },
+    {
+      "id": "preserve-routes",
+      "rule": "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.remote-control.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "live_browser",
+        "remote_desktop_control",
+        "onepassword_connector",
+        "core_secrets_vault",
+        "remote_credential_fill",
+        "remote_webauthn_bridge"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/browser/sessions",
+          "auth": "bearer_or_session",
+          "notes": "List live browser sessions."
+        },
+        {
+          "method": "POST",
+          "path": "/api/browser/sessions",
+          "auth": "bearer_or_session",
+          "notes": "Create a live browser session, or a remote session when mode is remote."
+        },
+        {
+          "method": "GET",
+          "path": "/api/remote-sessions",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/remote-sessions",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/remote-sessions/{id}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/remote-sessions/{id}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/remote-sessions/{id}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/remote-sessions/{id}/input",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/remote-sessions/{id}/control",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/remote-sessions/{id}/fill-credential",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/secrets",
+          "auth": "bearer_or_session",
+          "notes": "List login metadata without credential values."
+        },
+        {
+          "method": "POST",
+          "path": "/api/secrets",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/secrets/match",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/secrets/{id}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/connectors/1password/status",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/connectors/1password/configure",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/connectors/1password/vaults",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/connectors/1password/items",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/connectors/1password",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.workers.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/browser/session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/browser/session"
+        }
+      ],
+      "fallback_behavior": "Use a local preview session when Core has no browser route. Preview cannot fill credentials."
+    }
+  ]
+}

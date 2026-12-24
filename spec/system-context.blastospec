@@ -1,0 +1,134 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-system-context",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Learned System Context for a workspace. Users can view, edit, sync, pin and forget entries. Automatic learning starts enabled. Blasto Core is the canonical learned-context source.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "controls",
+      "rule": "Users can view, edit, sync, pin and forget system learned context.",
+      "severity": "must"
+    },
+    {
+      "id": "forget",
+      "rule": "Forgetting hides an entry from future context blocks and keeps an inactive record so later sync cannot restore it. Existing transcripts stay unchanged.",
+      "severity": "must"
+    },
+    {
+      "id": "learn-setting",
+      "rule": "Turn automatic learning off to stop saving new chat preferences and worksheet decisions. Manual additions still work.",
+      "severity": "must"
+    },
+    {
+      "id": "source-service",
+      "rule": "Accept bots-mobile, vibe-mobile, bots-app and vibe-app as source_service values and preserve the supplied ID.",
+      "severity": "must"
+    },
+    {
+      "id": "sync",
+      "rule": "Send no browser cookies or admin token to peer URLs. An empty POST to /api/context/system/sync initiates outbound sync.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.context.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "system_context"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system",
+          "auth": "bearer_or_session",
+          "notes": "Search by q or category. Forgotten entries are hidden by default."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync",
+          "auth": "bearer_or_session",
+          "notes": "Empty object initiates peer sync. Supplying entries performs a local merge."
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/context/system/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Forget an entry and retain its inactive record."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/learn",
+          "auth": "bearer_or_session",
+          "notes": "Save entries. Explicit saves work when automatic learning is disabled."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/context/system/settings",
+          "auth": "bearer_or_session",
+          "notes": "Update learning and trusted peer URLs."
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/context/system/{id}",
+          "auth": "bearer_or_session",
+          "notes": "Edit or pin an entry. Omitted fields remain unchanged."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync"
+        }
+      ],
+      "fallback_behavior": "Keep the local snapshot and report failed peers. Do not invent remote entries."
+    }
+  ]
+}

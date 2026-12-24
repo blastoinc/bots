@@ -1,0 +1,101 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-email",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Cloudflare Email Sending for the installation owner, plus workspace notification preferences. Task notices require a verified address and honor preferences. Security and password-reset mail stay on.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "preferences",
+      "rule": "Honor each user's notification preferences. human_needed and worker_health default on. bot_activity defaults off. security_alert and password_reset stay on.",
+      "severity": "must"
+    },
+    {
+      "id": "verified-address",
+      "rule": "Task notices require a verified address.",
+      "severity": "must"
+    },
+    {
+      "id": "owner-binding",
+      "rule": "The installation owner can use the Worker EMAIL binding directly. Planned Blasto Core email routes remain separate.",
+      "severity": "must"
+    },
+    {
+      "id": "flat-preferences",
+      "rule": "Keep the flat responses for /api/email/status, /api/email/test, /api/invites and /api/notifications/email/preferences.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.email.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "email"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/email/status",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/email/test",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/invites",
+          "auth": "bearer_or_session",
+          "notes": "Send a workspace invitation email."
+        },
+        {
+          "method": "GET",
+          "path": "/api/notifications/email/preferences",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/notifications/email/preferences",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

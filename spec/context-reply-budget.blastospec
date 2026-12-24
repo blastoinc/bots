@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "operation": "bots.context.reply-budget.v1",
+  "revision": 1,
+  "purpose": "Reserve reply tokens from a model context window.",
+  "inputs": {
+    "context_window": {
+      "min": 1,
+      "max": 1000000,
+      "unit": "tokens"
+    }
+  },
+  "output": {
+    "min": 0,
+    "max": 16384,
+    "unit": "tokens"
+  },
+  "examples": [
+    {
+      "id": "default",
+      "rule": "A 128000 token window reserves 16384 reply tokens.",
+      "inputs": {
+        "context_window": 128000
+      },
+      "expected": 16384
+    },
+    {
+      "id": "small",
+      "rule": "A 32000 token window reserves 20 percent, 6400 tokens.",
+      "inputs": {
+        "context_window": 32000
+      },
+      "expected": 6400
+    },
+    {
+      "id": "tiny",
+      "rule": "An 8000 token window reserves half the window, 4000 tokens.",
+      "inputs": {
+        "context_window": 8000
+      },
+      "expected": 4000
+    },
+    {
+      "id": "floor",
+      "rule": "A 10000 token window reserves the 4096 token floor.",
+      "inputs": {
+        "context_window": 10000
+      },
+      "expected": 4096
+    }
+  ]
+}

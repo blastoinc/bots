@@ -1,0 +1,98 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-onboarding",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Guided setup chat and architecture walkthrough after owner sign-in. Setup connects Blasto Core, optional repo and routing, providers and the starter team. Progress is workspace-scoped.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "guided-setup",
+      "rule": "A guided setup wizard includes an architecture walkthrough.",
+      "severity": "must"
+    },
+    {
+      "id": "resume",
+      "rule": "Save the step, conversation and configuration after each accepted reply. Reopening the app resumes setup.",
+      "severity": "must"
+    },
+    {
+      "id": "secrets",
+      "rule": "The Core token stays out of the transcript and browser responses. Never paste provider keys into chat.",
+      "severity": "must"
+    },
+    {
+      "id": "database-first",
+      "rule": "The first question offers Hyperdrive with MySQL, D1 and built-in storage unless the deployment already sets the database.",
+      "severity": "must"
+    },
+    {
+      "id": "walkthrough-flat",
+      "rule": "Keep the flat responses for /api/setup/walkthrough and /api/setup/walkthrough/progress.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.onboarding.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "guided_setup"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/onboarding",
+          "auth": "bearer_or_session",
+          "notes": "Advance setup chat with a reply or structured answer."
+        },
+        {
+          "method": "GET",
+          "path": "/api/setup/walkthrough",
+          "auth": "bearer_or_session",
+          "notes": "Return the architecture walkthrough."
+        },
+        {
+          "method": "POST",
+          "path": "/api/setup/walkthrough/progress",
+          "auth": "bearer_or_session",
+          "notes": "Save walkthrough progress for the workspace."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

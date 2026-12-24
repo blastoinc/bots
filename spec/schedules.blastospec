@@ -1,0 +1,206 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-schedules",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Workspace schedule routes that delegate to Blasto Core. Core owns deadlines, triggers, task submission and history. Bots verifies ownership, derives source context and delivers results to the original chat once per run ID.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "core-owns-schedules",
+      "rule": "Follow spec/schedules.blasto.json. Only Blasto Core schedules and dispatches tasks. Always delegate the authenticated user, including the installation owner.",
+      "severity": "must"
+    },
+    {
+      "id": "ownership",
+      "rule": "The authenticated user must own both the workspace bot and the Core schedule. Project grants alone do not authorize access. Ignore client source and principal overrides.",
+      "severity": "must"
+    },
+    {
+      "id": "delivery",
+      "rule": "Verify job schedule_id, schedule_run_id and source_context against the schedule, user, bot, workspace and conversation. Deduplicate chat delivery by run ID. Recheck chat membership before posting.",
+      "severity": "must"
+    },
+    {
+      "id": "no-substitute",
+      "rule": "Reject unavailable schedule support without dispatching a substitute job. Never replay an ambiguous write.",
+      "severity": "must"
+    },
+    {
+      "id": "polling",
+      "rule": "Use the authorized alarm queue only to poll linked schedule results. Store no credentials.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.schedules.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "schedules",
+        "schedules_api_version"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/schedules",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bots/{botId}/schedules",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/{botId}/schedules",
+          "auth": "bearer_or_session",
+          "notes": "Create from Input and return 201 with schedule."
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/bots/{botId}/schedules/{scheduleId}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/bots/{botId}/schedules/{scheduleId}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/{botId}/schedules/{scheduleId}/pause",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/{botId}/schedules/{scheduleId}/resume",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/bots/{botId}/schedules/{scheduleId}/run",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/bots/{botId}/schedules/{scheduleId}/runs",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/schedules/{scheduleId}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/schedules/{scheduleId}",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/schedules/{scheduleId}/pause",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/schedules/{scheduleId}/resume",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/schedules/{scheduleId}/run",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "GET",
+          "path": "/api/schedules/{scheduleId}/runs",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.schedules.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "schedules",
+        "schedules_api_version"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/v1/schedules"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/schedules"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/schedules/{id}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/v1/schedules/{id}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/schedules/{id}"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/schedules/{id}/pause"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/schedules/{id}/resume"
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/schedules/{id}/run"
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/schedules/{id}/runs"
+        }
+      ],
+      "fallback_behavior": "Require schedules true and schedules_api_version v1. Report localized unavailability without a local scheduler or a substitute job."
+    }
+  ]
+}

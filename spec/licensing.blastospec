@@ -1,0 +1,96 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-licensing",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Installation licensing for Worker and Node. Every runtime requires an Ed25519-signed Admin manifest. Suspension pauses alarms, denies application access and preserves customer data.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "signed-manifest",
+      "rule": "Require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set.",
+      "severity": "must"
+    },
+    {
+      "id": "grace",
+      "rule": "Only prior approval permits outage grace, default 72 hours, capped by expiry and nextCheckInAt plus offlineGraceHours. HTTP 402 clears approval.",
+      "severity": "must"
+    },
+    {
+      "id": "suspension",
+      "rule": "Suspension returns HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. GET /healthz stays available. Preserve customer data.",
+      "severity": "must"
+    },
+    {
+      "id": "workspace-keys",
+      "rule": "Workspace activate and redeem store a verified key and never return the license key.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.license.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "license"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/healthz",
+          "auth": "none",
+          "notes": "Liveness only. Available during suspension."
+        },
+        {
+          "method": "GET",
+          "path": "/api/license/status",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/license/activate",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/license/redeem",
+          "auth": "bearer_or_session"
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

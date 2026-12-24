@@ -1,0 +1,103 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "bots-runtime",
+  "repo": "blastoinc/bots",
+  "revision": 1,
+  "purpose": "Shared Worker and Node request gate: license, database readiness, authentication and local loopback mode. Native imports stay out of the Worker graph. Customer packages ship only bundled minified output.",
+  "runtime": [
+    "typescript",
+    "cloudflare-worker",
+    "node"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API changes are additive only. Never remove or rename endpoints, fields or capabilities.",
+      "New request fields are optional with sensible defaults. New response fields are additive.",
+      "Un-updated Flutter clients in blastoinc/bots-mobile must keep working."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "shared-gate",
+      "rule": "Keep Worker and Node requests and alarms behind the shared authorization in src/runtime.ts.",
+      "severity": "must"
+    },
+    {
+      "id": "loopback",
+      "rule": "Local HTTP requires explicit BLASTO_LOCAL_MODE and a loopback host.",
+      "severity": "must"
+    },
+    {
+      "id": "compiled-only",
+      "rule": "Customer packages contain only bundled, minified output, never raw source, TypeScript or source maps.",
+      "severity": "must"
+    },
+    {
+      "id": "native-imports",
+      "rule": "Keep native imports out of the Worker graph and guard SQLite tests by feature availability.",
+      "severity": "must"
+    },
+    {
+      "id": "push",
+      "rule": "Push registration accepts web, APNs or FCM subscriptions over HTTPS endpoints or device tokens.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "bots.runtime.v1",
+      "api_version": "v1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "health",
+        "push_notifications"
+      ],
+      "envelope": {
+        "success_fields": [
+          "ok",
+          "api_version"
+        ],
+        "error_fields": [
+          "ok",
+          "error",
+          "code"
+        ],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "v1"
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/healthz",
+          "auth": "none"
+        },
+        {
+          "method": "POST",
+          "path": "/api/push/register",
+          "auth": "bearer_or_session",
+          "notes": "Register a web, APNs or FCM subscription."
+        },
+        {
+          "method": "POST",
+          "path": "/api/push/unregister",
+          "auth": "bearer_or_session"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/push/register",
+          "auth": "bearer_or_session",
+          "notes": "Remove a registered push subscription."
+        }
+      ]
+    }
+  ],
+  "consumes": []
+}

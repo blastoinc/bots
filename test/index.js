@@ -400,7 +400,12 @@ test("GitHub checks state before exchange, limits login and never exposes the sa
   assert.equal(url.origin, "https://github.com")
   const state = url.searchParams.get("state")
   const callback = value => request("/auth/github/callback?code=x&state=" + value, "GET", undefined, { Cookie: cookie(start) })
-  assert.equal((await callback("wrong")).status, 403)
+  const rejected = await callback("wrong")
+  assert.equal(rejected.status, 403)
+  const rejectedHtml = await rejected.text()
+  assert.match(rejectedHtml, /id="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/)
+  assert.match(rejectedHtml, /GitHub sign-in denied/)
+  assert.doesNotMatch(rejectedHtml, /id="auth-error"[^>]*\shidden/)
   assert.equal(calls, 0)
   assert.equal((await callback(state)).status, 403)
   login = "owner"

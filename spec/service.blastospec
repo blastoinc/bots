@@ -200,6 +200,11 @@
       "severity": "must"
     },
     {
+      "id": "visible-login-errors",
+      "rule": "Failed password, setup, recovery, Turnstile, GitHub OAuth and Blasto Core SSO sign-in attempts show a high-contrast red alert banner on the login card with role alert and aria-live assertive. The banner uses a bold icon and large bold text, and it scrolls into view when needed. Messages stay localized and helpful, and they never include secrets or internal error details.",
+      "severity": "must"
+    },
+    {
       "id": "backward-compatibility",
       "rule": "API changes are additive only and never break existing clients.",
       "severity": "must"

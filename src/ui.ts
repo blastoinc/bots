@@ -1796,10 +1796,26 @@ load().then(helpCenter.shortcut)
 }
 
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+const escapeHtml = (value: string) => escapeAttr(value).replaceAll(">", "&gt;")
 const turnstileWidget = (siteKey: string, action: string) =>
   siteKey ? `<div class="cf-turnstile" data-sitekey="${escapeAttr(siteKey)}" data-action="${action}"></div>` : ""
+const authErrorCss = `.auth-error{display:flex;align-items:flex-start;gap:12px;text-align:left;background:#9b1c1c;color:#fff;border:3px solid #5c1010;border-radius:12px;padding:16px 18px;margin:16px 0;font-size:1.15rem;font-weight:700;line-height:1.35;box-shadow:0 0 0 3px #fecaca}
+.auth-error[hidden]{display:none}
+.auth-error:focus{outline:3px solid #fff;outline-offset:3px}
+.auth-error-icon{flex:0 0 auto;width:1.7rem;height:1.7rem;border-radius:50%;background:#fff;color:#9b1c1c;display:flex;align-items:center;justify-content:center;font-size:1.25rem;font-weight:800;line-height:1}
+.auth-error-text{flex:1;font-weight:700}
+#notice{margin:12px 0;font-weight:600}`
+const authErrorBanner = (message = "") => {
+  const text = message.trim()
+  return `<div id="auth-error" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"${text ? "" : " hidden"}>
+<span class="auth-error-icon" aria-hidden="true">!</span>
+<strong class="auth-error-text">${escapeHtml(text)}</strong>
+</div>`
+}
+const authErrorReveal = `const banner=document.getElementById('auth-error')
+if(banner&&!banner.hidden){banner.scrollIntoView({block:'center'});banner.focus()}`
 
-export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "") {
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "") {
   const t = translator(lang)
   const widget = (action: string) => turnstileWidget(siteKey, action)
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
@@ -1810,10 +1826,12 @@ body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px
 button,input,select{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
 button{background:#ad4828;color:white;cursor:pointer}
 label{display:block;text-align:left}
+${authErrorCss}
 </style>
 ${switcher(lang)}
 <h1>Blasto Bots</h1>
 <h2>${setup?t('createOwner'):t('login')}</h2>
+${authErrorBanner(error)}
 <form id="login" method="post">
 ${setup?'<label>'+t('inviteCode')+'<input name="invite_code" required></label>':''}
 <label>${t("username")}<input name="username" autocomplete="username" required></label>
@@ -1839,12 +1857,36 @@ ${widget("waitlist")}
 <label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>${widget("reset-password")}<button>${t("reset")}</button></form></details>
 <details><summary>${t("verifyEmail")}</summary>
 <form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label>${widget("verify-email")}<button>${t("verifyEmail")}</button></form></details>`}
-<p id="notice" role="alert"></p>
+<p id="notice" role="status"></p>
 ${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}
 <script>
 document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
   location.reload()
+}
+${authErrorReveal}
+const fallback=${JSON.stringify(t("failed"))}
+const network=${JSON.stringify(t("loginNetwork"))}
+const notice=document.getElementById('notice')
+const bannerText=banner.querySelector('.auth-error-text')
+function showAuthError(message){
+  const text=typeof message==='string'&&message.trim()?message.trim():fallback
+  bannerText.textContent=text
+  banner.hidden=false
+  notice.textContent=''
+  banner.scrollIntoView({block:'center',behavior:'smooth'})
+  banner.focus()
+}
+function showNotice(message){
+  banner.hidden=true
+  bannerText.textContent=''
+  notice.textContent=message
+}
+async function readAuthError(res){
+  const data=await res.json().catch(()=>null)
+  if(data&&typeof data.message==='string'&&data.message.trim())return data.message
+  if(data&&typeof data.error==='string'&&data.error.trim())return data.error
+  return fallback
 }
 ${siteKey ? `const resetTurnstile=form=>{
   const widget=form.querySelector('.cf-turnstile')
@@ -1853,26 +1895,34 @@ ${siteKey ? `const resetTurnstile=form=>{
 for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
   e.preventDefault()
   const action=form.dataset.action
-  const res=await fetch(action==='waitlist'?'/api/v1/waitlist':'/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(Object.fromEntries(new FormData(form)))})
-  const data=await res.json()
-  document.getElementById('notice').textContent=!res.ok?(data.message||data.error):
-    action==='waitlist'?${JSON.stringify(t('waitlistPending'))}:
-    action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
-    action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))}
-  if(res.ok)form.reset()
-  else resetTurnstile(form)
+  try{
+    const res=await fetch(action==='waitlist'?'/api/v1/waitlist':'/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.fromEntries(new FormData(form)))})
+    if(!res.ok){
+      showAuthError(await readAuthError(res))
+      resetTurnstile(form)
+      return
+    }
+    showNotice(action==='waitlist'?${JSON.stringify(t('waitlistPending'))}:
+      action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
+      action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))})
+    form.reset()
+  }catch{
+    showAuthError(network)
+    resetTurnstile(form)
+  }
 }
 document.getElementById('login').onsubmit=async e=>{
   e.preventDefault()
-  const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
-  if(res.ok)location.reload()
-  else {
-    const data=await res.json()
-    document.getElementById('notice').textContent=data.message||data.error
-    resetTurnstile(e.target)
+  try{
+    const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
+    if(res.ok){location.reload();return}
+    showAuthError(await readAuthError(res))
+  }catch{
+    showAuthError(network)
   }
+  resetTurnstile(e.target)
 }
 </script></html>`
 }
@@ -1887,11 +1937,12 @@ export function ssoPage(lang: Language, message = "", leave = "") {
 body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
 select,.primary{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
 .primary{background:#ad4828;color:white;text-decoration:none}
+${authErrorCss}
 </style>
 ${switcher(lang)}
 <h1>Blasto Bots</h1>
 <h2>${t("login")}</h2>
-${message && `<p role="alert">${message}</p>`}
+${authErrorBanner(message)}
 <a class="primary" href="/api/auth/sso/login">${t("ssoSignIn")}</a>
 ${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}
 <script>
@@ -1899,6 +1950,7 @@ document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
   location.replace('/')
 }
+${authErrorReveal}
 </script></html>`
 }
 

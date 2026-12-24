@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 19,
+  "revision": 20,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -185,7 +185,7 @@
     },
     {
       "id": "installation-license",
-      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). HTTP 402 clears approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
+      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Allow up to five minutes of future skew for issuedAt and cache timestamps only. Coalesce concurrent checks and reuse active approvals for the same key hash and Admin origin for less than 60 seconds. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). Transport errors, redirects, HTTP 408, 429, 5xx and unverifiable success responses preserve approval without extending it. Without usable grace, return HTTP 503 with Retry-After and API code LICENSE_UNAVAILABLE. HTTP 401, 402, 403 and verified denials clear approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
       "severity": "must"
     },
     {

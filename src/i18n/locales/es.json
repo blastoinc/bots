@@ -74,6 +74,7 @@
   "updated": "Actualizado",
   "working": "Procesando…",
   "finished": "Listo",
+  "licenseUnavailable": "La verificación de la licencia no está disponible temporalmente. Vuelva a intentarlo en breve.",
   "billingLocked": "Licencia suspendida",
   "billingHelp": "Renueve su licencia para continuar. Sus datos se conservan.",
   "billingRenew": "Renovar licencia",

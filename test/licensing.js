@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createHmac } from "node:crypto"
+import { createHmac, generateKeyPairSync, sign as signManifest } from "node:crypto"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { Installation, Licensing, verifyOffline } = await import("../src/licensing.ts")
@@ -148,4 +148,110 @@ test("workspace activation stays separate from the installation key and other wo
   assert.equal((await request("one")).is_comped, true)
   assert.deepEqual(await request("two"), selfHosted)
   assert.equal((await request("default")).is_trial, true)
+})
+
+const { runtime } = await import("../src/runtime.ts")
+const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+const installationCache = "license/installation"
+
+function installation(t) {
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const db = storage()
+  function reply(fields = {}, status = 200, ok = status === 200) {
+    const body = Buffer.from(JSON.stringify({
+      issuedAt: new Date(now), nextCheckInAt: new Date(now + 86400000), expires_at: null,
+      access: "active", state: "active", offlineGraceHours: 72, entitlements: { products: ["bots"] },
+      ...fields,
+    })).toString("base64url")
+    const signed = body + "." + signManifest(null, Buffer.from(body), privateKey).toString("base64url")
+    return Response.json({ ok, signed }, { status })
+  }
+  const http = t.mock.fn(async () => reply())
+  const env = { ...admin, ADMIN: { fetch: http }, BLASTO_LICENSE_KEY: key,
+    LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64url") }
+  const service = runtime({}, db, env, async () => {})
+  const request = (path = "/api/setup") => service.fetch(new Request("https://bots.example" + path))
+  return { db, env, http, request, reply, advance: ms => { now += ms } }
+}
+
+test("installation tolerates five minutes of skew without extending signed deadlines", async t => {
+  const { env, http, reply } = installation(t)
+  for (const offset of [1, 60000, 300000, 300001]) {
+    http.mock.mockImplementation(async () => reply({ issuedAt: new Date(Date.now() + offset) }))
+    assert.equal(await new Installation(storage(), env).allowed(), offset <= 300000)
+  }
+  for (const fields of [{ expires_at: new Date(Date.now()) }, { nextCheckInAt: new Date(Date.now()), offlineGraceHours: 0 }]) {
+    http.mock.mockImplementation(async () => reply(fields))
+    assert.equal(await new Installation(storage(), env).allowed(), false)
+  }
+})
+
+test("installation coalesces refreshes and reuses matching approval for less than a minute", async t => {
+  const { db, env, http, advance } = installation(t)
+  const license = new Installation(db, env)
+  assert.deepEqual(await Promise.all([license.allowed(), license.allowed()]), [true, true])
+  advance(59999)
+  assert.equal(await new Installation(db, env).allowed(), true)
+  assert.equal(http.mock.callCount(), 1)
+  advance(1)
+  assert.equal(await license.allowed(), true)
+  assert.equal(http.mock.callCount(), 2)
+  http.mock.mockImplementation(async () => new Response(null, { status: 503 }))
+  for (const change of [{ BLASTO_LICENSE_KEY: "changed" }, { ADMIN_PUBLIC_URL: "https://other.example" }])
+    assert.equal(await new Installation(db, { ...env, ...change }).allowed(), false)
+})
+
+test("transient check-ins preserve the original approval without sliding grace", async t => {
+  const { db, env, http, advance } = installation(t)
+  const license = new Installation(db, env)
+  assert.equal(await license.allowed(), true)
+  const saved = db.get(installationCache)
+  advance(60000)
+  for (const response of [302, 408, 429, 503, "transport", "malformed", "unsigned"]) {
+    http.mock.mockImplementation(async () => {
+      if (response === "transport") throw Error("offline")
+      if (response === "malformed") return new Response("{")
+      if (response === "unsigned") return Response.json({ ok: true, signed: "invalid" })
+      return new Response(null, { status: response })
+    })
+    assert.equal(await license.allowed(), true)
+    assert.deepEqual(db.get(installationCache), saved)
+  }
+  assert.equal(http.mock.callCount(), 8)
+  assert.ok(http.mock.calls.every(call => call.arguments[1].redirect === "manual"))
+  advance(72 * 3600000 - 60000)
+  assert.equal(await license.allowed(), false)
+})
+
+test("authoritative denials clear approval and return the suspension contract", async t => {
+  const { db, env, http, advance, reply, request } = installation(t)
+  for (const denial of [
+    () => reply({ state: "revoked" }, 402),
+    () => new Response(null, { status: 403 }),
+    () => reply({ state: "revoked" }),
+    () => reply({ state: "revoked" }, 200, false),
+    () => reply({ state: "suspended_unpaid" }, 200, false),
+  ]) {
+    http.mock.mockImplementation(async () => reply())
+    assert.equal(await new Installation(db, env).allowed(), true)
+    advance(60000)
+    http.mock.mockImplementation(async () => denial())
+    const res = await request()
+    assert.equal(res.status, 402)
+    assert.equal((await res.json()).code, "LICENSE_SUSPENDED")
+    assert.equal(db.get(installationCache), undefined)
+  }
+})
+
+test("cold outage returns retryable unavailability on API and home", async t => {
+  const { http, request } = installation(t)
+  http.mock.mockImplementation(async () => { throw Error("offline") })
+  const res = await request()
+  assert.equal(res.status, 503)
+  assert.equal(res.headers.get("Retry-After"), "30")
+  assert.equal((await res.json()).code, "LICENSE_UNAVAILABLE")
+  const home = await request("/")
+  assert.equal(home.status, 503)
+  assert.doesNotMatch(await home.text(), /License suspended/i)
 })

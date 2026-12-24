@@ -2,6 +2,7 @@ import { actionContext, discover, invokeConnector, previewJob, redactJob, safety
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
 import { help } from "./help.ts"
+import { aiKeyRoute, aiKeys, canManageGlobalAiKeys } from "./ai-keys.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage, type Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
@@ -12,7 +13,7 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
-  chatTurn, handoff, parseDirectives, pinnedFirst, recipients,
+  chatTurn, handoff, parseDirectives, pinnedFirst, recipients, withDefaults,
 } from "./team.ts"
 import { HISTORY_LIMIT, type ContextUsage } from "./context-budget.ts"
 import {
@@ -32,7 +33,10 @@ import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, core
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
-import { botModel, describe, LiveCatalog, modelChoices, modelName, providerName, usable, voiceCatalog } from "./models.ts"
+import {
+  botModel, coreCatalog, describe, LiveCatalog, migrateModel, MODEL_ALIASES, modelChoices, modelName,
+  providerName, savedSpeedMode, SPEED_MODES, speedMode, usable, voiceCatalog, voiceModelName,
+} from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
 import { VibeBridgeClient } from "./vibe.ts"
 import { labels, same, type Database } from "./database.ts"
@@ -55,6 +59,7 @@ const capabilities = {
   ...vcsMetadata.capabilities,
   vcs_api_version: vcsMetadata.api_version,
   smart_routing: true,
+  ai_models: true, ai_keys: true, speed_modes: true,
   vibe_bridge: true,
   bidirectional_context_sync: true,
   chat_project_actions: true,
@@ -118,11 +123,23 @@ function field(value: unknown, required = false) {
   return required ? value.trim() : value
 }
 // Old records and clients use the same aliases. An explicit empty value clears a setting.
-function normalizeCoreKeys(fields: Record<string, unknown>) {
+function normalizeSettings(fields: Record<string, unknown>) {
   for (const key of ["url", "token", "project", "submit_path"]) {
     const current = "core_" + key, legacy = "foreman_" + key
     if (!(current in fields) && legacy in fields) fields[current] = fields[legacy]
     delete fields[legacy]
+  }
+  for (const key of ["chat_model", "model"]) {
+    if (!("default_model" in fields) && key in fields) fields.default_model = fields[key]
+    delete fields[key]
+  }
+}
+
+// Normalize only saved selections. Historical replies and pending approvals keep their original payloads.
+function migrateBots(bots: Bot[], aliases?: Record<string, string>) {
+  for (const { routing } of bots) {
+    if (routing?.model) routing.model = migrateModel(routing.model, aliases)
+    if (routing?.speed_mode != null) routing.speed_mode = savedSpeedMode(routing.speed_mode)
   }
 }
 function tokenName(value?: string): value is `VIBE_${string}_TOKEN` {
@@ -163,7 +180,8 @@ export class App {
       const context = identity(req, this.db)
       const path = new URL(req.url).pathname
       const read = req.method === "GET"
-      const t = translator(requestLanguage(req, workspaceStorage(this.db, context.prefix)))
+      const lang = requestLanguage(req, workspaceStorage(this.db, context.prefix))
+      const t = translator(lang)
       const busy = () => json({ ...apiInfo, error: t("systemBusy") }, { status: 409 })
       if (this.engine && /^\/api\/(migrations|recovery)\//.test(path)) {
         if (context.prefix) return json({ error: t("forbidden") }, { status: 403 })
@@ -184,6 +202,8 @@ export class App {
       this.active++
       try {
         const workspace = this.workspace(context)
+        const key = path.match(aiKeyRoute)
+        if (key) return await aiKeys(req, workspace.connection(), lang, key, this.env)
         const response = await workspace.fetch(req)
         if ((read && path === "/api/state") || (req.method === "PUT" && path === "/api/settings"))
           this.ackWalkthrough(workspace, context.prefix, defer)
@@ -311,9 +331,14 @@ class Workspace {
   private savedTeam(): Team | undefined {
     const team = this.db.get<Team>("team")
     if (!team) return
-    const settings = { ...team.settings }
-    normalizeCoreKeys(settings)
-    return { ...team, settings: { ...defaults, ...settings } }
+    const saved = { ...team.settings }
+    normalizeSettings(saved)
+    const settings = { ...defaults, ...saved }
+    const aliases = this.catalog.peek(this.settings(settings))?.model_aliases
+    settings.default_model = migrateModel(settings.default_model || "auto", aliases)
+    if (settings.speed_mode != null) settings.speed_mode = savedSpeedMode(settings.speed_mode)
+    migrateBots(team.bots ?? [], aliases)
+    return { ...team, settings }
   }
 
   connection() {
@@ -342,8 +367,11 @@ class Workspace {
     return !saved || saved.source === "auto" ? autoIcon(bot, saved?.seed) : saved
   }
 
-  show(bot: Bot) {
-    return { ...bot, icon: bot.icon ?? withBubble(this.icon(bot)), active_model: botModel(bot) }
+  show(bot: Bot, settings: Settings) {
+    const active = withDefaults(bot, settings)
+    const { provider, speed_mode } = active.routing
+    const active_model = { ...botModel(active), ...(provider && provider !== "auto" && { provider }), ...(speed_mode && { speed_mode }) }
+    return { ...bot, icon: bot.icon ?? withBubble(this.icon(bot)), active_model }
   }
 
   messages(thread: string, limit?: number, parent?: string) {
@@ -622,8 +650,9 @@ class Workspace {
   // Every chat path builds its job here, so prompts, previews and reported usage always agree.
   private async turn(bot: Bot, bots: Bot[], thread: string, history: Message[], options: TurnOptions) {
     const { parent } = options
-    const vibe = new VibeBridgeClient(this.db, this.settings(this.savedTeam()?.settings))
-    return chatTurn(await this.hydrate(bot), bots, history, options, vibe.linked(thread), {
+    const settings = this.connection()
+    const vibe = new VibeBridgeClient(this.db, settings)
+    return chatTurn(withDefaults(await this.hydrate(bot), settings), bots, history, options, vibe.linked(thread), {
       workspace_id: this.context.workspace,
       entries: context(this.db).entries,
       attachments: conversationFiles(this.shared, parent ? [parent, ...history] : history),
@@ -714,6 +743,7 @@ class Workspace {
       const seq = this.db.get("seq")
       const data: Workspace = JSON.parse(new TextDecoder().decode(await store.get(snapshot)))
       check(data.version === 1, "Unsupported snapshot")
+      migrateBots(data.bots, this.catalog.peek(this.settings(team.settings))?.model_aliases)
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
       for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/"])
@@ -887,7 +917,7 @@ class Workspace {
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
-        /^\/api\/(storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(ai|storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
       if (/^\/api\/attachments(\/|$)/.test(pathname)) return await this.attachments(req, url) ?? missing()
@@ -917,10 +947,15 @@ class Workspace {
         if (method === "POST" && id === "redeem") return reply(await license.redeem(field(d.code, true), field(d.email, true)))
         return missing()
       }
+      const catalogRequest = method === "GET" && (pathname === "/api/state" || pathname === "/api/ai/models")
+      // Resolve Core aliases before reading the profile and bots, including on a cold start.
+      if (catalogRequest) await this.catalog.read(this.connection())
       const team = this.team()
       const { bots, rooms, settings } = team
       const { user, workspace } = this.context
       const s = this.settings(settings)
+      const live = this.catalog.peek(s)
+      const aliases = live?.model_aliases
       if (route === "projects" || route === "spaces" ||
           (route === "vibe" && (id === "activity" || (id === "projects" && fileId === "activity"))))
         return await collaborate(this.shared, this.context, bots, this.env.VIBE_URL, req, match, d, s)
@@ -996,6 +1031,7 @@ class Workspace {
       const setup = () => {
         const x = this.db.get<Setup>("onboarding")
         if (!x) return initial(s, undefined, !!this.database && !this.database.pinned && !this.database.chosen)
+        for (const p of Object.values(x.providers)) p.model = migrateModel(p.model, aliases)
         // A redeploy can supply previously missing credentials.
         if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
@@ -1015,22 +1051,31 @@ class Workspace {
       }
 
       if (method === "GET") {
-        if (route === "state" && !id) {
+        if (catalogRequest) {
           const { core_token, vibe_token, push_webhook_url, core_user_id, core_binding, ...summary } = s
-          const live = await this.catalog.read(s)
+          const onboarding = setup()
+          const configured = coreCatalog({ config: { providers: onboarding.providers } }, live)
+          const local = configured?.providers.filter(p => !live?.providers.some(x => x.provider === p.provider)) ?? []
+          const providers = [...(live?.providers ?? []), ...local]
+          const core_models = [...(live?.models ?? []), ...local.flatMap(p => p.models)]
+          const catalog = {
+            providers, core_models,
+            speed_modes: live?.speed_modes ?? SPEED_MODES,
+            model_aliases: aliases ?? MODEL_ALIASES,
+            auto_model_selection: live?.auto_model_selection ?? true,
+            models: modelChoices(live ? { ...live, models: core_models } : configured,
+              [s.default_model, ...bots.map(b => b.routing.model), ...Object.values(onboarding.providers).map(p => p.model)]),
+          }
+          if (route === "ai") return result(catalog)
           return json({
             workspace_id: workspace, user_id: user,
+            can_manage_global_ai_keys: canManageGlobalAiKeys(req, s),
             ...metadata,
-            onboarding: view(setup(), lang),
+            onboarding: view(onboarding, lang),
             walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
-            bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b)))),
+            bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b), s))),
             rooms: pinnedFirst(rooms),
-            models: modelChoices(live, [
-              ...Object.values(setup().providers).map((p) => p.model),
-              ...bots.map((b) => b.routing.model),
-            ]),
-            core_models: live?.models ?? [],
-            providers: live?.providers ?? [],
+            ...catalog,
             voice_models: voiceCatalog(s.voice_model),
             unread: this.unread(),
             settings: {
@@ -1077,7 +1122,7 @@ class Workspace {
           check(!parentId || parent, "Message not found")
           const targets = bot ? [bot] : bots.filter(b => room!.members.includes(b.id))
           check(targets.length, en.addMembers)
-          const model = modelName(searchParams.get("model") ?? undefined)
+          const model = modelName(searchParams.get("model") ?? undefined, aliases)
           const history = this.messages(id, HISTORY_LIMIT, parent?.id)
           return result({ context_usage: await this.usage(targets, bots, id, history, { model, parent }) })
         }
@@ -1110,7 +1155,7 @@ class Workspace {
             if (step === "token") d.token = value
             else d.text = value
           }
-          const next = await advance(x, s, d, this.env.AI, lang, this.database)
+          const next = await advance(x, s, d, this.env.AI, lang, this.database, aliases)
           if (next) {
             if (step === "database" && !d.action && this.database) {
               const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
@@ -1144,7 +1189,7 @@ class Workspace {
           }
         }
         check(!this.setups.has(this.context.prefix), en.busy)
-        normalizeCoreKeys(d)
+        normalizeSettings(d)
         for (const key of ["core_url", "core_token", "core_project", "core_submit_path", "push_webhook_url"] as const)
           if (key in d) settings[key] = field(d[key]).trim()
         for (const key of ["max_hops", "poll_timeout_s"] as const) {
@@ -1162,7 +1207,16 @@ class Workspace {
           check(!this.env.VIBE_API_TOKEN, "Set VIBE_URL alongside VIBE_API_TOKEN")
           if (!d.vibe_token) settings.vibe_token = ""
         }
-        if ("voice_model" in d) settings.voice_model = modelName(d.voice_model)
+        if ("voice_model" in d) settings.voice_model = voiceModelName(d.voice_model)
+        if ("default_model" in d) {
+          settings.default_model = modelName(d.default_model, aliases)
+          if (!("default_provider" in d)) settings.default_provider = ""
+        }
+        if ("default_provider" in d) settings.default_provider = providerName(d.default_provider) ?? ""
+        if ("speed_mode" in d) {
+          if (d.speed_mode == null || d.speed_mode === "") delete settings.speed_mode
+          else settings.speed_mode = speedMode(d.speed_mode)
+        }
         check(!settings.core_url || validUrl(settings.core_url), en.invalidUrl)
         check(/^\/[\w./-]+$/.test(settings.core_submit_path), en.invalidPath)
         check(!settings.push_webhook_url || httpsUrl(settings.push_webhook_url), "Push webhook URL must use https")
@@ -1178,7 +1232,7 @@ class Workspace {
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.core_url !== s.core_url || updated.core_token !== s.core_token))
-          this.db.put("onboarding", initial(updated, x, x.step === "database"))
+          this.db.put("onboarding", initial(updated, setup(), x.step === "database"))
         if (language) this.db.put("preferred_language", language)
         return save({ ok: true })
       }
@@ -1229,21 +1283,23 @@ class Workspace {
         const files = attachments.length ? { attachments } : {}
         const targets = bot ? [bot] : recipients(bots, room!, text)
         check(targets.length, en.addMembers)
-        const model = modelName(d.model ?? d.model_override)
+        const model = modelName(d.model ?? d.model_override, aliases)
+        const speed_mode = d.speed_mode == null ? undefined : speedMode(d.speed_mode)
         // Older apps send only a model, so name its provider when Core has reported one.
-        const serving = this.catalog.peek(s)?.models.filter((m) => m.model === model && usable(m)).map((m) => m.provider!) ?? []
+        const serving = live?.models.filter((m) => m.model === model && usable(m)).map((m) => m.provider!) ?? []
         const provider = providerName(d.provider) ??
           (targets.some((b) => serving.includes(b.routing.provider ?? "")) ? undefined : serving[0])
         const smart_routing = d.smart_routing ?? undefined
         check(smart_routing === undefined || typeof smart_routing === "boolean")
-        const requested = modelName(d.voice_model)
+        const requested = voiceModelName(d.voice_model)
         const voice = speaking ? (requested === "auto" ? s.voice_model : requested) : undefined
+        const options = { model, provider, smart_routing, speed_mode, voice, parent }
         const guard = actionContext(req, d, "worker")
         if (d.dry_run === true) {
           const history = this.messages(id, HISTORY_LIMIT - 1, parent?.id)
           history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString(), ...files })
           const previews = await Promise.all(targets.map(async target => {
-            const { body, context_usage } = await this.turn(target, bots, id, history, { model, provider, smart_routing, voice, parent })
+            const { body, context_usage } = await this.turn(target, bots, id, history, options)
             return { ...await previewJob(s, target.id, body, guard), bot_id: target.id, context_usage }
           }))
           return result({ previews })
@@ -1255,7 +1311,8 @@ class Workspace {
             if (request) {
               const conversation_id = parent ? id + "/" + parent.id : id
               const schedule = await this.schedules(team).create(targets[0].id, {
-                trigger: request.trigger, task: { prompt: request.prompt, ...(model !== "auto" && { model, ...(provider && { provider }) }) }, conversation_id,
+                trigger: request.trigger, conversation_id,
+                task: { prompt: request.prompt, ...(model !== "auto" && { model }), ...(provider && { provider }), ...(speed_mode && { speed_mode }) },
               }, guard.surface)
               const msg = this.add(id, text, "user", "You", 0, undefined, { parent_id: parent?.id })
               const confirmation = t("scheduleCreated", { name: schedule.name, when: describeTrigger(schedule.trigger, lang) })
@@ -1268,7 +1325,7 @@ class Workspace {
         }
         const msg = this.add(id, text, "user", "You", 0, undefined, {
           parent_id: parent?.id,
-          meta: targets.length === 1 ? botModel(targets[0], model) : describe(model),
+          meta: targets.length === 1 ? botModel(withDefaults(targets[0], s), model) : describe(model),
           voice: voice ? describe(voice) : undefined,
           ...files,
         })
@@ -1287,11 +1344,7 @@ class Workspace {
           thread: id,
           turns: targets.map((b) => ({ bot: b.id, hop: 0 })),
           due: Date.now(),
-          model,
-          provider,
-          smart_routing,
-          voice,
-          parent,
+          ...options,
         }
         if (!s.core_url)
           this.add(
@@ -1304,7 +1357,7 @@ class Workspace {
         if (warning) this.add(id, warning, "system", "System", 0, undefined, { parent_id: parent?.id })
         if (s.core_url) await this.schedule(work.due)
         try {
-          const context_usage = await this.usage(targets, bots, id, history, { model, provider, smart_routing, voice, parent })
+          const context_usage = await this.usage(targets, bots, id, history, options)
           this.db.put(usageKey(id, parent?.id), context_usage)
           return json({ ...msg, context_usage })
         } catch {
@@ -1345,7 +1398,7 @@ class Workspace {
       if (route === "bots" && bot && sub === "icon" && !fileId && create) {
         this.db.put("icon/" + id, makeIcon(d, bot, this.icon(bot)))
         delete bot.icon
-        return save(this.show(bot))
+        return save(this.show(bot, s))
       }
       if (sub || (create ? !!id : !id)) return missing()
       check(d.pinned === undefined || typeof d.pinned === "boolean", "Invalid pinned value")
@@ -1372,7 +1425,9 @@ class Workspace {
             role: field(d.role ?? bot?.role ?? ""),
             system_instructions: field(d.system_instructions ?? bot?.system_instructions ?? ""),
             files: bot?.files ?? [],
-            routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""), model: field(r.model ?? ""),
+            routing: { difficulty: r.difficulty, provider: field(r.provider ?? ""),
+              model: migrateModel(field(r.model ?? ""), aliases),
+              ...(r.speed_mode != null && r.speed_mode !== "" && { speed_mode: speedMode(r.speed_mode) }),
               ...(r.smart_routing != null && { smart_routing: r.smart_routing }) },
             pinned: d.pinned ?? bot?.pinned ?? false,
           }
@@ -1396,7 +1451,7 @@ class Workspace {
           if (bot && bot.name !== name) syncParticipant(this.shared, this.context, next)
           if (bot) Object.assign(bot, next)
           else bots.push(next)
-          return save(this.show(response))
+          return save(this.show(response, s))
         }
       } else if (route === "rooms") {
         if (!create && !room) return missing()
@@ -1507,7 +1562,7 @@ class Workspace {
           const extra: Partial<Message> = {
             ...scope,
             bot_id: bot.id,
-            meta: botModel(bot, used),
+            meta: botModel(withDefaults(bot, s), used),
             voice: work.voice ? describe(work.voice) : undefined,
           }
           const reply = async (text: string, hop: number, to?: string) => {

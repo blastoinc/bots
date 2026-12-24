@@ -8,7 +8,7 @@ Start with the [setup walkthrough and architecture guide](docs/SETUP.md) for dep
 
 A small shared bot workspace with DMs, rooms, editable Markdown instructions, text files, and visible bot handoffs. One Cloudflare Worker serves the vanilla HTML UI and routes requests to a single SQLite-backed Durable Object. Its data can live in MySQL through Hyperdrive, in D1 or in the Durable Object itself. No UI build. The MySQL driver is the only runtime dependency.
 
-**Blasto Core** runs bot tasks and manages models, difficulty, providers, and tools. Keep provider keys on the Blasto Core machine.
+**Blasto Core** runs bot tasks and manages models, difficulty, providers, tools and provider keys.
 
 ## Trust & Guardrails
 
@@ -59,10 +59,12 @@ After owner sign-in, **#setup** opens until you finish onboarding. Choose a quic
 
 1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Pinned Worker credentials take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
 2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
-3. Select at least one provider and confirm or enter its model. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
+3. Select at least one provider, choose a model or enter a custom ID, and optionally choose a speed mode. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
 4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
 
-Set credentials on the machine running the Blasto Core agent. Never paste provider keys into chat. OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY` with Claude CLI, xAI Grok uses `XAI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
+Open **AI provider keys** to see which key each provider uses. Your personal key takes priority. Clear it to return to the global default if one exists. Owners and administrators can select **Global defaults** when Core grants access. Only Core stores the keys. Bots displays a masked hint. Never paste keys into chat.
+
+For deployments using environment credentials on the Blasto Core agent, OpenAI uses `OPENAI_API_KEY`, Anthropic uses `ANTHROPIC_API_KEY`, xAI Grok uses `XAI_API_KEY`, Gemini uses `GEMINI_API_KEY`, OpenRouter uses `OPENROUTER_API_KEY`, and Custom uses `CUSTOM_API_KEY` for an OpenAI-compatible endpoint. Workers AI as a task provider needs a Cloudflare account ID and `CLOUDFLARE_API_TOKEN`. Local Ollama can run without an external key.
 
 **Settings** shows onboarding status. **Re-run Setup Chat** starts a fresh conversation and retains saved configuration. **Re-sync to Blasto Core** reapplies saved choices after a backend reset while preserving unrelated configuration. Neither action reopens owner registration.
 
@@ -105,7 +107,8 @@ Open a DM and use **Bot inspector** to edit the bot, its icon and its files. In 
 Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `message_bot` JSON block containing `to` and `message`. Handoffs stay in the same thread and can reach any teammate. The default limit is five hops.
 
 - **Icons** are generated from the bot's name, role and instructions. Regenerate one, describe one, or upload an image up to 256 KB. Chat bubble colors follow the icon.
-- **Model** defaults to `auto`. An override applies to that message, including handoffs. Bot messages show the model, family and speed. The model is the one Blasto Core reports for the job, or the requested one if it reports none. Speed is a label inferred from the model name.
+- **Model** defaults to `auto`. Choose a default in Settings or pin a model or provider in the bot inspector. Bot choices take priority over your default. A composer override applies to that message, including handoffs. Replies show the model reported by Blasto Core when available, its family and speed.
+- **Speed mode** can be Standard, Fast or Speed. A message overrides the bot preference, followed by your workspace preference and then Core's default. Changing only the speed leaves automatic routing in place.
 - **Voice mode** uses the browser for speech recognition and playback, and sends the transcript to Blasto Core with the chosen `voice_model`. No audio is streamed to that model. Browsers without speech recognition fall back to typing.
 - **Reply in thread** opens a side conversation. Bots see only the parent message and its replies.
 - **Pin** bots and groups to keep them at the top of the sidebar.
@@ -143,7 +146,7 @@ For a manual deployment from a checkout, maintainers run `npx wrangler deploy` a
 
 Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. A model picked in the composer or saved on the bot is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
 
-`GET /api/state` lists the models and providers connected in Blasto Core as `core_models` and `providers`, cached for 30 seconds. `models` keeps one entry per name and falls back to suggestions when Core is offline or has no catalog. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
+`GET /api/state` and `GET /api/ai/models` list configured models and providers, including their online status. Bots caches Core's catalog for 30 seconds per workspace connection and falls back to `/api/config` for older Core versions. `models` keeps one entry per name with Automatic first. `core_models` keeps each provider's entry. Offline entries remain visible. Bots uses built-in suggestions when no catalog is available. Known older chat IDs migrate on read and persist on the next write. History, custom IDs and voice models stay intact. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
 
 Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
 
@@ -180,6 +183,9 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | POST | `/help/ask` | Send `messages` ending in a user question. Each message has a role and up to 4,000 characters of content. Optional fields include `language`, `platform` and `page`. |
 | GET | `/state` | Bots with files, rooms, onboarding progress, settings without the token, and `unread: {total, threads, replies}` |
 | GET | `/state/unread` | Only the unread counts, for polling. `threads` is keyed by bot or room ID and `replies` by parent message ID |
+| GET | `/ai/models` | Provider and model availability, automatic routing, speed modes and model aliases |
+| GET, PUT, DELETE | `/ai/keys/user/:provider` | Read effective status, set a personal override with `{api_key}` or clear it |
+| GET, PUT, DELETE | `/ai/keys/global/:provider` | Manage the shared default with owner or administrator permission and Core authorization |
 | POST | `/onboarding` | Send the current `revision` with `text` (or `token` at the token step), or send `action` set to `restart` or `sync` |
 | POST | `/bots`, `/rooms` | Create a bot or room with a name. Rooms take a `members` array of bot IDs |
 | PUT, DELETE | `/bots/:id`, `/rooms/:id` | Edit or delete. Both accept `pinned`; rooms also accept `description` |
@@ -189,12 +195,12 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
 | GET | `/setup/walkthrough` | Check configuration and discover optional capabilities |
 | POST | `/setup/walkthrough/progress` | Update walkthrough dismissal or mobile confirmation |
-| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
-| POST | `/threads/:id/voice` | Send a voice turn: `text` with optional `voice_model`, `model` and `parent_id` |
+| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `provider`, `speed_mode`, `smart_routing`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
+| POST | `/threads/:id/voice` | Send a voice turn with `text` and the same optional fields as chat |
 | POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |
 | POST | `/push/register` | Register `{kind: "web", endpoint, keys: {p256dh, auth}}` (`kind` is optional here) or `{kind: "apns" or "fcm", token, platform, device_id}` (`platform` and `device_id` are optional). Returns `{ok, id, count}` |
 | DELETE | `/push/register` | Unregister by `{id}`, `{endpoint}` or `{token, kind}` (`kind` is optional). Returns `{ok, removed, count}` |
-| PUT | `/settings` | Update `core_url`, `core_token`, `core_project`, `core_submit_path`, `max_hops`, `poll_timeout_s`, `voice_model`, or `push_webhook_url` |
+| PUT | `/settings` | Update `core_url`, `core_token`, `core_project`, `core_submit_path`, `max_hops`, `poll_timeout_s`, `default_model`, `default_provider`, `speed_mode`, `voice_model` or `push_webhook_url` |
 | GET | `/core/test` | Check Blasto Core's `/api/state` with saved credentials |
 | GET | `/capabilities`, `/health` | `api_version` and capabilities. `/capabilities` also probes the core connection |
 | GET | `/workers` | Worker telemetry and a fleet summary from core |

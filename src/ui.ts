@@ -1,4 +1,5 @@
 import { schedulesScript } from "./schedules_ui.ts"
+import { aiKeysScript } from "./ai_keys_ui.ts"
 import { trustDialog, trustScript } from "./trust_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
@@ -83,6 +84,7 @@ nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
 .bar{flex-wrap:wrap}
 .bar select{width:auto;max-width:100%}
 .bar button,.bar select{padding:5px 9px;font-size:13px}
+#replies button{white-space:normal;max-width:100%}
 #panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
 dialog{width:min(460px,94vw);padding:22px}
@@ -161,7 +163,8 @@ section,header{padding:12px}button{padding:8px}}
 <button type="button" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">📎</button>
 <textarea rows="2" id="draft" placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
 </div>
-<div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select><small id="modelInfo"></small>
+<div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select>
+<select id="speedMode" aria-label="${t("speedMode")}"></select><small id="modelInfo"></small>
 <details id="contextMeter" hidden><summary><span id="contextLabel"></span><i><span id="contextBar"></span></i></summary><div id="contextDetails"></div></details>
 <button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
 </form>
@@ -190,6 +193,7 @@ ${remoteDialogs}
 ${helpDialog}
 ${trustDialog}
 <dialog id="modal"></dialog><div id="error" role="alert"></div>
+<dialog id="aiKeysDialog" class="wide" aria-label="${t("aiKeys")}"></dialog>
 <script>
 const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
 let strings=catalogs[document.documentElement.lang]
@@ -213,6 +217,8 @@ function applyLanguage(lang){
   $('createVibe').textContent=t('createVibe')
   $('voice').textContent=t('voiceMode')
   $('model').ariaLabel=t('modelLabel')
+  $('speedMode').ariaLabel=t('speedMode')
+  $('aiKeysDialog').ariaLabel=t('aiKeys')
   $('voiceModel').ariaLabel=t('voiceModel')
   $('aloudLabel').lastChild.textContent=' '+t('readAloud')
   $('mic').textContent=!Recognition?t('speechUnavailable'):listening?t('stop'):t('speak')
@@ -236,17 +242,26 @@ let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
 const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(iconSrc(bot.icon))+'">':''
 const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
-const info=m=>(m.provider?m.provider+' · ':'')+m.model+' · '+m.family+' · '+m.speed
+const statusLabel=m=>m.status==='offline'?t('aiOffline'):m.status==='online'?t('aiOnline'):''
+const modeLabel=mode=>t(({standard:'modeStandard',fast:'modeFast',speed:'modeSpeed',deep:'tierDeep'})[mode]||'modeStandard')
+function info(m){
+  if(m.model==='auto')return [t('autoRouter'),modeLabel(m.speed)].join(' · ')
+  const name=m.name&&m.name!==m.model?m.name+' ('+m.model+')':m.model
+  return [m.provider,name,m.family==='Custom'?t('customModel'):m.family,modeLabel(m.speed),statusLabel(m)].filter(Boolean).join(' · ')
+}
 // Two providers can serve the same model, so a choice is identified by both.
 const modelKey=m=>m.provider?m.provider+'|'+m.model:m.model
-const liveModels=()=>state.core_models.filter(m=>m.connected&&m.allowed)
 function modelOptions(){
-  const live=liveModels()
-  return [...state.models.filter(m=>!live.some(x=>x.model===m.model)),...live]
+  const configured=state.core_models.filter(m=>m.allowed)
+  return [...state.models.filter(m=>m.allowed&&!configured.some(x=>x.model===m.model)),...configured]
 }
 const pickedModel=()=>modelOptions().find(m=>modelKey(m)===$('model').value)||state.models[0]
 const options=(models,value)=>models.map(m=>'<option value="'+esc(modelKey(m))+'" '+(modelKey(m)===value?'selected':'')+'>'+
-  esc(m.model==='auto'?'auto':info(m))+'</option>').join('')
+  esc(m.model==='auto'?[m.provider,t('auto'),statusLabel(m)].filter(Boolean).join(' · '):info(m))+'</option>').join('')
+function speedOptions(value,modes=state.speed_modes,inherit=t('inheritSpeed')){
+  return '<option value="">'+esc(inherit)+'</option>'+modes.map(mode=>
+    '<option value="'+esc(mode)+'" '+(mode===value?'selected':'')+'>'+esc(modeLabel(mode))+'</option>').join('')
+}
 const unreadText=id=>{
   const n=state.unread.threads[id]||state.unread.replies[id]
   return n>99?'99+':n||''
@@ -461,6 +476,8 @@ function sidebar(){
   $('systemContext').onclick=()=>contextPanel()
   $('plans').onclick=worksheets
   $('settings').onclick=settings
+  $('settings').insertAdjacentHTML('afterend','<button id="aiKeys">'+t('aiKeys')+'</button>')
+  $('aiKeys').onclick=openAiKeys
   $('security').onclick=security
   $('health').onclick=health
   $('nav').querySelectorAll('[data-open]').forEach(b=>{
@@ -493,6 +510,7 @@ function select(id){
     hush()
     $('draft').value=''
     $('model').value='auto'
+    $('speedMode').value=''
     clearFiles()
   }
   usageSeen=''
@@ -532,6 +550,8 @@ function setupChat(){
   input.type=step==='token'?'password':'text'
   input.placeholder=step==='token'?t('token'):t('respond')
   $('replies').replaceChildren()
+  if(step==='model')$('replies').innerHTML='<label>'+t('speedMode')+'<select id="setupSpeed">'+
+    speedOptions('',state.onboarding.speed_modes)+'</select></label>'
   for(const [i,reply] of replies.entries()){
     const button=document.createElement('button')
     button.type='button'
@@ -544,6 +564,7 @@ function setupChat(){
     e.preventDefault()
     const v=version
     const data=step==='token'?{token:input.value}:{text:input.value}
+    if(step==='model'&&$('setupSpeed').value)data.speed_mode=$('setupSpeed').value
     input.value=''
     form.hidden=true
     $('thinking').hidden=false
@@ -559,9 +580,16 @@ function thread(){
   return current.kind==='shared_space'?'spaces/'+current.id+'/messages'+botQuery():'threads/'+current.id+'/messages'
 }
 function modelStatus(){
-  const {model}=pickedModel(),spoken=$('voiceModel').value
-  const active=model==='auto'?(room?state.models[0]:current.active_model):pickedModel()
-  $('modelInfo').textContent=(model==='auto'?t('autoRouted'):t('active'))+info(active)
+  const picked=pickedModel(),spoken=$('voiceModel').value
+  const active=picked.model==='auto'&&!room?current.active_model:picked
+  const provider=current.active_model?.provider
+  const entry=active===picked?picked:state.core_models.find(m=>m.model===active.model&&m.provider===provider)||
+    state.models.find(m=>m.model===active.model)||active
+  const pinned=active.model==='auto'?state.providers.find(p=>p.provider===provider):undefined
+  const inherited=current.active_model?.speed_mode||state.settings.speed_mode||pinned?.speed_mode||entry.speed_mode
+  const speed=$('speedMode')
+  speed.innerHTML=speedOptions(speed.value,pinned?.speed_modes||entry.speed_modes,room?t('inheritSpeed'):t('speedDefault',{mode:modeLabel(inherited)}))
+  $('modelInfo').textContent=pinned?[provider,info(active),statusLabel(pinned)].join(' · '):info(active.model==='auto'?active:entry)
   $('voiceInfo').textContent=t('voice')+info(state.voice_models.find(m=>m.model===(spoken==='auto'?state.settings.voice_model:spoken)))
 }
 $('voiceModel').onchange=modelStatus
@@ -682,7 +710,8 @@ function attached(m){
 function turn(){
   const {model,provider}=pickedModel()
   // Auto leaves the choice to each bot's own routing settings.
-  return {timezone:deviceZone(),model,...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})}),...(voice&&{mode:'voice',voice_model:$('voiceModel').value})}
+  const speed_mode=$('speedMode').value
+  return {timezone:deviceZone(),model,...(speed_mode&&{speed_mode}),...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})}),...(voice&&{mode:'voice',voice_model:$('voiceModel').value})}
 }
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(!Recognition){
@@ -1100,16 +1129,24 @@ function inspect(bot={}){
     '<label><input type="checkbox" name="smart_routing" '+(r.smart_routing===false?'':'checked')+'> '+t('smartRouting')+'</label>'+
     input(t('provider'),'provider',r.provider,'text','list="botProviders" placeholder="'+t('auto')+'"')+
     input(t('model'),'model',r.model,'text','list="botModels" placeholder="'+t('auto')+'"')+
-    '<datalist id="botProviders">'+state.providers.filter(p=>p.connected).map(p=>'<option value="'+esc(p.provider)+'">').join('')+'</datalist><datalist id="botModels"></datalist>',async d=>{
+    '<datalist id="botProviders">'+state.providers.map(p=>'<option value="'+esc(p.provider)+'" label="'+esc(statusLabel(p))+'">').join('')+'</datalist><datalist id="botModels"></datalist>'+
+    '<label>'+t('speedMode')+'<select name="speed_mode">'+speedOptions(r.speed_mode)+'</select></label>'+
+    '<small id="botAvailability"></small>',async d=>{
       const {name,role,system_instructions,difficulty,model}=d
-      const provider=d.provider||liveModels().find(m=>m.model===model)?.provider||''
-      const routing={difficulty,provider,model,smart_routing:!!d.smart_routing}
+      const provider=d.provider||state.core_models.find(m=>m.model===model&&m.online&&m.allowed)?.provider||''
+      const routing={difficulty,provider,model,smart_routing:!!d.smart_routing,speed_mode:d.speed_mode||null}
       const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
     },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
-  const provider=$('panel').querySelector('[name=provider]')
-  provider.oninput=()=>$('botModels').innerHTML=liveModels().filter(m=>!provider.value||m.provider===provider.value)
-    .map(m=>'<option value="'+esc(m.model)+'" label="'+esc(info(m))+'">').join('')
+  const {provider,model,speed_mode}=$('panel').querySelector('form').elements
+  provider.oninput=model.oninput=()=>{
+    const entries=modelOptions().filter(m=>m.model!=='auto'&&(!provider.value||!m.provider||m.provider===provider.value))
+    $('botModels').innerHTML=entries.map(m=>'<option value="'+esc(m.model)+'" label="'+esc(info(m))+'">').join('')
+    const selected=entries.find(m=>m.model===model.value&&m.online)||entries.find(m=>m.model===model.value)||
+      state.providers.find(p=>p.provider===provider.value)
+    $('botAvailability').textContent=selected?statusLabel(selected):''
+    speed_mode.innerHTML=speedOptions(speed_mode.value,selected?.speed_modes)
+  }
   provider.oninput()
   async function setIcon(data){
     let icon
@@ -1714,6 +1751,11 @@ async function settings(){
     '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
     input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
   const s=state.settings
+  const choices=modelOptions()
+  choices.splice(1,0,...state.providers.map(p=>({...p,model:'auto'})))
+  const savedModel={model:s.default_model,provider:s.default_provider}
+  if(!choices.some(m=>modelKey(m)===modelKey(savedModel)))
+    choices.push({...state.models.find(m=>m.model===savedModel.model),...savedModel})
   editor(t('settings'),'<div id="recoveryPanel" class="stack">'+t('checkingSystem')+'</div>'+
     '<button type="button" id="openVault">'+t('vault')+'</button>'+input(t('url'),'core_url',s.core_url,'url',s.url_locked?'disabled':'')+
     input(t('token')+(s.has_token?t('stored'):'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
@@ -1722,6 +1764,10 @@ async function settings(){
     '<button type="button" id="storage">'+t('storageSetup')+'</button>'+
     input(t('project'),'core_project',s.core_project)+input(t('path'),'core_submit_path',s.core_submit_path)+
     input(t('hops'),'max_hops',s.max_hops,'number','min="0" required')+input(t('timeout'),'poll_timeout_s',s.poll_timeout_s,'number','min="1" required')+
+    '<label>'+t('chatDefault')+'<select name="default_model">'+options(choices,modelKey(savedModel))+'</select></label>'+
+    '<label>'+t('speedMode')+'<select name="speed_mode">'+speedOptions(s.speed_mode)+'</select></label>'+
+    '<small>'+t('routingHelp')+'</small><small>'+t(state.auto_model_selection?'routerOn':'routerOff')+'</small>'+
+    '<button type="button" id="settingsAiKeys">'+t('aiKeys')+'</button>'+
     '<label>'+t('voiceDefault')+'<select name="voice_model">'+options(state.voice_models,s.voice_model)+'</select></label>'+
     (s.core_url?'<a href="'+esc(s.core_url)+'" target="_blank" rel="noopener noreferrer">'+t('integrations')+'</a>':'')+
     '<small>'+t('onboarding')+(state.onboarding.complete?t('complete'):t('progress'))+'</small>'+
@@ -1730,10 +1776,20 @@ async function settings(){
       for(const key of [...Object.keys(categories),'code','recipient'])delete d[key]
       if(!d.vibe_token)delete d.vibe_token
       if(!d.core_token)delete d.core_token
+      const selection=choices.find(m=>modelKey(m)===d.default_model)
+      d.default_model=selection.model
+      d.default_provider=selection.provider||''
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
   $('openVault').onclick=openVault
+  $('settingsAiKeys').onclick=openAiKeys
+  const profile=$('modal').querySelector('form').elements
+  profile.default_model.onchange=()=>{
+    const selected=choices.find(m=>modelKey(m)===profile.default_model.value)
+    profile.speed_mode.innerHTML=speedOptions(profile.speed_mode.value,selected?.speed_modes)
+  }
+  profile.default_model.onchange()
   $('savePrefs').onclick=async()=>{
     const updates={}
     for(const key of Object.keys(categories))updates[key]=$('modal').querySelector('[name="'+key+'"]').checked
@@ -1789,6 +1845,7 @@ ${remoteScript}
 return {openRemote,openVault}
 })()
 ${helpScript}
+${aiKeysScript}
 ${schedulesScript}
 ${trustScript}
 load().then(helpCenter.shortcut)

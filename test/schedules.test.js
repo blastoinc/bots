@@ -170,11 +170,23 @@ test("chat creates a schedule and polls jobs without dispatching a second turn o
   assert.deepEqual(calls.filter(c => c.method === "POST").map(c => c.path), [base])
 })
 
+test("schedule overrides respect model compatibility and inherit speed from the bot", async t => {
+  const { api, calls } = setup(t)
+  await api("bots/chief", "PUT", { routing: { model: "claude-opus-4-6", provider: "claude", speed_mode: "fast" } })
+  await api(route, "POST", { trigger, task: { prompt: "Check mail", model: "gpt-5" } }, 201)
+  assert.deepEqual(calls.at(-1).body.task, { prompt: "Check mail", kind: "research", model: "gpt-6.2-sol", speed_mode: "fast" })
+  await api(route, "POST", { trigger, task: { prompt: "Check mail", provider: "codex", speed_mode: "speed" } }, 201)
+  assert.deepEqual(calls.at(-1).body.task, { prompt: "Check mail", kind: "research", provider: "codex", speed_mode: "speed" })
+  await api(route, "POST", { trigger, task: { prompt: "Check mail", speed_mode: "deep" } }, 400)
+  await api(chat, "POST", { text: "check email every 5 minutes", model: "auto", provider: "gemini" })
+  assert.deepEqual(calls.at(-1).body.task, { prompt: "check email", kind: "research", provider: "gemini", speed_mode: "fast" })
+})
+
 test("chat schedules keep the picked model's provider and leave messages with files as normal turns", async t => {
   const { api, app, calls, db } = setup(t)
   const text = "check email every 5 minutes"
-  await api(chat, "POST", { text, model: "gpt-5", provider: "openai", smart_routing: false })
-  assert.deepEqual(calls.at(-1).body.task, { prompt: "check email", kind: "research", provider: "openai", model: "gpt-5" })
+  await api(chat, "POST", { text, model: "gpt-5", provider: "openai", smart_routing: false, speed_mode: "fast" })
+  assert.deepEqual(calls.at(-1).body.task, { prompt: "check email", kind: "research", provider: "openai", model: "gpt-6.2-sol", speed_mode: "fast" })
   const body = new FormData()
   body.append("file", new File(["hello"], "notes.txt", { type: "text/plain" }))
   const res = await app.fetch(new Request("https://bots.test/api/attachments", { method: "POST", body }))

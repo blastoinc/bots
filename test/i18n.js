@@ -68,6 +68,23 @@ test("literal t calls and dynamic UI keys resolve in both catalogs", () => {
     for (const key of keys) assert.ok(Object.hasOwn(catalog, key), key)
 })
 
+test("AI routing and key controls have localized copy and formal Spanish instructions", () => {
+  for (const key of ["aiOffline", "aiOnline", "autoRouter", "speedMode", "modeStandard", "modeFast", "modeSpeed",
+    "tierDeep", "inheritSpeed", "speedDefault", "aiKeys", "aiPersonalOverride", "aiGlobalDefault", "aiNotConfigured",
+    "aiClearGlobal", "aiClearUser", "aiKeyDenied", "aiKeysUnavailable", "aiKeyInvalid", "aiConfirmUser", "aiConfirmGlobal",
+    "aiPersonalHelp", "aiGlobalHelp", "modelKeyChoice", "helpCoreBody"]) {
+    assert.notEqual(catalogs.en[key], catalogs.es[key], key)
+    for (const copy of Object.values(catalogs)) assert.doesNotMatch(copy[key], /\u2014/u, key)
+  }
+  assert.match(catalogs.es.aiPersonalHelp, /Su clave personal.*Elimínela/)
+  assert.match(catalogs.es.aiConfirmUser, /¿Desea eliminar su clave personal/)
+  assert.match(catalogs.es.modelKeyChoice, /abra Claves de proveedores de IA para administrar su clave/)
+  for (const copy of Object.values(catalogs))
+    assert.match(copy.helpCoreBody, /Luna.*Sol.*Astra.*Haiku 5\.5.*Sonnet 5\.6.*Opus 5\.5.*5\.6.*Grok.*4\.7.*Flash Lite.*Neon.*Carbon.*Fable/)
+  assert.match(catalogs.es.helpCoreBody, /Elija Estándar, Rápido o Máxima velocidad/)
+  assert.match(catalogs.es.helpCoreBody, /Nunca pegue claves/)
+})
+
 test("UI has no fixed English clocks, date formatters or calendar lists", () => {
   for (const file of sources.filter(file => !file.startsWith("i18n/"))) {
     const src = read(file)

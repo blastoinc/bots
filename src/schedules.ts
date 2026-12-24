@@ -7,7 +7,8 @@ import type { Language } from "./i18n/languages.ts"
 import type { Context } from "./sharing.ts"
 import { actionContext, redactJob, safetyFailure, trustFeatures, trustResponse } from "./trust.ts"
 import { object } from "./system-context.ts"
-import type { Bot, Room } from "./team.ts"
+import { routeTurn, withDefaults, type Bot, type Room } from "./team.ts"
+import { SPEED_MODES } from "./models.ts"
 
 export const scheduleRoute = /^\/api\/(?:bots\/([\w-]+)\/)?schedules(?:\/([\w-]+)(?:\/(pause|resume|run|runs))?)?$/
 
@@ -60,12 +61,19 @@ function input(data: Raw, bot: Bot, context: Context, current?: Schedule) {
   if (!current || "task" in data || "prompt" in data) {
     const task = typeof data.task === "string" ? { prompt: data.task } : data.task ?? { prompt: data.prompt }
     if (!object(task)) invalid()
-    const { model, provider } = bot.routing
-    const base = current?.task ?? { kind: "research", model: model || undefined, provider: provider || undefined }
+    const base: Raw = current?.task ?? { kind: "research" }
     const prompt = "prompt" in task ? task.prompt : base.prompt
     if (typeof prompt !== "string" || !prompt.trim()) invalid()
-    const fields = ["prompt", "title", "kind", "repo", "provider", "model", "labels"]
+    if (task.speed_mode !== undefined && !SPEED_MODES.includes(task.speed_mode)) invalid()
+    if (["provider", "model"].some(k => task[k] != null && typeof task[k] !== "string")) invalid()
+    const routing = current ? { difficulty: bot.routing.difficulty, model: base.model, provider: base.provider,
+      speed_mode: base.speed_mode } : bot.routing
+    const { model, provider, speed_mode } = routeTurn(routing, {
+      model: task.model, provider: task.provider, speed_mode: task.speed_mode,
+    })
+    const fields = ["prompt", "title", "kind", "repo", "labels"]
     body.task = Object.fromEntries(fields.filter(k => k in task || k in base).map(k => [k, k in task ? task[k] : base[k]]))
+    Object.assign(body.task, { model, provider, speed_mode })
   }
   const conversation = "conversation_id" in data ? data.conversation_id : current?.source.conversation_id
   if (conversation != null && (typeof conversation !== "string" || !conversation)) invalid()
@@ -79,7 +87,7 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
   const matches = (s: Schedule, botId?: string) => !!mine(s.source?.bot_id) &&
     owned(s, context, botId ?? s.source.bot_id) && (!settings.core_project || s.project === settings.core_project)
   function body(data: Raw, bot: Bot, current?: Schedule) {
-    const value = input(data, bot, context, current)
+    const value = input(data, withDefaults(bot, settings), context, current)
     if (value.source.conversation_id && !valid(value.source.conversation_id, bot)) invalid()
     return value
   }

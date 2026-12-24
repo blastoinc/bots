@@ -145,12 +145,14 @@ test("missing discovery sends the plain task body and disables simulation", asyn
 test("draft and remediation previews never queue, lease, dispatch or save", async t => {
   const { api, data, calls } = setup(t, { dry_run: true, scoped_leases: true }, () =>
     ok({ decision: "deny", code: "paused", preview: { password: "private" } }))
-  const result = await api(thread, { dry_run: true, text: "I prefer tea." })
+  const result = await api(thread, { dry_run: true, text: "I prefer tea.", speed_mode: "speed" })
   assert.equal(result.previews[0].decision, "deny")
   assert.doesNotMatch(JSON.stringify(result), /private/)
   await api("health/recover", { worker_id: "one", dry_run: true })
   await api("trust/dry-run", { action: "email.send", risk_tier: "read" })
   assert.equal(calls[0].body.payload.body.id, calls[0].body.task_id)
+  assert.equal(calls[0].body.payload.body.speed_mode, "speed")
+  assert.equal(calls[0].body.payload.body.auto_model_selection, true)
   assert.equal(calls[1].body.payload.path, "/api/workers/one/recover")
   assert.equal(calls[2].body.risk_tier, "high_risk")
   assert.ok(calls.every(c => c.path === "/api/trust/dry-run"))

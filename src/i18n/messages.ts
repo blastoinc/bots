@@ -14,7 +14,7 @@ export { en }
 // Existing setup history and system messages store English text, not translation IDs.
 const fixed = new Map<string, Key>((Object.keys(en) as Key[]).map(key => [en[key], key]))
 fixed.set(en.welcome.replace(" Control Plane", ""), "welcome")
-const templates = ["modelKey", "unknown", "self", "maxHops", "http",
+const templates = ["modelKey", "modelKeyChoice", "unknown", "self", "maxHops", "http",
   "attachmentTooLarge", "attachmentCount", "attachmentTotal", "attachmentEntry"] as const
 
 export function localize(text: string, lang: Language) {
@@ -22,7 +22,7 @@ export function localize(text: string, lang: Language) {
   text = text.replace(/\b(?:Agent )?Foreman\b/g, "Blasto Core")
   // Earlier catalogs used the short product name in generated messages.
   const updated = text.replace(/\bBlasto\b(?! Core)/, "Blasto Core")
-  if (fixed.has(updated) || (["http", "modelKey"] as const).some(id => {
+  if (fixed.has(updated) || (["http", "modelKey", "modelKeyChoice"] as const).some(id => {
     const [start, end] = en[id].split(/{{\w+}}/)
     return updated.startsWith(start) && updated.endsWith(end)
   })) text = updated

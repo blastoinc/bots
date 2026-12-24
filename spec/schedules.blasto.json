@@ -9,7 +9,7 @@
   "envelope": {"success":["ok","api_version"], "failure":["ok","api_version","code","error"], "fields":"Top-level fields. Localized error text. Existing authentication and billing errors remain unchanged."},
   "contracts": {
     "Input": "Optional name, task or prompt, trigger and optional conversation_id. Creation requires a task or prompt and a trigger. Omitted PATCH fields retain their values. A null conversation_id removes chat delivery.",
-    "Task": "String or object with prompt, optional title, kind (research by default, code or plan), repo, provider, model and labels. Bot routing supplies defaults. The workspace selects the Core project.",
+    "Task": "String or object with prompt, optional title, kind (research by default, code or plan), repo, provider, model, speed_mode (standard, fast or speed) and labels. Bot routing supplies defaults. Normalize known chat model aliases before sending the task. The workspace selects the Core project.",
     "Trigger": "Core interval with every_minutes or every_seconds (minimum 60 seconds), daily with time HH:MM and optional IANA timezone (UTC by default), or event with event_type and optional filter. Core stores event triggers for future use.",
     "Source": "Bots derives kind bots, bot_id, workspace_id and optional conversation_id. Use a bot DM ID, a private group ID containing that bot, or thread_id/parent_id for a reply thread. Client source and principal overrides are ignored.",
     "Schedule": "Core v1 schedule with owner, project, source, task, trigger, status, next_run_at and last_run. Lists add localized trigger_label. Preserve wire timestamps.",

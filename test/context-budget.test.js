@@ -38,6 +38,9 @@ function setup(env = {}) {
 test("model windows reserve a clamped reply budget", () => {
   const limits = model => Object.values(contextLimits({ model }))
   assert.deepEqual(limits("claude-opus-5-6"), [200000, 16384, 183616])
+  for (const model of ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra", "gemini-3.5-flash-lite", "gemini-4-fable"])
+    assert.deepEqual(limits(model), [200000, 16384, 183616])
+  assert.deepEqual(limits("grok-4.7"), [128000, 16384, 111616])
   assert.deepEqual(limits("llama-3.1-8b"), [32000, 6400, 25600])
   assert.deepEqual(limits("auto"), [128000, 16384, 111616])
   assert.deepEqual(Object.values(contextLimits({ model: "x", context_window: 16000 })), [16000, 4096, 11904])

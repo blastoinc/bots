@@ -2,20 +2,23 @@ import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
 import { choices, standard, type Database, type Provider as DatabaseProvider } from "./database.ts"
 import { callCore, type Settings } from "./core-connection.ts"
+import { CHAT_MODELS, migrateModel, speedMode, SPEED_MODES, type SpeedMode } from "./models.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
-// Blasto Core name, type, suggested model, credential variable and optional base URL.
+// Blasto Core name, type, suggested models, credential variable and optional base URL.
 const providers = {
-  "Workers AI": ["workers_ai", "openai_compatible", llama, "CLOUDFLARE_API_TOKEN"],
-  OpenAI: ["openai", "openai_compatible", "gpt-4o-mini", "OPENAI_API_KEY", "https://api.openai.com/v1"],
-  Anthropic: ["claude", "claude", "sonnet", "ANTHROPIC_API_KEY"],
-  Grok: ["grok", "grok", "grok-3", "XAI_API_KEY"],
-  OpenRouter: ["openrouter", "openrouter", "openai/gpt-4o-mini", "OPENROUTER_API_KEY"],
-  Ollama: ["ollama", "ollama", "llama3.2", "", "http://localhost:11434"],
-  Custom: ["custom", "openai_compatible", "", "CUSTOM_API_KEY"],
-}
+  "Workers AI": ["workers_ai", "openai_compatible", [llama], "CLOUDFLARE_API_TOKEN"],
+  OpenAI: ["openai", "openai_compatible", CHAT_MODELS.openai, "OPENAI_API_KEY", "https://api.openai.com/v1"],
+  Codex: ["codex", "codex", CHAT_MODELS.openai, ""],
+  Anthropic: ["claude", "claude", CHAT_MODELS.anthropic, "ANTHROPIC_API_KEY"],
+  Grok: ["grok", "grok", CHAT_MODELS.xai, "XAI_API_KEY"],
+  Gemini: ["gemini", "openai_compatible", CHAT_MODELS.gemini, "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai"],
+  OpenRouter: ["openrouter", "openrouter", CHAT_MODELS.openai.map(id => "openai/" + id), "OPENROUTER_API_KEY"],
+  Ollama: ["ollama", "ollama", ["llama3.2"], "", "http://localhost:11434"],
+  Custom: ["custom", "openai_compatible", [], "CUSTOM_API_KEY"],
+} as const
 type Choice = keyof typeof providers
-type Provider = { type: string; model: string; options: { base_url?: string; api_key_env?: string } }
+type Provider = { type: string; model: string; speed_mode?: SpeedMode; options: { base_url?: string; api_key_env?: string } }
 type Step = "database" | "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endpoint" | "model" | "team" | "done"
 export interface Setup {
   step: Step
@@ -29,7 +32,7 @@ export interface Setup {
 }
 
 function prompt(x: Setup): [string, string[]] {
-  const [, , model, key, base] = providers[x.choice ?? "Custom"]
+  const [, , models, key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
     case "database": return [en.askDatabase, [...choices, "durable_object"]]
     case "url": return [en.welcome, []]
@@ -41,7 +44,10 @@ function prompt(x: Setup): [string, string[]] {
     case "endpoint": return x.choice === "Workers AI"
       ? [en.askAccount, []]
       : [en.askBase, base ? [base] : []]
-    case "model": return [key ? translator("en")("modelKey", { key }) : en.askModel, model ? [model] : []]
+    case "model": {
+      const template = x.choice === "Workers AI" || x.choice === "Custom" ? "modelKey" : "modelKeyChoice"
+      return [key ? translator("en")(template, { key }) : en.askModel, [...models]]
+    }
     case "team": return [en.askTeam, ["Finish", "Add provider"]]
     case "done": return [en.done, []]
   }
@@ -84,6 +90,7 @@ export function view(x: Setup, lang: Language = "en") {
   }))
   return {
     step: x.step, revision: x.revision, messages, replies,
+    ...(x.step === "model" && { speed_modes: SPEED_MODES }),
     question: localize(question, lang), input_type: replies.length ? "select" : "text",
     options: replies.map((value, i) => ({ value, label: replyLabels[i] })),
     allow_custom: ["repo", "endpoint", "model"].includes(x.step),
@@ -137,7 +144,8 @@ async function phrase(ai: Ai | undefined, instruction: string) {
   return instruction
 }
 
-export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en", database?: Database) {
+export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en",
+                              database?: Database, aliases?: Record<string, string>) {
   if (d.action === "sync") return sync(x, s)
   if (d.action === "restart") return initial(s, x, !!database && !database.pinned)
   requireValue(d.revision === x.revision, en.changed)
@@ -209,7 +217,8 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
       const options: Provider["options"] = {}
       if (x.endpoint) options.base_url = x.endpoint
       if (key && x.endpoint) options.api_key_env = key
-      x.providers[name] = { type, model: value, options }
+      const mode = d.speed_mode == null ? undefined : speedMode(d.speed_mode)
+      x.providers[name] = { type, model: migrateModel(value, aliases), options, ...(mode && { speed_mode: mode }) }
       await sync(x, s)
       label = en.selectedModel
       x.step = "team"

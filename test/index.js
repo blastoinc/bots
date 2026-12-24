@@ -529,7 +529,8 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   await assert.rejects(api("onboarding", "POST", { action: "sync" }), /provider first/)
   assert.deepEqual(await read(), required)
   assert.equal(required.complete, false)
-  assert.equal(calls.filter(c => c.path !== "/api/config").length, 1)
+  assert.ok(calls.some(c => c.path === "/api/state"))
+  assert.equal(calls.filter(c => !["/api/config", "/api/state", "/api/setup/walkthrough/progress"].includes(c.path)).length, 0)
 })
 
 test("Setup maps multiple providers to Blasto Core options and keeps existing CLI settings", async t => {
@@ -1019,10 +1020,10 @@ test("state exposes Core's live models and providers in both catalog shapes", as
 
   model_catalog = served
   await api()
-  assert.equal(calls.length, 1)
+  assert.equal(calls.filter(c => c.path === "/api/config").length, 1)
   wait(30000)
   assert.deepEqual(await api(), state)
-  assert.equal(calls.length, 2)
+  assert.equal(calls.filter(c => c.path === "/api/config").length, 2)
   assert.equal(writes(), 0)
 })
 
@@ -1098,7 +1099,8 @@ test("tenant workspaces select their own Core user while the owner sends none", 
     await step()
     wait(2500)
     await step()
-    assert.deepEqual([...new Set(calls.map(c => c.path))].sort(),
+    assert.deepEqual([...new Set(calls.map(c => c.path))].filter(path =>
+      path !== "/api/state" && path !== "/api/setup/walkthrough/progress").sort(),
       ["/api/capabilities", "/api/config", "/api/jobs/job", "/api/tasks/submit"])
     return [...new Set(calls.map(c => c.headers["X-Blasto-User-Id"]))]
   }

@@ -158,14 +158,14 @@ function installation(t) {
   let now = Date.now()
   t.mock.method(Date, "now", () => now)
   const db = storage()
-  function reply(fields = {}, status = 200) {
+  function reply(fields = {}, status = 200, ok = status === 200) {
     const body = Buffer.from(JSON.stringify({
       issuedAt: new Date(now), nextCheckInAt: new Date(now + 86400000), expires_at: null,
       access: "active", state: "active", offlineGraceHours: 72, entitlements: { products: ["bots"] },
       ...fields,
     })).toString("base64url")
     const signed = body + "." + signManifest(null, Buffer.from(body), privateKey).toString("base64url")
-    return Response.json({ ok: status === 200, signed }, { status })
+    return Response.json({ ok, signed }, { status })
   }
   const http = t.mock.fn(async () => reply())
   const env = { ...admin, ADMIN: { fetch: http }, BLASTO_LICENSE_KEY: key,
@@ -226,11 +226,17 @@ test("transient check-ins preserve the original approval without sliding grace",
 
 test("authoritative denials clear approval and return the suspension contract", async t => {
   const { db, env, http, advance, reply, request } = installation(t)
-  for (const status of [402, 403, 200]) {
+  for (const denial of [
+    () => reply({ state: "revoked" }, 402),
+    () => new Response(null, { status: 403 }),
+    () => reply({ state: "revoked" }),
+    () => reply({ state: "revoked" }, 200, false),
+    () => reply({ state: "suspended_unpaid" }, 200, false),
+  ]) {
     http.mock.mockImplementation(async () => reply())
     assert.equal(await new Installation(db, env).allowed(), true)
     advance(60000)
-    http.mock.mockImplementation(async () => status === 403 ? new Response(null, { status }) : reply({ state: "revoked" }, status))
+    http.mock.mockImplementation(async () => denial())
     const res = await request()
     assert.equal(res.status, 402)
     assert.equal((await res.json()).code, "LICENSE_SUSPENDED")

@@ -270,11 +270,11 @@ export class Installation {
       }
       response = await (this.env.ADMIN ? this.env.ADMIN.fetch(url, init) : fetch(url, init))
     } catch { /* transport failure */ }
-    const data = await response?.json<{ signed?: string, ok?: boolean }>().catch(() => null)
+    const data = await response?.json<{ signed?: string }>().catch(() => null)
     const token = data?.signed
     const m = typeof token === "string" ? await verifyManifest(token, pub) : null
     const action = decide("license-response", {
-      status: response?.status ?? 0, ok: data?.ok === true, verified: !!m,
+      status: response?.status ?? 0, verified: !!m,
     })
     if (action === "offline") return cached("license-offline")
 

@@ -67,7 +67,7 @@ const rules = {
     [{ ...license, expiry: "invalid" }, { valid: false }], [{ ...license, refused: true }, { status: "invalid", valid: false }]],
   "license-grace": [[{ verified: now, hours: 1, has_expiry: false, expiry: 0, now }, String(now + hour)],
     [{ verified: now - hour, hours: 1, has_expiry: false, expiry: 0, now }, "0"]],
-  "license-response": [[{ status: 200, ok: true, verified: true }, "evaluate"], [{ status: 200, ok: true, verified: false }, "offline"],
+  "license-response": [[{ status: 200, verified: true }, "evaluate"], [{ status: 200, verified: false }, "offline"],
     ...[401, 402, 403].map(status => [{ status }, "deny"]), ...[0, 302, 408, 429, 503].map(status => [{ status }, "offline"])],
   "license-fresh": [[{ same_key: true, same_admin: true, saved_at: now, access: "grace", now }, "deny"],
     [{ same_key: true, same_admin: true, saved_at: now - 59999, access: "active", now }, "allow"],

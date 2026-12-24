@@ -1,0 +1,341 @@
+// Canonical six-app catalog, URL policy and entitlement decisions for the top bar.
+export function switcherId(index: u32): string {
+    if (index === 0) return "command-center";
+    if (index === 1) return "core";
+    if (index === 2) return "vibe";
+    if (index === 3) return "pulse";
+    if (index === 4) return "bots";
+    if (index === 5) return "admin";
+    return "";
+}
+
+export function switcherName(id: string): string {
+    if (id === "command-center") return "Command Center";
+    if (id === "core") return "Blasto Core";
+    if (id === "vibe") return "Blasto Vibe";
+    if (id === "pulse") return "Blasto Pulse";
+    if (id === "bots") return "Blasto Bots";
+    if (id === "admin") return "Blasto Admin";
+    return "";
+}
+
+export function switcherHost(id: string): string {
+    if (id === "command-center") return "command";
+    return id;
+}
+
+export function switcherScheme(id: string): string {
+    if (id === "core" || id === "admin") return "";
+    return "blasto-" + id + "://";
+}
+
+export function alnum(ch: string): boolean {
+    return "abcdefghijklmnopqrstuvwxyz0123456789".includes(ch);
+}
+
+export function hexish(ch: string): boolean {
+    return "abcdef0123456789:.".includes(ch);
+}
+
+export function digits(text: string): boolean {
+    if (text.length === 0) return false;
+    let i: u32 = 0;
+    while (i < text.length) {
+        const ch = text.charAt(i) ?? "";
+        if (!"0123456789".includes(ch)) return false;
+        i = i + 1;
+    }
+    return true;
+}
+
+export function labelOk(label: string): boolean {
+    if (label.length === 0 || label.length > 63) return false;
+    const first = label.charAt(0) ?? "";
+    const last = label.charAt(label.length - 1) ?? "";
+    if (!alnum(first) || !alnum(last)) return false;
+    let i: u32 = 0;
+    while (i < label.length) {
+        const ch = label.charAt(i) ?? "";
+        if (!alnum(ch) && ch !== "-") return false;
+        i = i + 1;
+    }
+    return true;
+}
+
+export function hostOk(host: string): boolean {
+    if (host === "0.0.0.0" || host === "[::]" || host === "undefined" || host === "null") return false;
+    if (host.startsWith("[")) {
+        if (!host.endsWith("]") || host.length < 4) return false;
+        const inner = host.slice(1, i64(host.length) - 1);
+        if (inner.length === 0) return false;
+        let i: u32 = 0;
+        while (i < inner.length) {
+            if (!hexish(inner.charAt(i) ?? "")) return false;
+            i = i + 1;
+        }
+    } else {
+        if (host.length === 0 || host.length > 253) return false;
+        const labels: string[] = host.split(".");
+        for (const label of labels) {
+            if (!labelOk(label)) return false;
+        }
+    }
+    if (host === "example" || host === "invalid" || host.endsWith(".example")
+        || host.endsWith(".example.com") || host.endsWith(".example.net")
+        || host.endsWith(".example.org") || host.endsWith(".invalid")
+        || host === "example.com" || host === "example.net" || host === "example.org") return false;
+    const marks = ["placeholder", "changeme", "replace-me", "your", "yourdomain", "example-host"];
+    for (const mark of marks) {
+        if (host === mark || host.startsWith(mark + ".") || host.startsWith(mark + "-")
+            || host.endsWith("." + mark) || host.endsWith("-" + mark)
+            || host.includes("." + mark + ".") || host.includes("." + mark + "-")
+            || host.includes("-" + mark + ".") || host.includes("-" + mark + "-")) return false;
+    }
+    return true;
+}
+
+export function switcherOrigin(value: string, local: boolean): string {
+    const lower = value.toLowerCase();
+    let scheme = "";
+    let rest = "";
+    if (lower.startsWith("https://")) {
+        scheme = "https";
+        rest = value.slice(8, i64(value.length));
+    } else if (lower.startsWith("http://")) {
+        scheme = "http";
+        rest = value.slice(7, i64(value.length));
+    } else {
+        return "";
+    }
+    if (rest.endsWith("/")) rest = rest.slice(0, i64(rest.length) - 1);
+    if (rest.length === 0 || rest.includes("/") || rest.includes("?") || rest.includes("#")
+        || rest.includes("@") || rest.includes("\\") || rest.includes(" ")) return "";
+    let host = rest;
+    let port = "";
+    if (rest.startsWith("[")) {
+        const close = rest.indexOf("]") ?? 0;
+        if (close === 0) return "";
+        host = rest.slice(0, i64(close) + 1).toLowerCase();
+        const tail = rest.slice(i64(close) + 1, i64(rest.length));
+        if (tail.length > 0) {
+            if (!tail.startsWith(":")) return "";
+            port = tail.slice(1, i64(tail.length));
+        }
+    } else {
+        const colon = rest.indexOf(":") ?? rest.length;
+        host = rest.slice(0, i64(colon)).toLowerCase();
+        if (colon < rest.length) port = rest.slice(i64(colon) + 1, i64(rest.length));
+    }
+    if (port.length > 0) {
+        if (!digits(port)) return "";
+        if (const number = u64(port)) {
+            if (number > 65535) return "";
+            if ((scheme === "https" && number === 443) || (scheme === "http" && number === 80)) port = "";
+        } else {
+            return "";
+        }
+    }
+    if (!hostOk(host)) return "";
+    if (scheme === "http" && !(local && (host === "localhost" || host === "127.0.0.1"))) return "";
+    return scheme + "://" + host + (port.length > 0 ? ":" + port : "");
+}
+
+export function switcherSibling(hostname: string, id: string): string {
+    const name = hostname.toLowerCase();
+    const sub = switcherHost(id);
+    if (sub.length === 0) return "";
+    if (name.endsWith(".dev.blasto.dev") || name === "dev.blasto.dev") return "https://" + sub + ".dev.blasto.dev";
+    if (name.endsWith(".blasto.dev") || name === "blasto.dev") return "https://" + sub + ".blasto.dev";
+    return "";
+}
+
+export function pick(values: string[], index: u32): string {
+    return values[index] ?? "";
+}
+
+export function firstUrl(values: string[]): string {
+    for (const value of values) {
+        if (value.length > 0) return value;
+    }
+    return "";
+}
+
+export interface SwitcherEnv {
+    command_center_public: string;
+    command_center: string;
+    core_public: string;
+    core: string;
+    core_sso: string;
+    vibe_public: string;
+    vibe: string;
+    pulse_public: string;
+    pulse: string;
+    bots_public: string;
+    public_url: string;
+    admin_public: string;
+}
+
+export function configuredAt(env: SwitcherEnv, index: u32): string {
+    if (index === 0) return firstUrl([env.command_center_public, env.command_center]);
+    if (index === 1) return firstUrl([env.core_public, env.core, env.core_sso]);
+    if (index === 2) return firstUrl([env.vibe_public, env.vibe]);
+    if (index === 3) return firstUrl([env.pulse_public, env.pulse]);
+    if (index === 4) return firstUrl([env.bots_public, env.public_url]);
+    if (index === 5) return env.admin_public;
+    return "";
+}
+
+export interface UrlInput {
+    env: SwitcherEnv;
+    has_tenant: boolean;
+    tenant: string[];
+    instance: string[];
+    local: boolean;
+    hostname: string;
+}
+
+export function switcherUrls(raw: string): string {
+    const input: UrlInput = JSON.parse(raw);
+    const signed = input.has_tenant ? input.tenant : input.instance;
+    let json = "{";
+    let i: u32 = 0;
+    let written: u32 = 0;
+    while (i < 6) {
+        const id = switcherId(i);
+        const chosen = firstUrl([pick(signed, i), configuredAt(input.env, i)]);
+        let origin = switcherOrigin(chosen, input.local);
+        if (origin.length === 0) origin = switcherSibling(input.hostname, id);
+        if (origin.length > 0) {
+            if (written > 0) json = json + ",";
+            json = json + JSON.stringify(id) + ":" + JSON.stringify(origin);
+            written = written + 1;
+        }
+        i = i + 1;
+    }
+    return json + "}";
+}
+
+export interface MenuApp {
+    id: string;
+    name: string;
+    icon_key: string;
+    web_url: string;
+}
+
+export interface MenuInput {
+    hostname: string;
+    urls: string[];
+    payload: MenuApp[];
+}
+
+export function switcherMenu(raw: string): string {
+    const input: MenuInput = JSON.parse(raw);
+    let json = "[";
+    let i: u32 = 0;
+    while (i < 6) {
+        const id = switcherId(i);
+        let name = switcherName(id);
+        let icon = id;
+        let web = "";
+        for (const app of input.payload) {
+            if (app.id === id) {
+                if (app.name.length > 0) name = app.name;
+                if (app.icon_key.length > 0) icon = app.icon_key;
+                web = app.web_url;
+            }
+        }
+        if (web.length === 0) web = pick(input.urls, i);
+        if (web.length === 0) web = switcherSibling(input.hostname, id);
+        if (i > 0) json = json + ",";
+        json = json + "{\"id\":" + JSON.stringify(id) + ",\"name\":" + JSON.stringify(name)
+            + ",\"icon_key\":" + JSON.stringify(icon) + ",\"web_url\":" + JSON.stringify(web) + "}";
+        i = i + 1;
+    }
+    return json + "]";
+}
+
+export interface SwitcherUser {
+    core_role: string;
+    role: string;
+    permissions: string[];
+    has_scopes: boolean;
+    scopes: string[];
+}
+
+export interface ApiInput {
+    access: string;
+    state: string;
+    products: string[];
+    has_user: boolean;
+    user: SwitcherUser;
+    env: SwitcherEnv;
+    has_tenant: boolean;
+    tenant: string[];
+    instance: string[];
+    local: boolean;
+    sso: boolean;
+}
+
+export function operator(user: SwitcherUser): boolean {
+    return user.core_role === "owner" || user.role === "admin" || user.role === "operator"
+        || user.permissions.includes("admin:read") || user.permissions.includes("admin:operate")
+        || user.permissions.includes("admin:admin");
+}
+
+export function xor32(a: u64, b: u64): u64 {
+    let result: u64 = 0;
+    let bit: u64 = 1;
+    let i: u64 = 0;
+    while (i < 32) {
+        if (((a / bit) % 2) !== ((b / bit) % 2)) result = result + bit;
+        bit = bit * 2;
+        i = i + 1;
+    }
+    return result;
+}
+
+export function revisionOf(text: string): u64 {
+    let hash: u64 = 2166136261;
+    const data = Bytes.fromString(text);
+    let i: u32 = 0;
+    while (i < data.length) {
+        hash = xor32(hash, u64(data[i]));
+        hash = (hash * 16777619) % 4294967296;
+        i = i + 1;
+    }
+    return hash;
+}
+
+export function switcherApi(raw: string): string {
+    const input: ApiInput = JSON.parse(raw);
+    const signed = input.has_tenant ? input.tenant : input.instance;
+    const live = input.access === "active" && (input.state === "active" || input.state === "grace");
+    let apps = "";
+    let count: u32 = 0;
+    let i: u32 = 0;
+    while (i < 6) {
+        const id = switcherId(i);
+        let allowed = live;
+        if (allowed && id === "admin") allowed = input.has_user && operator(input.user);
+        if (allowed && id !== "admin") {
+            allowed = input.products.includes("*") || input.products.includes(id);
+            if (allowed && input.has_user && input.user.has_scopes
+                && !input.user.scopes.includes("*") && !input.user.scopes.includes(id)) allowed = false;
+        }
+        const origin = switcherOrigin(firstUrl([pick(signed, i), configuredAt(input.env, i)]), input.local);
+        if (allowed && origin.length > 0) {
+            if (count > 0) apps = apps + ",";
+            const scheme = switcherScheme(id);
+            apps = apps + "{\"id\":" + JSON.stringify(id) + ",\"name\":" + JSON.stringify(switcherName(id))
+                + ",\"icon_key\":" + JSON.stringify(id) + ",\"web_url\":" + JSON.stringify(origin)
+                + ",\"uri_scheme\":" + (scheme.length > 0 ? JSON.stringify(scheme) : "null")
+                + ",\"sso_handoff\":" + (input.sso ? "true" : "false") + "}";
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    const entitled = "[" + apps + "]";
+    const revision = revisionOf("{\"current_app\":\"bots\",\"entitled_apps\":" + entitled + "}");
+    return "{\"api_version\":\"1\",\"switcher\":{\"current_app\":\"bots\",\"revision\":" + revision.toString()
+        + ",\"entitled_apps\":" + entitled + "}}";
+}

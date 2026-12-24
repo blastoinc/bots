@@ -14,7 +14,7 @@ const apps = ["core", "vibe", "bots"].map(id => ({ id, icon_key: id, web_url: "h
 const tick = () => new Promise(resolve => setImmediate(resolve))
 async function setup(t, { count = 3, lang = "en", url = "https://bots.test/", urls = {} } = {}) {
   const catalog = JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales", lang + ".json"), "utf8"))
-  const { window } = new JSDOM('<html lang="' + lang + '"><body>' + switcherHeader(lang, urls) + '<button id="other">?</button>',
+  const { window } = new JSDOM('<html lang="' + lang + '"><body>' + switcherHeader(lang, urls, new URL(url).hostname) + '<button id="other">?</button>',
     { url, runScripts: "outside-only", pretendToBeVisual: true })
   t.after(() => window.close())
   const { document } = window
@@ -113,7 +113,7 @@ test("language change recreates the quick-jump dialog with the active labels", a
     es: JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/es.json"), "utf8")),
   }
   let lang = "en"
-  const { window } = new JSDOM('<html lang="en"><body>' + switcherHeader("en") + "</body>",
+  const { window } = new JSDOM('<html lang="en"><body>' + switcherHeader("en", {}, "bots.test") + "</body>",
     { url: "https://bots.test/", runScripts: "outside-only", pretendToBeVisual: true })
   t.after(() => window.close())
   const { document } = window

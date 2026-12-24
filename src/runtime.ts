@@ -44,7 +44,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       } catch { /* invalid configuration */ }
       const headers = { "Cache-Control": "no-store" }
       if (route === "home")
-        return new Response(billingLocked(lang, renewUrl, configuredSwitcherUrls(env)), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
+        return new Response(billingLocked(lang, renewUrl, configuredSwitcherUrls(env, undefined, url.hostname), url.hostname), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
       return Response.json({ ok: false, status: "suspended_unpaid", code: "LICENSE_SUSPENDED",
         error: translator(lang)("billingLocked"), renewUrl }, { status: 402, headers })
     }

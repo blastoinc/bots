@@ -1,14 +1,6 @@
 import { catalogs } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
-
-const apps = [
-  ["command-center", "Command Center"],
-  ["core", "Blasto Core"],
-  ["vibe", "Blasto Vibe"],
-  ["pulse", "Blasto Pulse"],
-  ["bots", "Blasto Bots"],
-  ["admin", "Blasto Admin"],
-] as const
+import { switcherMenu } from "./app-switcher.ts"
 
 export const switcherStyle = String.raw`
 :root{--blasto-topbar-h:56px}
@@ -67,9 +59,10 @@ export const switcherStyle = String.raw`
 
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 
-export function switcherHeader(lang: Language = "en", urls: Record<string, string> = {}) {
+export function switcherHeader(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
   const t = catalogs[lang]
-  return `<div id="appSwitch"><button type="button" class="appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}"><img src="/repo-icons/bots.svg" alt="" aria-hidden="true"><span>Blasto Bots</span><span class="appChevron" aria-hidden="true">▾</span></button><div id="appMenu" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherUrls">${JSON.stringify(urls).replaceAll("<", "\\u003c")}</script>`
+  const apps = switcherMenu(hostname, urls)
+  return `<div id="appSwitch"><button type="button" class="appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}"><img src="/repo-icons/bots.svg" alt="" aria-hidden="true"><span>Blasto Bots</span><span class="appChevron" aria-hidden="true">▾</span></button><div id="appMenu" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script>`
 }
 
 export function switcherScript(lang: Language = "en") {
@@ -87,31 +80,21 @@ const appSwitch=(()=>{
     switcher_loading: copy.switcher_loading,
     switcher_error: copy.switcher_error,
   })}
-  const names=${JSON.stringify(Object.fromEntries(apps))}
-  const order=${JSON.stringify(apps.map(([id]) => id))}
-  const hosts={"command-center":"command",core:"core",vibe:"vibe",pulse:"pulse",bots:"bots",admin:"admin"}
   const host=document.getElementById('appSwitch')
   const doc=host.ownerDocument
   const $=(typeof window.$==='function'?window.$:id=>doc.getElementById(id))
   const text=key=>(typeof t==='function'?t(key):catalog[key])||catalog[key]||key
   const escape=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
   let cache,scope,language,controller,last=0,request=0
-  function configured(){
-    try{return JSON.parse(doc.getElementById('blastoSwitcherUrls')?.textContent||'{}')}catch{return {}}
-  }
-  function sibling(id){
-    const name=location.hostname||''
-    const sub=hosts[id]
-    if(/\.dev\.blasto\.dev$/i.test(name)||name==='dev.blasto.dev')return 'https://'+sub+'.dev.blasto.dev'
-    if(/\.blasto\.dev$/i.test(name)||name==='blasto.dev')return 'https://'+sub+'.blasto.dev'
+  function embedded(){
+    try{return JSON.parse(doc.getElementById('blastoSwitcherApps')?.textContent||'[]')}catch{return []}
   }
   function apps(){
-    const urls=configured()
     const payload=Object.fromEntries((cache?.entitled_apps||[]).map(app=>[app.id,app]))
-    return order.map(id=>{
-      const item=payload[id]
-      return {id,name:item?.name||names[id],icon_key:item?.icon_key||id,
-        web_url:item?.web_url||urls[id]||sibling(id)||''}
+    return embedded().map(app=>{
+      const item=payload[app.id]
+      return {id:app.id,name:item?.name||app.name,icon_key:item?.icon_key||app.icon_key,
+        web_url:item?.web_url||app.web_url||''}
     })
   }
   function render(){

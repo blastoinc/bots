@@ -24,7 +24,7 @@ function switcher(lang: Language = "en") {
 const accept = Object.values(ATTACHMENT_POLICY.categories).flatMap(c => c.types.flatMap(x => x.extensions))
   .filter((x, i, all) => x.lastIndexOf(".") === 0 && all.indexOf(x) === i).join(",")
 
-export function html(lang: Language = "en", urls: Record<string, string> = {}) {
+export function html(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
   return String.raw`<!doctype html>
 <html lang="${lang}" dir="ltr">
@@ -167,7 +167,7 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
 ${switcherStyle}
 </style></head>
 ${pageBody}
-<header class="blasto-topbar">${switcherHeader(lang, urls)}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
+<header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
 <button type="button" class="icon-btn" id="account" aria-controls="navSheet" aria-label="${t("account")}"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="8" r="4"/><path d="M3.5 19a7.5 7.5 0 0 1 15 0"/></svg></button>
 <button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
 <nav class="blasto-topbar-nav"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div></div></nav>
@@ -2027,8 +2027,8 @@ ${switcherStyle}
 ${authErrorCss}
 </style></head>
 ${pageBody}`
-const authBar = (lang: Language, urls: Record<string, string> = {}) =>
-  `<header class="blasto-topbar">${switcherHeader(lang, urls)}<div class="blasto-topbar-nav">${switcher(lang)}<div data-blasto-theme-control></div></div></header>`
+const authBar = (lang: Language, urls: Record<string, string> = {}, hostname = "") =>
+  `<header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<div class="blasto-topbar-nav">${switcher(lang)}<div data-blasto-theme-control></div></div></header>`
 const authErrorBanner = (message = "") => {
   const text = message.trim()
   return `<div id="auth-error" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"${text ? "" : " hidden"}>
@@ -2039,12 +2039,12 @@ const authErrorBanner = (message = "") => {
 const authErrorReveal = `const banner=document.getElementById('auth-error')
 if(banner&&!banner.hidden){banner.scrollIntoView({block:'center'});banner.focus()}`
 
-export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "", urls: Record<string, string> = {}) {
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "", urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
   const widget = (action: string) => turnstileWidget(siteKey, action)
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
-${authBar(lang, urls)}
+${authBar(lang, urls, hostname)}
 <main class="auth-card">
 <h1>Blasto Bots</h1>
 <h2>${setup?t('createOwner'):t('login')}</h2>
@@ -2143,11 +2143,11 @@ submit(document.getElementById('login'),'/api/${setup ? "setup" : "login"}',${JS
 }
 
 /** Sign-in through Blasto Core. message explains a refusal and leave is where to switch accounts. */
-export function ssoPage(lang: Language, message = "", leave = "", urls: Record<string, string> = {}) {
+export function ssoPage(lang: Language, message = "", leave = "", urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
   return `<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
-${authBar(lang, urls)}
+${authBar(lang, urls, hostname)}
 <main class="auth-card">
 <h1>Blasto Bots</h1>
 <h2>${t("login")}</h2>
@@ -2173,11 +2173,11 @@ ${authErrorReveal}
 </script></html>`
 }
 
-export function billingLocked(lang: Language, renewUrl: string, urls: Record<string, string> = {}) {
+export function billingLocked(lang: Language, renewUrl: string, urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
   return `<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
-${authBar(lang, urls)}
+${authBar(lang, urls, hostname)}
 <main class="auth-card">Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
 <a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main>
 ${kitScript}

@@ -339,8 +339,15 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
       const code = searchParams.get("code")
       const state = read(stateName)
       if (!state || state !== searchParams.get("state") || !code ||
-          !await githubUser(github, code, callback, http).catch(() => false))
-        return new Response(t("denied"), { status: 403, headers })
+          !await githubUser(github, code, callback, http).catch(() => false)) {
+        const language = requestLanguage(req, db, true)
+        const siteKey = turnstileSiteKey(env)
+        headers.set("Content-Language", language)
+        headers.set("Content-Type", "text/html; charset=utf-8")
+        headers.set("X-Frame-Options", "DENY")
+        if (siteKey) headers.set("Content-Security-Policy", turnstileCsp)
+        return new Response(loginPage(false, true, language, siteKey, translator(language)("denied")), { status: 403, headers })
+      }
       headers.append("Set-Cookie", await session(owner))
       headers.set("Location", "/")
       return new Response(null, { status: 302, headers })

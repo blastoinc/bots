@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 9,
+  "revision": 10,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "typescript",
@@ -196,6 +196,11 @@
     {
       "id": "learned-context-controls",
       "rule": "Users can view, edit, sync, pin and forget system learned context.",
+      "severity": "must"
+    },
+    {
+      "id": "visible-login-errors",
+      "rule": "Failed password, setup, recovery, Turnstile, GitHub OAuth and Blasto Core SSO sign-in attempts show a high-contrast red alert banner on the login card with role alert and aria-live assertive. The banner uses a bold icon and large bold text, and it scrolls into view when needed. Messages stay localized and helpful, and they never include secrets or internal error details.",
       "severity": "must"
     },
     {

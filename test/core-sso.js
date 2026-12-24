@@ -161,7 +161,10 @@ test("callback rejects wrong state, refusals, bad ID tokens and accounts without
   const refused = await c.callback({ error: "access_denied", state: query.get("state") })
   assert.equal(refused.status, 403)
   assert.match(refused.headers.get("content-type"), /text\/html/)
-  assert.ok((await refused.text()).includes(en.ssoDenied))
+  const refusedHtml = await refused.text()
+  assert.ok(refusedHtml.includes(en.ssoDenied))
+  assert.match(refusedHtml, /id="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/)
+  assert.doesNotMatch(refusedHtml, /id="auth-error"[^>]*\shidden/)
 
   for (const claims of [{ nonce: "other" }, { aud: "vibe" }, { iss: "https://other.test" }, { exp: seconds() - 60 }]) {
     c.core.idToken = claims
@@ -334,6 +337,7 @@ test("the sign-in page is localized and standalone installations are unchanged",
   const c = client()
   const page = await (await c.send("/", { headers: { "Accept-Language": "es" } })).text()
   assert.ok(page.includes(es.ssoSignIn) && page.includes('href="/api/auth/sso/login"'))
+  assert.match(page, /id="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/)
   assert.doesNotMatch(page, /type="password"/)
   for (const lang of ["en", "es"]) new Function(ssoPage(lang).match(/<script>([\s\S]+)<\/script>/)[1])
 

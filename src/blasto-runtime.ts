@@ -1,9 +1,33 @@
 import program from "./blasto-program.ts";
 
+// A Wasm trap, instantiation failure or nonzero exit is a server fault.
+export class BlastoRuntimeError extends Error {
+  readonly op: string;
+  constructor(op: string, cause: unknown) {
+    super("Blasto runtime failed for operation " + op, { cause });
+    this.name = "BlastoRuntimeError";
+    this.op = op;
+  }
+}
+
+export function blastoFailure(op: string) {
+  console.error(JSON.stringify({ event: "blasto_runtime_failure", op }));
+  return Response.json({ ok: false, error: "blasto_unavailable" },
+    { status: 503, headers: { "Cache-Control": "no-store" } });
+}
+
 // Implement the WASI Preview 1 imports used by generated programs. Give each
 // invocation fresh memory, argv and stdout. Never compile code from a request.
 export function invoke(op: string, input = "") {
   if (input.includes("\0")) throw new Error("Invalid WASI argument");
+  try {
+    return run(op, input);
+  } catch (error) {
+    throw new BlastoRuntimeError(op, error);
+  }
+}
+
+function run(op: string, input: string): string {
   const values = [op, input];
   const maxBytes = 65536;
   const encoder = new TextEncoder();

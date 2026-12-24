@@ -1,4 +1,4 @@
-import { invoke } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
 import { appSwitcher, switcherIcon } from "./app-switcher.ts"
@@ -51,8 +51,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       response.headers.set("X-Blasto-Switcher-Revision", String(appSwitcher(manifest, env, identity.user).switcher.revision))
     return response
   }
-  return {
-    async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {
+  async function respond(req: Request, defer?: (task: Promise<unknown>) => void) {
       const url = new URL(req.url)
       if (env.BLASTO_LOCAL_MODE !== "true" || !loopback(url)) return handle(req, defer)
       const origin = req.headers.get("Origin")
@@ -78,6 +77,16 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       if (res.headers.get("Content-Type")?.includes("text/html"))
         return new Response((await res.text()).replaceAll("Max-Age=31536000; Secure", "Max-Age=31536000"), res)
       return res
+  }
+  return {
+    async fetch(req: Request, defer?: (task: Promise<unknown>) => void) {
+      try {
+        return await respond(req, defer)
+      } catch (e) {
+        // Routing runs in Blasto before the app; a Wasm failure is a 503, not a 400.
+        if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
+        throw e
+      }
     },
     async alarm() {
       // Install the next idle check first. App may replace it with an earlier job.

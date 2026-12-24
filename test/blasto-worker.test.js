@@ -63,3 +63,36 @@ test("release budget arithmetic matches small, typical and large catalog windows
     })
   }
 })
+
+test("Wasm runtime failures return 503 instead of 400", async t => {
+  const { BlastoRuntimeError } = await import("../src/blasto-runtime.ts")
+  const db = { get() {}, list: () => [] }
+  const schedule = async () => {}
+  const app = new App(db, {}, schedule)
+  const service = runtime(app, db, {}, schedule)
+  const request = path => new Request("https://bots.test" + path)
+  assert.equal((await app.fetch(request("/api/healthier"))).status, 404)
+  const original = WebAssembly.Instance
+  const errors = []
+  t.mock.method(console, "error", message => { errors.push(String(message)) })
+  t.after(() => { WebAssembly.Instance = original })
+  WebAssembly.Instance = new Proxy(original, {
+    construct() { throw new WebAssembly.RuntimeError("simulated trap") },
+  })
+  assert.throws(() => invoke("workspace", "/api/health"), error => error instanceof BlastoRuntimeError && error.op === "workspace")
+  // App.fetch route classification (invoke "workspace") sits outside its inner handlers.
+  const workspace = await app.fetch(request("/api/health"))
+  assert.equal(workspace.status, 503)
+  assert.deepEqual(await workspace.json(), { ok: false, error: "blasto_unavailable" })
+  assert.equal(workspace.headers.get("cache-control"), "no-store")
+  // The shared runtime classifies the request (invoke "request") before the app.
+  const shared = await service.fetch(request("/api/health"))
+  assert.equal(shared.status, 503)
+  assert.equal((await service.fetch(request("/healthz"))).status, 503)
+  assert.ok(errors.length >= 3 && errors.every(message => message.includes("blasto_runtime_failure")))
+  assert.ok(errors.every(message => !message.includes("/api/health")))
+  WebAssembly.Instance = original
+  // A failing command does not poison later calls, and client errors stay 400.
+  assert.equal((await service.fetch(request("/healthz"))).status, 200)
+  assert.equal((await app.fetch(new Request("https://bots.test/api/settings", { method: "PUT", body: "{" }))).status, 400)
+})

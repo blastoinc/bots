@@ -1,4 +1,4 @@
-import { invoke } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
 import { actionContext, discover, invokeConnector, previewJob, redactJob, safetyFailure, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
@@ -222,6 +222,7 @@ export class App {
         this.active--
       }
     } catch (e) {
+      if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       return json({ error: errorText(e) }, { status: 400 })
     }
   }
@@ -896,6 +897,7 @@ class Workspace {
     } catch (e) {
       const failure = trustFailure(e)
       if (failure) return trustResponse(failure, requestLanguage(req, this.db), s.core_token, true)
+      if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       const { status, code } = e instanceof ApiError ? e : { status: 400, code: "invalid_request" }
       const error = { code, message: errorText(e, s.core_token) }
       return json({ ok: false, api_version: API_VERSION, error }, { status })
@@ -1530,6 +1532,7 @@ class Workspace {
     } catch (e) {
       const failure = trustFailure(e)
       if (failure) return trustResponse(failure, lang, this.settings(this.savedTeam()?.settings).core_token)
+      if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       return json({ ok: false, api_version: API_VERSION, error: localize(errorText(e), lang) }, { status: 400 })
     }
   }

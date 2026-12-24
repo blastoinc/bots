@@ -10,13 +10,6 @@ Collaboration rules (details in `AGENTS.md`): users are tenant-isolated by defau
 
 Follow [spec/schedules.blasto.json](spec/schedules.blasto.json). Blasto Core owns scheduling and dispatch. Use the authenticated workspace identity, verify schedule ownership and job provenance, and deduplicate chat delivery by run ID.
 
-## Appearance and action feedback
-
-- `vendor/blasto-ui` is a verbatim copy of `blastoinc/branding` `ui/`. Never edit it here. After an update, run `node scripts/vendor-blasto-ui.mjs`.
-- Start every page with `pageHead` and `pageBody` from `src/shell_ui.ts` so the theme is set before the first paint. Use kit tokens, never fixed colors, in new styles.
-- Start every server action in the web client with `run`, `onAction` or `onSubmit`. Pass `once` when the task dispatches work, and return `CANCELLED` when the person backs out.
-- Check layouts at 320px. Rows wrap, inputs stay at 16px on phones, and `pre` or table content scrolls inside its own box.
-
 ## Internationalization
 
 - Follow `spec/i18n.blastospec` on every PR. Put all user-facing copy in both `src/i18n/locales/en.json` and `es.json`. Keep keys and placeholders identical and translations nonempty.
@@ -68,3 +61,6 @@ Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Bla
 ## Core safety
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
+
+## Language Requirement (Blasto Only)
+All Cloudflare Worker application logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress Worker business logic back into TypeScript or JavaScript; keep TypeScript/JavaScript strictly limited to the minimal Cloudflare Worker / WASI runtime bridge and build/test tooling.

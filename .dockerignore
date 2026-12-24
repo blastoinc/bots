@@ -4,3 +4,5 @@
 !package.json
 !package-lock.json
 **/*.map
+!generated/blasto/program.wasm
+!scripts/blasto-docker.mjs

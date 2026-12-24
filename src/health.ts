@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts"
 import { discover, previewRoute, trustFailure, type ActionContext } from "./trust.ts"
 import { callCore, type Settings } from "./core-connection.ts"
 import { backends, type StorageConfig } from "./storage.ts"
@@ -54,7 +55,7 @@ export function normalizeFleet(value: unknown): Fleet {
   }) : []
   const result = summary(fleet)
   if (!fleet.status && workers.length)
-    result.status = statuses.find(s => workers.some(w => w.status === s && s !== "healthy")) ?? "healthy"
+    result.status = invoke("fleet", JSON.stringify([...new Set(workers.map(w => w.status))])) as Status
   return { ...result, workers }
 }
 

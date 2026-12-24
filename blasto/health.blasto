@@ -1,0 +1,9 @@
+// Preserve Core's fallback priority when it omits the fleet status.
+export function fleetStatus(states: string[]): string {
+    if (states.includes("degraded")) return "degraded";
+    if (states.includes("unhealthy")) return "unhealthy";
+    if (states.includes("offline")) return "offline";
+    if (states.includes("recovering")) return "recovering";
+    if (states.includes("healthy")) return "healthy";
+    return "offline";
+}

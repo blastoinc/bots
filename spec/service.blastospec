@@ -3,9 +3,11 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 14,
+  "revision": 15,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
+    "blasto",
+    "wasm32-wasip1",
     "typescript",
     "cloudflare-worker",
     "node"
@@ -33,6 +35,8 @@
   },
   "architecture": {
     "boundaries": [
+      "Worker and Node use the same compiled Blasto module for request and workspace routing, fleet status fallback and context budgets. Each WASI Preview 1 invocation has isolated memory, arguments and output. TypeScript owns authorization, bindings and I/O.",
+      "spec/optional-endpoints.blastospec lists optional Blasto Core calls by interface. Older Core versions may omit them. Use the fallback behavior of the matching consumes entry.",
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
       "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",
       "Blasto Vibe owns chat and code workspaces and source control; Bots reaches them only through the declared vibe.* interfaces.",
@@ -2889,18 +2893,6 @@
           ]
         }
       ],
-      "optional_endpoints": [
-        {"method": "GET", "path": "/api/ai/models"},
-        {"method": "GET", "path": "/api/config"},
-        {"method": "GET", "path": "/api/ai/keys/user/{provider}"},
-        {"method": "PUT", "path": "/api/ai/keys/user/{provider}"},
-        {"method": "DELETE", "path": "/api/ai/keys/user/{provider}"},
-        {"method": "GET", "path": "/api/ai/keys/global/{provider}"},
-        {"method": "PUT", "path": "/api/ai/keys/global/{provider}"},
-        {"method": "DELETE", "path": "/api/ai/keys/global/{provider}"},
-        {"method": "GET", "path": "/api/profile/theme"},
-        {"method": "PUT", "path": "/api/profile/theme"}
-      ],
       "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
@@ -3115,16 +3107,6 @@
         {
           "method": "GET",
           "path": "/api/onboarding/status"
-        }
-      ],
-      "optional_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/state"
-        },
-        {
-          "method": "POST",
-          "path": "/api/setup/walkthrough/progress"
         }
       ],
       "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable. If Core walkthrough progress is missing or fails, skip the client acknowledgment and keep startup and login working."

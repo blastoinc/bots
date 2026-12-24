@@ -1,15 +1,15 @@
+import { decide, rule } from "./blasto-runtime.ts"
 import { signup, type SignupConfig } from "./signup.ts"
 import { requestLanguage, type Language } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
 import { api_version } from "./system-context.ts"
 import {
-  canWrite, handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
-  sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, validateSession, type CoreUser, type SsoConfig,
+  handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
+  sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, userAccess, validateSession, type CoreUser, type SsoConfig,
 } from "./core-sso.ts"
 import { principal } from "./sharing.ts"
 import { aiKeyRoute, aiKeySessions } from "./ai-keys.ts"
 import { address, send, type EmailConfig } from "./email.ts"
-import { themePath } from "./theme.ts"
 import { configuredSwitcherUrls } from "./app-switcher.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
@@ -87,28 +87,25 @@ async function issue(db: SyncKvStorage, env: EmailConfig, owner: Owner, purpose:
     "Select " + action + " in Blasto Bots and paste this single-use code within 30 minutes: " + token)
 }
 
+// Five attempts in 15 minutes.
+const attempts = (db: SyncKvStorage, key: string) =>
+  rule<{ blocked: boolean, recent: number[] }>("attempts", [Date.now(), ...(db.get<number[]>(key) ?? []).slice(-1000)])
+
 function limited(db: SyncKvStorage, key: string) {
-  const now = Date.now()
-  const recent = (db.get<number[]>(key) ?? []).filter(time => time > now - 15 * 60_000)
-  if (recent.length >= 5) return true
-  db.put(key, [...recent, now])
-  return false
+  const { blocked, recent } = attempts(db, key)
+  if (!blocked) db.put(key, [...recent, Date.now()])
+  return blocked
 }
 
-function loginKey(req: Request) {
-  return "loginAttempts:" + clientIp(req)
-}
-
-function loginBlocked(db: SyncKvStorage, req: Request) {
-  const now = Date.now()
-  return (db.get<number[]>(loginKey(req)) ?? []).filter(time => time > now - 15 * 60_000).length >= 5
-}
-
+const loginKey = (req: Request) => "loginAttempts:" + clientIp(req)
+const loginBlocked = (db: SyncKvStorage, req: Request) => attempts(db, loginKey(req)).blocked
 function recordLoginFailure(db: SyncKvStorage, req: Request) {
-  const now = Date.now()
   const key = loginKey(req)
-  db.put(key, [...(db.get<number[]>(key) ?? []).filter(time => time > now - 15 * 60_000), now])
+  db.put(key, [...attempts(db, key).recent, Date.now()])
 }
+
+// Path prefixes are enough to classify a request. Longer paths never match a full route.
+const gatePath = (path: string) => decide("gate-path", [path.slice(0, 64)])
 
 async function confirm(t: ReturnType<typeof translator>, db: SyncKvStorage, env: EmailConfig, purpose: Purpose, d: Record<string, unknown>) {
   const hash = await digest(text(d.token))
@@ -198,7 +195,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
       throw error
     }
   }
-  if (post && /^\/api\/(setup|auth\/(forgot-password|reset-password|verify-email\/\w+))$/.test(path))
+  if (post && gatePath(path) === "managed")
     return fail(t("ssoManaged"), 409)
 
   const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
@@ -231,14 +228,13 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   }
   if (installation_owner || !session)
     return targetsAnotherAccount(req, path, db) ? denied("forbidden", 403) : undefined
-  const personalKey = (method === "PUT" || method === "DELETE") && path.match(aiKeyRoute)?.[1] === "user"
-  if (!["GET", "HEAD"].includes(method) && path !== "/api/help/ask" && path !== themePath && !personalKey && !canWrite(session))
+  const { write, admin } = userAccess(session)
+  if (decide("sso-permit", { method, path: path.slice(0, 64), personal_key: path.match(aiKeyRoute)?.[1] === "user", write }) !== "yes")
     return denied("forbidden", 403, "ssoReadOnly")
   // Everyone else works in their own tenant, whatever user ID the client sent. Core IDs never contain a plus sign.
   const headers = new Headers(req.headers)
   headers.set("X-Blasto-User-Id", (session.sub === principal(db) ? "core+" : "") + session.sub)
   const admitted = new Request(req, { headers })
-  const admin = session.core_role === "admin" || session.role === "admin" || session.permissions.includes("bots:admin")
   aiKeySessions.set(admitted, admin ? "admin" : "user")
   return admitted
 }
@@ -258,7 +254,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   const t = translator(lang)
   const method = req.method
   const denied: Denied = (code, status, message = code) =>
-    /^\/api\/(context\/system|worksheets)(\/|$)/.test(path)
+    gatePath(path) === "structured"
       ? Response.json({ ok: false, api_version, error: { code, message: t(message) } }, { status, headers: noStore })
       : fail(t(message), status)
   const get = method === "GET"

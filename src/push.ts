@@ -1,3 +1,4 @@
+import { decide } from "./blasto-runtime.ts"
 import type { Message } from "./team.ts"
 
 export type Subscription =
@@ -32,19 +33,17 @@ export function httpsUrl(value: string) {
 export function subscription(d: Record<string, any>): Subscription {
   // Browsers serialize PushSubscription without a kind.
   const kind: unknown = d.kind ?? (d.endpoint && d.keys ? "web" : undefined)
-  if (kind === "web") {
-    const endpoint = text(d.endpoint, "endpoint")
-    requireValue(httpsUrl(endpoint), "Push endpoint must use https")
-    return { kind, endpoint, keys: { p256dh: text(d.keys?.p256dh, "p256dh key"), auth: text(d.keys?.auth, "auth key") } }
-  }
-  requireValue(kind === "apns" || kind === "fcm", "Push kind must be web, apns or fcm")
-  requireValue([undefined, "ios", "android"].includes(d.platform), "Invalid platform")
-  return {
-    kind,
-    token: text(d.token, "token"),
-    platform: d.platform,
-    device_id: d.device_id === undefined ? undefined : text(d.device_id, "device_id"),
-  }
+  const present = (value: unknown) => typeof value === "string" && !!value.trim()
+  const error = decide("push-subscription", {
+    kind: typeof kind === "string" ? kind : "", endpoint: present(d.endpoint), https: present(d.endpoint) && httpsUrl(d.endpoint.trim()),
+    p256dh: present(d.keys?.p256dh), auth: present(d.keys?.auth), token: present(d.token),
+    platform: d.platform === undefined ? "" : typeof d.platform === "string" && d.platform ? d.platform : "invalid",
+    device: d.device_id === undefined || present(d.device_id),
+  })
+  if (error) throw Error(error)
+  if (kind === "web")
+    return { kind, endpoint: d.endpoint.trim(), keys: { p256dh: d.keys.p256dh.trim(), auth: d.keys.auth.trim() } }
+  return { kind: kind as "apns" | "fcm", token: d.token.trim(), platform: d.platform, device_id: d.device_id?.trim() }
 }
 
 export function sameTarget(a: Subscription, b: Subscription) {

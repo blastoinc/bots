@@ -1,4 +1,5 @@
 // Optional sign-in through Blasto Core. Active only when CORE_SSO_URL is set.
+import { BlastoRuntimeError, decide, rule } from "./blasto-runtime.ts"
 import { cookie, digest, equal, noStore, random } from "./auth.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
@@ -39,7 +40,6 @@ export const sessionPrefix = "sso_session:"
 const revokedPrefix = "revoked_sid:"
 const logoutEvent = "http://schemas.openid.net/event/backchannel-logout"
 const lifetime = 30 * 86400
-const recheckAfter = 15000
 
 const text = (value: unknown) => typeof value === "string" && value && value.length <= 256 ? value : null
 const clientId = (env: SsoConfig) => env.CORE_SSO_CLIENT_ID || "bots"
@@ -100,10 +100,13 @@ async function verifyToken(env: SsoConfig, http: typeof fetch, value: unknown, t
     const parts = String(value).split(".")
     const header: Data = parse(parts[0]), claims: Data = parse(parts[1])
     const now = Date.now() / 1000
-    if (parts.length !== 3 || header.alg !== "RS256" || header.typ !== typ || "crit" in header
-      || claims.iss !== coreUrl(env) || ![claims.aud].flat().includes(clientId(env))
-      || typeof claims.exp !== "number" || claims.exp <= now - 30
-      || typeof claims.iat !== "number" || claims.iat > now + 30) throw invalid()
+    const known = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
+    if (decide("sso-claims", {
+      parts: parts.length, algorithm: String(header.alg), type_ok: header.typ === typ, critical: "crit" in header,
+      issuer_ok: claims.iss === coreUrl(env), audience_ok: [claims.aud].flat().includes(clientId(env)),
+      has_expiry: known(claims.exp), expiry: known(claims.exp) ? claims.exp : 0,
+      has_issued: known(claims.iat), issued: known(claims.iat) ? claims.iat : 0, now,
+    }) !== "yes") throw invalid()
     const jwk = await signingKey(env, http, header.kid)
     if (!jwk) throw invalid()
     const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }
@@ -112,7 +115,7 @@ async function verifyToken(env: SsoConfig, http: typeof fetch, value: unknown, t
       throw invalid()
     return claims
   } catch (error) {
-    throw error instanceof SsoError ? error : invalid()
+    throw error instanceof SsoError || error instanceof BlastoRuntimeError ? error : invalid()
   }
 }
 
@@ -132,10 +135,12 @@ async function introspect(env: SsoConfig, http: typeof fetch, token: string) {
   }
   return { user, sid: text(data.sid), exp: typeof data.exp === "number" ? data.exp * 1000 : 0 }
 }
-const allowed = ({ core_role, role, permissions }: CoreUser) =>
-  core_role === "owner" || (!!role && role !== "none") || permissions.some(p => p.startsWith("bots:"))
-export const canWrite = ({ core_role, permissions }: CoreUser) =>
-  core_role === "owner" || permissions.some(p => ["bots:chat", "bots:manage", "bots:admin"].includes(p))
+interface UserAccess { allowed: boolean, write: boolean, admin: boolean }
+export const userAccess = ({ core_role, role, permissions }: CoreUser): UserAccess => rule("sso-access", {
+  core_role: core_role ?? "", role: role ?? "", permissions: permissions.filter(p => p.startsWith("bots:")).slice(0, 1000),
+})
+const allowed = (user: CoreUser) => userAccess(user).allowed
+export const canWrite = (user: CoreUser) => userAccess(user).write
 export const publicUser = ({ sub, username, email, role, permissions }: CoreUser) =>
   ({ sub, username, email, role, permissions })
 
@@ -160,12 +165,8 @@ function endSessions(db: SyncKvStorage, sid: string) {
 async function exchange(env: SsoConfig, http: typeof fetch, fields: Record<string, string>, refused: Key) {
   const { ok, status, data } = await call(env, http, "/token", fields)
   if (ok) return data
-  if (status === 429) throw new SsoError("retryLater", 429)
-  if (data.error === "mfa_required") throw new SsoError("ssoMfa", 403)
-  if (status === 403 || data.error === "access_denied") throw new SsoError("ssoDenied", 403)
-  if (status >= 500 || ["invalid_client", "unauthorized_client", "unsupported_grant_type"].includes(String(data.error)))
-    throw new SsoError("ssoUnavailable", 503)
-  throw new SsoError(refused, 401)
+  const refusal = rule<{ key: Key, status: number }>("sso-refusal", { status, error: String(data.error ?? ""), refused })
+  throw new SsoError(refusal.key, refusal.status)
 }
 /** Starts a local session tied to the Core session behind these tokens. */
 async function signIn(tokens: Data, db: SyncKvStorage, env: SsoConfig, http: typeof fetch, nonce?: string) {
@@ -262,8 +263,11 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
     return save(db, token, found.sid, found.user, found.exp)
   }
   const end = () => { db.delete(key); return null }
-  if (session.until <= Date.now() || revoked(db, session.core_sid)) return end()
-  if (Date.now() - session.checked_at < recheckAfter) return session
+  const state = decide("sso-session", {
+    until: session.until, checked_at: session.checked_at, revoked: revoked(db, session.core_sid), now: Date.now(),
+  })
+  if (state === "end") return end()
+  if (state === "fresh") return session
   // An outage throws and keeps the session, so nobody gets in and nobody is signed out.
   const found = await introspect(env, http, session.core_sid)
   // Another request may have signed out in the meantime.

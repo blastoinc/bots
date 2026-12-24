@@ -1,3 +1,4 @@
+import { decide } from "./blasto-runtime.ts"
 import { learn, object, requireValid } from "./system-context.ts"
 
 interface Fields {
@@ -50,9 +51,9 @@ export function exportWorksheetMarkdown(w: Worksheet) {
 function worksheetAnswer(q: Question, raw: unknown) {
   const answer = parseAnswer(raw)
   const values = Array.isArray(answer.value) ? answer.value : answer.value ? [answer.value] : []
-  requireValid(q.input_type === "multiselect" || values.length <= 1, "Choose one answer")
-  requireValid(q.input_type === "text" || q.allow_custom || values.every(v => q.options?.some(o => o.value === v)),
-    "Unknown option")
+  const error = decide("worksheet-answer", { input_type: q.input_type, allow_custom: !!q.allow_custom, values,
+    options: q.options?.map(o => o.value) ?? [] })
+  requireValid(!error, error)
   return { ...answer, value: q.input_type === "multiselect" ? values : values[0] ?? "" }
 }
 
@@ -77,12 +78,11 @@ function create(d: Record<string, any>): Worksheet {
       (s.summary === undefined || typeof s.summary === "string") && !sectionIds.has(s.id))
     sectionIds.add(s.id)
     for (const q of s.questions as Question[]) {
-      requireValid(text(q.id) && !(q.id in answers) && text(q.prompt) &&
-        ["text", "select", "multiselect"].includes(q.input_type) &&
-        (q.allow_custom === undefined || typeof q.allow_custom === "boolean") &&
+      const typed = (q.allow_custom === undefined || typeof q.allow_custom === "boolean") &&
         (q.note === undefined || typeof q.note === "string") &&
-        (q.options === undefined || (Array.isArray(q.options) && q.options.every(o => text(o.label) && text(o.value)))) &&
-        (q.input_type === "text" || q.options?.length), "Invalid worksheet question")
+        (q.options === undefined || (Array.isArray(q.options) && q.options.every(o => text(o.label) && text(o.value))))
+      requireValid(decide("worksheet-question", { named: text(q.id) && text(q.prompt), repeated: q.id in answers, typed,
+        input_type: String(q.input_type), has_options: !!q.options?.length }) === "yes", "Invalid worksheet question")
       const defaults = q.options?.filter(o => o.recommended).map(o => o.value) ?? []
       const value = q.default_value ?? (q.input_type === "multiselect" ? defaults : defaults[0] ?? "")
       answers[q.id] = worksheetAnswer(q, value)
@@ -108,7 +108,8 @@ export function worksheetRoute(db: SyncKvStorage, method: string, id: string, su
     requireValid(question, "Unknown question")
     w.answers[key] = worksheetAnswer(question, raw)
   }
-  if (!creating) w.status = submit || d.status === "submitted" ? "submitted" : "in_progress"
+  if (!creating) w.status = decide("worksheet-status",
+    [submit ? "submit" : "", typeof d.status === "string" ? d.status : ""]) as Worksheet["status"]
   w.updated_at = new Date().toISOString()
   if (w.status === "submitted" && d.learn !== false) {
     const entries = questions.flatMap(q => {

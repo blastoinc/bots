@@ -1,3 +1,4 @@
+import { recall } from "./blasto-runtime.ts"
 import type { Config } from "./app.ts"
 import { personalConnection } from "./ai-keys.ts"
 import { callCore, type Settings } from "./core-connection.ts"
@@ -5,7 +6,7 @@ import type { Language } from "./i18n/languages.ts"
 import { translator } from "./i18n/messages.ts"
 
 export const themePath = "/api/profile/theme"
-const preference = (value: unknown) => value === "system" || value === "light" || value === "dark" ? value : undefined
+const preference = (value: unknown) => typeof value === "string" ? recall("theme", [value.slice(0, 16)]) || undefined : undefined
 
 /** Relays the caller's theme to their Core profile. synced is false when only this device keeps it. */
 export async function profileTheme(req: Request, saved: Settings, lang: Language, env: Config) {

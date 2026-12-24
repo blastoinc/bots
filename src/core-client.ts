@@ -1,3 +1,4 @@
+import { recall, rule } from "./blasto-runtime.ts"
 import { en } from "./i18n/messages.ts"
 import { CoreError, callCore, coreRequest, type Result, type Settings } from "./core-connection.ts"
 
@@ -74,13 +75,9 @@ export interface KeyStatus {
   global_configured: boolean
   user_override: boolean
 }
-const keyAliases = new Map<string, KeyProvider>([
-  ["codex", "openai"], ["claude", "anthropic"], ["grok", "xai"], ["google", "gemini"], ["azure-openai", "azure_openai"],
-])
 function keyProvider(value: unknown) {
   if (typeof value !== "string") return
-  const name = value.toLowerCase()
-  return keyAliases.get(name) ?? AI_KEY_PROVIDERS.find(provider => provider === name)
+  return (recall("key-provider", [value.slice(0, 64)]) || undefined) as KeyProvider | undefined
 }
 
 export class ApiError extends Error {
@@ -96,16 +93,14 @@ export const notFound = (what = "Route") => new ApiError(404, "not_found", what 
 // Older cores answer unknown collection routes with one of these.
 export const missingRoute = (e: unknown) => e instanceof ApiError && [404, 405, 501].includes(e.status)
 
-const codes: Record<number, string> = { 401: "core_unauthorized", 403: "core_unauthorized", 404: "not_found", 409: "conflict" }
 function coreError(e: unknown) {
   if (!(e instanceof CoreError))
     return new ApiError(502, "core_unreachable", "Blasto Core is unreachable or returned an invalid response.")
   const error = (e.body as Raw | null)?.error
-  // A core credential failure must not look like the visitor's own session expiring.
-  const relay = e.status === 501 || (e.status >= 400 && e.status < 500 && ![401, 403].includes(e.status))
+  const { status, code } = rule<{ status: number, code: string }>("core-failure", { status: e.status, method: "", code: "" })
   return new ApiError(
-    relay ? e.status : 502,
-    error?.code ?? codes[e.status] ?? "core_error",
+    status,
+    error?.code ?? code,
     error?.message ?? (typeof error === "string" ? error : e.message),
   )
 }
@@ -157,9 +152,8 @@ export function coreClient(s: Settings) {
       const path = "/api/ai/keys/" + scope + "/" + provider
       const raw = await callCore<Raw | null>(s, path, method === "PUT" ? { api_key } : undefined, 15000, method).catch(e => {
         const status = e instanceof CoreError ? e.status : 502
-        if (status === 403) throw new ApiError(403, "aiKeyDenied", en.aiKeyDenied)
-        if (status === 400 && method === "PUT") throw new ApiError(400, "aiKeyInvalid", en.aiKeyInvalid)
-        throw unavailable([404, 405, 501, 503].includes(status) ? 503 : 502)
+        const failure = rule<{ status: number, code: "aiKeyDenied" | "aiKeyInvalid" | "aiKeysUnavailable" }>("key-failure", { status, method, code: "" })
+        throw new ApiError(failure.status, failure.code, en[failure.code])
       })
       const data = raw?.data ?? raw
       if (raw?.ok !== true || data?.ok === false || data?.scope !== scope || keyProvider(data.provider) !== provider ||

@@ -37,7 +37,7 @@ import { Browsers, parseAction, parseController, parseSession } from "./browser.
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
 import {
-  botModel, coreCatalog, describe, LiveCatalog, migrateModel, MODEL_ALIASES, modelChoices, modelName,
+  botModel, coreCatalog, describe, LiveCatalog, migrateModel, modelAliases, modelChoices, modelName,
   providerName, savedSpeedMode, SPEED_MODES, speedMode, usable, voiceCatalog, voiceModelName,
 } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
@@ -1104,7 +1104,7 @@ class Workspace {
           const catalog = {
             providers, core_models,
             speed_modes: live?.speed_modes ?? SPEED_MODES,
-            model_aliases: aliases ?? MODEL_ALIASES,
+            model_aliases: aliases ?? modelAliases(),
             auto_model_selection: live?.auto_model_selection ?? true,
             models: modelChoices(live ? { ...live, models: core_models } : configured,
               [s.default_model, ...bots.map(b => b.routing.model), ...Object.values(onboarding.providers).map(p => p.model)]),

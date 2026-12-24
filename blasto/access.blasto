@@ -1,0 +1,89 @@
+// Sign-in, session, token claim and permission decisions. Tokens and passwords never reach this module.
+import { Facts, bool, flag, listSize, listed, number, record, text } from "./facts.blasto";
+import { yesNo } from "./text.blasto";
+
+// The bridge sends only the permissions that belong to Bots.
+export function ssoAccess(raw: string): string {
+    const user: Facts = JSON.parse(raw);
+    const owner = text(user, "core_role") === "owner";
+    return record([
+        "allowed", bool(owner || (text(user, "role").length > 0 && text(user, "role") !== "none") || listSize(user, "permissions") > 0),
+        "write", bool(owner || listed(user, "permissions", "bots:chat") || listed(user, "permissions", "bots:manage")
+            || listed(user, "permissions", "bots:admin")),
+        "admin", bool(text(user, "core_role") === "admin" || text(user, "role") === "admin" || listed(user, "permissions", "bots:admin"))
+    ]);
+}
+
+// Core tokens allow 30 seconds of clock difference.
+export function ssoClaims(raw: string): string {
+    const claims: Facts = JSON.parse(raw);
+    return yesNo(number(claims, "parts") === 3.0 && text(claims, "algorithm") === "RS256" && flag(claims, "type_ok") && !flag(claims, "critical")
+        && flag(claims, "issuer_ok") && flag(claims, "audience_ok") && flag(claims, "has_expiry") && number(claims, "expiry") > number(claims, "now") - 30.0
+        && flag(claims, "has_issued") && number(claims, "issued") <= number(claims, "now") + 30.0);
+}
+
+// Cloudflare Access allows no clock difference. not_before is missing, time or invalid.
+export function accessClaims(raw: string): string {
+    const claims: Facts = JSON.parse(raw);
+    const started = text(claims, "not_before") === "missing" || (text(claims, "not_before") === "time" && number(claims, "starts") <= number(claims, "now"));
+    return yesNo(text(claims, "algorithm") === "RS256" && flag(claims, "has_key") && flag(claims, "issuer_ok") && flag(claims, "audience_ok")
+        && flag(claims, "has_expiry") && number(claims, "expiry") > number(claims, "now") && started && flag(claims, "email_ok"));
+}
+
+export interface Refusal {
+    key: string;
+    status: u32;
+}
+
+export function refusalOf(input: Facts): Refusal {
+    if (number(input, "status") === 429.0) return { key: "retryLater", status: 429 };
+    if (text(input, "error") === "mfa_required") return { key: "ssoMfa", status: 403 };
+    if (number(input, "status") === 403.0 || text(input, "error") === "access_denied") return { key: "ssoDenied", status: 403 };
+    if (number(input, "status") >= 500.0 || ["invalid_client", "unauthorized_client", "unsupported_grant_type"].includes(text(input, "error")))
+        return { key: "ssoUnavailable", status: 503 };
+    return { key: text(input, "refused"), status: 401 };
+}
+
+export function ssoRefusal(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const refusal: Refusal = refusalOf(input);
+    return JSON.stringify(refusal);
+}
+
+// Core confirms a session at most every 15 seconds.
+export function ssoSession(raw: string): string {
+    const session: Facts = JSON.parse(raw);
+    if (number(session, "until") <= number(session, "now") || flag(session, "revoked")) return "end";
+    return number(session, "now") - number(session, "checked_at") < 15000.0 ? "fresh" : "check";
+}
+
+// Five attempts in 15 minutes. The first number is the current time, followed by earlier attempts.
+export function attempts(raw: string): string {
+    const times: float[] = JSON.parse(raw);
+    const since = times[0] - 900000.0;
+    const recent = times.slice(1, times.length).filter(time => time > since);
+    return record(["blocked", bool(recent.length >= 5), "recent", JSON.stringify(recent)]);
+}
+
+// Paths that change how the sign-in gate answers.
+export function gatePath(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const path = input[0] ?? "";
+    if (path === "/api/setup" || path === "/api/auth/forgot-password" || path === "/api/auth/reset-password") return "managed";
+    if (path.startsWith("/api/auth/verify-email/")) {
+        const action = path.stripPrefix("/api/auth/verify-email/");
+        return ["request", "confirm"].includes(action) ? "managed" : "other";
+    }
+    for (const prefix of ["/api/context/system", "/api/worksheets"]) {
+        if (path === prefix || path.startsWith(prefix + "/")) return "structured";
+    }
+    return "other";
+}
+
+// Read-only Core users may still ask for help, choose a theme and manage their own provider key.
+export function ssoPermit(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(flag(input, "write") || text(input, "method") === "GET" || text(input, "method") === "HEAD" || text(input, "path") === "/api/help/ask"
+        || text(input, "path") === "/api/profile/theme"
+        || (flag(input, "personal_key") && (text(input, "method") === "PUT" || text(input, "method") === "DELETE")));
+}

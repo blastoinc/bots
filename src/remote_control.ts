@@ -1,3 +1,4 @@
+import { decide } from "./blasto-runtime.ts"
 import { CoreError, fetchWithBinding, type Settings } from "./core-connection.ts"
 
 export const capabilities = {
@@ -185,23 +186,7 @@ export async function remote(req: Request, db: SyncKvStorage, s: Settings) {
     del = method === "DELETE"
   if (get && ["/health", "/healthz", "/status", "/capabilities"].includes(path))
     return reply({ ok: true, status: "ok", ...capabilities })
-  const allowed = [
-    [/^\/remote-sessions$/, ["GET", "POST"]],
-    [/^\/remote-sessions\/[\w-]+$/, ["GET", "PATCH", "DELETE"]],
-    [/^\/remote-sessions\/[\w-]+\/(frame|windows|webauthn\/challenges)$/, ["GET", "POST"]],
-    [
-      /^\/remote-sessions\/[\w-]+\/(input|control|focus|fill-credential|webauthn\/challenges\/[\w-]+\/respond)$/,
-      ["POST"],
-    ],
-    [/^\/secrets$/, ["GET", "POST"]],
-    [/^\/secrets\/match$/, ["GET"]],
-    [/^\/secrets\/[\w-]+$/, ["DELETE"]],
-    [/^\/connectors\/1password$/, ["DELETE"]],
-    [/^\/connectors\/1password\/(status|items|vaults)$/, ["GET"]],
-    [/^\/connectors\/1password\/configure$/, ["POST"]],
-  ] as const
-  if (!allowed.some(([pattern, methods]) => pattern.test(path) && methods.some((v) => method === v)))
-    return undefined
+  if (decide("remote-route", [method, path]) !== "yes") return undefined
   if (s.core_url) return proxy(req, path, s, db)
   try {
     const d: Data = post || method === "PATCH" ? JSON.parse((await req.text()) || "{}") : {}
@@ -317,8 +302,9 @@ export async function remote(req: Request, db: SyncKvStorage, s: Settings) {
       return reply({ ok: true, event, input: event })
     }
     if (op === "control" && post) {
-      check(["takeover", "release_to_ai", "pause_ai", "resume_ai"].includes(d.action))
-      session.controller = d.action === "takeover" ? "human" : d.action === "pause_ai" ? "paused" : "ai"
+      const controller = decide("remote-controller", [str(d.action)])
+      check(controller)
+      session.controller = controller
       session.ai_paused = session.controller !== "ai"
       save(d.action)
       return show(session)

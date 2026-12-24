@@ -1,3 +1,4 @@
+import { decide } from "./blasto-runtime.ts"
 import { headings, IMAGE_TOKENS, type ContextFile } from "./context-budget.ts"
 import { en, translator } from "./i18n/messages.ts"
 import type { Context } from "./sharing.ts"
@@ -696,22 +697,21 @@ async function inspectFile(filename: unknown, declared: unknown, data: Uint8Arra
   const ext = extension(name)
   if (declared != null && typeof declared !== "string") throw Error(en.attachmentInvalid)
   const sent = (declared ?? "").split(";")[0].trim().toLowerCase()
-  if (ATTACHMENT_POLICY.blocked_extensions.includes(ext) || ATTACHMENT_POLICY.blocked_content_types.includes(sent))
-    throw Error(en.attachmentBlocked)
   const matches = categories.flatMap(([category, { max_bytes, types }]) =>
     types.filter(x => x.extensions.includes(ext)).map(x => ({ category, max_bytes, ...x })))
   // A .webm file is video unless it was sent as audio.
   const match = matches.find(x => x.content_type === sent) ?? matches.at(-1)
-  if (!match) throw Error(en.attachmentType)
-  const { category, max_bytes, content_type, aliases } = match
+  const decision = decide("attachment-check", {
+    extension: ext, sent, category: match?.category ?? "", size: data.length, max_bytes: match?.max_bytes, nested: depth > 0,
+    accepted: match && [match.content_type, ...match.aliases],
+    blocked_extensions: ATTACHMENT_POLICY.blocked_extensions, blocked_types: ATTACHMENT_POLICY.blocked_content_types,
+  })
+  if (decision === "attachmentTooLarge") throw tooLarge(match!.max_bytes)
+  if (!match || (decision && decision !== "empty_entry")) throw Error(en[decision as keyof typeof en])
+  const { category, content_type } = match
   const result: Inspected = { name, content_type, category, details: {}, outline: [], text: "", text_truncated: false, extracted: false }
   // An empty file inside an archive is harmless. A direct upload must have content.
-  if (!data.length && depth) return result
-  if (!data.length) throw Error(en.attachmentEmpty)
-  if (data.length > max_bytes) throw tooLarge(max_bytes)
-  // Browsers often send no type or a generic one, and have no fixed types for source files.
-  if (sent && ![content_type, "application/octet-stream", ...aliases].includes(sent) &&
-      !(category === "text" && !/^(?:image|audio|video|font)\//.test(sent))) throw Error(en.attachmentMismatch)
+  if (decision === "empty_entry") return result
 
   const body = starts(data, "\xef\xbb\xbf") ? data.subarray(3) : data
   // Rust attributes such as #![no_std] look like a shebang but are not one.
@@ -898,14 +898,15 @@ export function resolveAttachments(db: SyncKvStorage, context: Context, ids: unk
   if (ids == null) return []
   if (!Array.isArray(ids)) throw Error(en.attachmentMissing)
   const { max_attachments_per_message, max_total_bytes } = ATTACHMENT_POLICY
-  if (ids.length > max_attachments_per_message)
-    throw Error(translate("attachmentCount", { limit: max_attachments_per_message }))
+  const check = (count: number, bytes: number) => decide("attachment-total",
+    { count, bytes, max_count: max_attachments_per_message, max_bytes: max_total_bytes })
+  if (check(ids.length, 0)) throw Error(translate("attachmentCount", { limit: max_attachments_per_message }))
   const records = [...new Set<unknown>(ids)].map(id => {
     const record = typeof id === "string" ? attachmentRecord(db, id) : undefined
     if (!record || !ownsAttachment(record, context)) throw Error(en.attachmentMissing)
     return record
   })
-  if (records.reduce((total, record) => total + record.size_bytes, 0) > max_total_bytes)
+  if (check(records.length, records.reduce((total, record) => total + record.size_bytes, 0)))
     throw Error(translate("attachmentTotal", { limit: max_total_bytes / MB }))
   return records.map(attachmentRef)
 }
@@ -923,11 +924,12 @@ export function shareAttachments(db: SyncKvStorage, refs: AttachmentRef[], space
 export const blank = (value: unknown) => value == null || (typeof value === "string" && !value.trim())
 
 export function attachmentResponse(record: StoredAttachment, data: Uint8Array, inline: boolean) {
-  const safe = inline && ATTACHMENT_POLICY.inline_content_types.includes(record.content_type)
+  const disposition = decide("attachment-disposition",
+    { inline, content_type: record.content_type, inline_types: ATTACHMENT_POLICY.inline_content_types })
   const encoded = encodeURIComponent(record.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16))
   return new Response(data, { headers: {
     "Content-Type": record.content_type,
-    "Content-Disposition": (safe ? "inline" : "attachment") +
+    "Content-Disposition": disposition +
       '; filename="' + record.name.replace(/[^\x20-\x7e]|["\\%]/g, "_") + '"; filename*=UTF-8\'\'' + encoded,
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "X-Content-Type-Options": "nosniff",

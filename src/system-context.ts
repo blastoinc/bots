@@ -1,3 +1,4 @@
+import { recall, rule } from "./blasto-runtime.ts"
 import { MEMORY_TOKENS, selectMemories } from "./context-budget.ts"
 import { fetchWithBinding } from "./core-connection.ts"
 
@@ -38,12 +39,12 @@ export function object(value: unknown): value is Record<string, any> {
 }
 const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase()
 function validate(e: Entry) {
-  requireValid(typeof e.id === "string" && e.id.trim() && categories.includes(e.category) &&
-    typeof e.content === "string" && e.content.trim() && services.includes(e.source_service) &&
+  requireValid(typeof e.id === "string" && e.id.trim() && typeof e.category === "string" &&
+    typeof e.content === "string" && e.content.trim() && typeof e.source_service === "string" &&
     typeof e.source_ref === "string" && typeof e.active === "boolean" && typeof e.pinned === "boolean" &&
-    Number.isFinite(e.confidence) && e.confidence >= 0 && e.confidence <= 1 &&
-    Number.isSafeInteger(e.version) && e.version > 0 && typeof e.updated_at === "string" &&
-    /T.*(Z|\+00:00)$/.test(e.updated_at) && Number.isFinite(Date.parse(e.updated_at)), "Invalid context entry")
+    Number.isFinite(e.confidence) && Number.isSafeInteger(e.version) && typeof e.updated_at === "string" &&
+    recall("memory-entry", { category: e.category, source_service: e.source_service, confidence: e.confidence, version: e.version,
+      utc_time: /T.*(Z|\+00:00)$/.test(e.updated_at) && Number.isFinite(Date.parse(e.updated_at)) }) === "yes", "Invalid context entry")
   return e
 }
 function match(s: Context, e: Partial<Entry>) {
@@ -92,20 +93,19 @@ export function formatSystemContextPrompt(entries: Entry[], query = "", maxToken
 }
 
 export function extractAutoLearnedEntries(userMessage: string, sourceRef: string): Partial<Entry>[] {
-  const rules: [RegExp, Entry["category"]][] = [
-    [/^(i prefer|my preference is)\s+./i, "preference"],
-    [/^(my background is|i work as|my name is|i am a[n]?)\s+./i, "background"],
-    [/^(always use|never use|we use|our convention is)\s+./i, "convention"],
-    [/^(my goal is|our goal is|i aim to)\s+./i, "goal"],
-    [/^(i love|i am interested in|i'm interested in)\s+./i, "interest"],
-  ]
-  const items: Partial<Entry>[] = []
-  for (const line of userMessage.split(/\n+|(?<=[.!?])\s+/)) {
+  const lines = userMessage.split(/\n+|(?<=[.!?])\s+/).map(line => {
     const raw = line.trim().replace(/^@[^:]+:\s*/, "")
     const content = raw.replace(/^remember (?:that )?/i, "").trim()
-    const category = rules.find(([pattern]) => pattern.test(content))?.[1]
-    if (content && (category || raw !== content))
-      items.push({ content, category: category ?? "project_learning", source_service: "bots", source_ref: sourceRef })
+    return { content, asked: raw !== content }
+  }).filter(line => line.content)
+  const items: Partial<Entry>[] = []
+  for (let i = 0; i < lines.length; i += 500) {
+    const batch = lines.slice(i, i + 500)
+    const found = rule<string[]>("memory-categories", batch.map(({ content }) => content.slice(0, 40).replace(/\s/g, " ").toLowerCase()))
+    batch.forEach(({ content, asked }, n) => {
+      if (found[n] || asked)
+        items.push({ content, category: (found[n] || "project_learning") as Entry["category"], source_service: "bots", source_ref: sourceRef })
+    })
   }
   return items
 }
@@ -138,11 +138,9 @@ function merge(s: Context, incoming: Entry) {
   const e = validate(incoming)
   const old = match(s, e)
   if (old) {
-    // A stale live copy cannot supersede an explicit forget, even with clock skew.
-    if (!old.active && e.active && e.version < old.version) return
-    const order = Date.parse(e.updated_at) - Date.parse(old.updated_at) || e.version - old.version ||
-      Number(old.active) - Number(e.active) || Number(e.pinned) - Number(old.pinned)
-    if (order <= 0 && !(old.active && !e.active && e.version > old.version)) return
+    const winner = recall("memory-merge", { time: Date.parse(e.updated_at) - Date.parse(old.updated_at),
+      versions: e.version - old.version, active: e.active, old_active: old.active, pinned: e.pinned, old_pinned: old.pinned })
+    if (winner === "keep") return
   }
   const next = {
     id: old?.id ?? e.id, category: e.category, content: e.content, source_service: e.source_service,

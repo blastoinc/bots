@@ -1,0 +1,64 @@
+// The guided setup steps, their answers and what comes next.
+import { Facts, flag, quoted, record, text } from "./facts.blasto";
+import { charOf } from "./text.blasto";
+import { ownerRepo } from "./vcs.blasto";
+import { modelNameOk } from "./models.blasto";
+
+export function connectStep(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (flag(input, "ask_database")) return "database";
+    if (!flag(input, "has_url")) return "url";
+    return flag(input, "has_token") ? "verify" : "token";
+}
+
+export function hexText(value: string): boolean {
+    let i: u32 = 0;
+    while (i < value.length) {
+        if (!"0123456789abcdefABCDEF".includes(charOf(value, i))) return false;
+        i = i + 1;
+    }
+    return true;
+}
+
+export function secretLike(value: string): boolean {
+    const lower = value.toLowerCase();
+    return lower === "skip" || lower === "finish" || lower.startsWith("sk-") || lower.startsWith("xai-") || lower.startsWith("ghp_");
+}
+
+// error and label are catalog keys. An empty label keeps the chosen reply as the message.
+export function step(error: string, next: string, label: string): string {
+    return record(["error", quoted(error), "next", quoted(next), "label", quoted(label)]);
+}
+
+export function setupStep(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const current = text(input, "step");
+    const reply = text(input, "reply");
+    const value = text(input, "value");
+    const chosen = reply.length > 0;
+    if (current === "database") return step(chosen && flag(input, "has_database") ? "" : "choose", "", "");
+    if (current === "url") return step(flag(input, "url_ok") ? "" : "enterUrl", "token", "urlSaved");
+    if (current === "token") return step(flag(input, "has_token") ? "" : "enterToken", "repo", "supplied");
+    if (current === "verify") return step(chosen ? "" : "choose", "repo", "");
+    if (current === "repo") {
+        if (chosen) return step("", "routing", "");
+        return step(ownerRepo(value) ? "" : "enterRepo", "routing", "selectedRepo");
+    }
+    if (current === "routing") return step(chosen ? "" : "choose", "provider", "");
+    if (current === "provider") {
+        const custom = ["Workers AI", "Ollama", "Custom"].includes(reply);
+        return step(chosen ? "" : "choose", custom ? "endpoint" : "model", "");
+    }
+    if (current === "endpoint") {
+        if (text(input, "choice") === "Workers AI")
+            return step(value.length === 32 && hexText(value) ? "" : "enterAccount", "model", "selectedEndpoint");
+        return step(flag(input, "url_ok") ? "" : "enterBase", "model", "selectedEndpoint");
+    }
+    if (current === "model") {
+        const ok = text(input, "choice").length > 0 && !secretLike(value) && modelNameOk(value);
+        return step(ok ? "" : "enterModel", "team", "selectedModel");
+    }
+    if (current === "team")
+        return step(chosen && flag(input, "has_providers") ? "" : "choose", reply === "Finish" ? "done" : "provider", "");
+    return step("already", "", "");
+}

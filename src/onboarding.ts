@@ -1,23 +1,36 @@
 import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
 import { choices, standard, type Database, type Provider as DatabaseProvider } from "./database.ts"
+import { rule, recall } from "./blasto-runtime.ts"
 import { callCore, type Settings } from "./core-connection.ts"
-import { CHAT_MODELS, migrateModel, speedMode, SPEED_MODES, type SpeedMode } from "./models.ts"
+import { chatModels, migrateModel, speedMode, SPEED_MODES, type SpeedMode } from "./models.ts"
 
 const llama = "@cf/meta/llama-3.1-8b-instruct"
-// Blasto Core name, type, suggested models, credential variable and optional base URL.
+// Blasto Core name, type, credential variable and optional base URL.
 const providers = {
-  "Workers AI": ["workers_ai", "openai_compatible", [llama], "CLOUDFLARE_API_TOKEN"],
-  OpenAI: ["openai", "openai_compatible", CHAT_MODELS.openai, "OPENAI_API_KEY", "https://api.openai.com/v1"],
-  Codex: ["codex", "codex", CHAT_MODELS.openai, ""],
-  Anthropic: ["claude", "claude", CHAT_MODELS.anthropic, "ANTHROPIC_API_KEY"],
-  Grok: ["grok", "grok", CHAT_MODELS.xai, "XAI_API_KEY"],
-  Gemini: ["gemini", "openai_compatible", CHAT_MODELS.gemini, "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai"],
-  OpenRouter: ["openrouter", "openrouter", CHAT_MODELS.openai.map(id => "openai/" + id), "OPENROUTER_API_KEY"],
-  Ollama: ["ollama", "ollama", ["llama3.2"], "", "http://localhost:11434"],
-  Custom: ["custom", "openai_compatible", [], "CUSTOM_API_KEY"],
+  "Workers AI": ["workers_ai", "openai_compatible", "CLOUDFLARE_API_TOKEN"],
+  OpenAI: ["openai", "openai_compatible", "OPENAI_API_KEY", "https://api.openai.com/v1"],
+  Codex: ["codex", "codex", ""],
+  Anthropic: ["claude", "claude", "ANTHROPIC_API_KEY"],
+  Grok: ["grok", "grok", "XAI_API_KEY"],
+  Gemini: ["gemini", "openai_compatible", "GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai"],
+  OpenRouter: ["openrouter", "openrouter", "OPENROUTER_API_KEY"],
+  Ollama: ["ollama", "ollama", "", "http://localhost:11434"],
+  Custom: ["custom", "openai_compatible", "CUSTOM_API_KEY"],
 } as const
 type Choice = keyof typeof providers
+function suggested(choice: Choice): string[] {
+  switch (choice) {
+    case "Workers AI": return [llama]
+    case "OpenAI": case "Codex": return chatModels("openai")
+    case "Anthropic": return chatModels("anthropic")
+    case "Grok": return chatModels("xai")
+    case "Gemini": return chatModels("gemini")
+    case "OpenRouter": return chatModels("openai").map(id => "openai/" + id)
+    case "Ollama": return ["llama3.2"]
+    case "Custom": return []
+  }
+}
 type Provider = { type: string; model: string; speed_mode?: SpeedMode; options: { base_url?: string; api_key_env?: string } }
 type Step = "database" | "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endpoint" | "model" | "team" | "done"
 export interface Setup {
@@ -32,7 +45,7 @@ export interface Setup {
 }
 
 function prompt(x: Setup): [string, string[]] {
-  const [, , models, key, base] = providers[x.choice ?? "Custom"]
+  const [, , key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
     case "database": return [en.askDatabase, [...choices, "durable_object"]]
     case "url": return [en.welcome, []]
@@ -46,18 +59,19 @@ function prompt(x: Setup): [string, string[]] {
       : [en.askBase, base ? [base] : []]
     case "model": {
       const template = x.choice === "Workers AI" || x.choice === "Custom" ? "modelKey" : "modelKeyChoice"
-      return [key ? translator("en")(template, { key }) : en.askModel, [...models]]
+      return [key ? translator("en")(template, { key }) : en.askModel, suggested(x.choice ?? "Custom")]
     }
     case "team": return [en.askTeam, ["Finish", "Add provider"]]
     case "done": return [en.done, []]
   }
 }
 
-const connect = (s: Settings): Step => !s.core_url ? "url" : !s.core_token ? "token" : "verify"
+const connect = (s: Settings, ask_database = false) =>
+  recall("setup-start", { ask_database, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
 
 export function initial(s: Settings, saved?: Setup, askDatabase = false): Setup {
   const x: Setup = {
-    step: askDatabase ? "database" : connect(s),
+    step: connect(s, askDatabase),
     revision: saved ? saved.revision + 1 : 0,
     messages: [],
     providers: saved?.providers ?? {},
@@ -153,83 +167,52 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   const reply = prompt(x)[1].find(r =>
     r.toLowerCase() === value.toLowerCase() || replyLabel(r, lang).toLowerCase() === value.toLowerCase(),
   )
-  let label = reply
+  const token = typeof d.token === "string" ? d.token.trim() : ""
+  const { error, next, label: key } = rule<{ error: keyof typeof en | ""; next: Step; label: keyof typeof en | "" }>("setup-step", {
+    step: x.step, reply: reply ?? "", value, choice: x.choice ?? "", url_ok: validUrl(value), has_token: !!token,
+    has_database: !!database, has_providers: Object.keys(x.providers).length > 0,
+  })
+  requireValue(!error, error ? en[error] : undefined)
+  const label = key ? en[key] : reply
   switch (x.step) {
     case "database":
-      requireValue(reply && database)
-      await database.select(standard(reply as DatabaseProvider))
-      x.step = connect(s)
+      await database!.select(standard(reply as DatabaseProvider))
       break
     case "url":
-      requireValue(validUrl(value), en.enterUrl)
       s.core_url = value
-      x.step = "token"
-      label = en.urlSaved
       break
     case "token":
-      requireValue(typeof d.token === "string" && d.token.trim(), en.enterToken)
-      s.core_token = d.token.trim()
-      label = en.supplied
+      s.core_token = token
       await remote(s, "/api/state")
-      x.step = "repo"
       break
     case "verify":
-      requireValue(reply)
       await remote(s, "/api/state")
-      x.step = "repo"
       break
     case "repo":
-      if (!reply) {
-        requireValue(/^[\w.-]+\/[\w.-]+$/.test(value) && !value.includes("..") && !value.split("/").includes("."), en.enterRepo)
-        x.repo = value
-        label = en.selectedRepo
-      }
-      x.step = "routing"
+      if (!reply) x.repo = value
       break
     case "routing":
-      requireValue(reply)
       if (reply !== "Skip") x.policy = reply
-      x.step = "provider"
       break
     case "provider":
-      requireValue(reply)
       x.choice = reply as Choice
-      x.endpoint = providers[x.choice][4]
-      x.step = ["Workers AI", "Ollama", "Custom"].includes(reply) ? "endpoint" : "model"
+      x.endpoint = providers[x.choice][3]
       break
     case "endpoint":
-      if (x.choice === "Workers AI") {
-        requireValue(/^[a-f0-9]{32}$/i.test(value), en.enterAccount)
-        x.endpoint = "https://api.cloudflare.com/client/v4/accounts/" + value + "/ai/v1"
-      } else {
-        requireValue(validUrl(value), en.enterBase)
-        x.endpoint = value
-      }
-      label = en.selectedEndpoint
-      x.step = "model"
+      x.endpoint = x.choice === "Workers AI" ? "https://api.cloudflare.com/client/v4/accounts/" + value + "/ai/v1" : value
       break
     case "model": {
-      requireValue(
-        x.choice && !/^(skip$|finish$|sk-|xai-|ghp_)/i.test(value) && /^[\w@][\w@.:/-]{0,199}$/.test(value),
-        en.enterModel,
-      )
-      const [name, type, , key] = providers[x.choice]
+      const [name, type, credential] = providers[x.choice!]
       const options: Provider["options"] = {}
       if (x.endpoint) options.base_url = x.endpoint
-      if (key && x.endpoint) options.api_key_env = key
+      if (credential && x.endpoint) options.api_key_env = credential
       const mode = d.speed_mode == null ? undefined : speedMode(d.speed_mode)
       x.providers[name] = { type, model: migrateModel(value, aliases), options, ...(mode && { speed_mode: mode }) }
       await sync(x, s)
-      label = en.selectedModel
-      x.step = "team"
       break
     }
-    case "team":
-      requireValue(reply && Object.keys(x.providers).length)
-      x.step = reply === "Finish" ? "done" : "provider"
-      break
-    case "done": throw Error(en.already)
   }
+  x.step = next || connect(s)
   requireValue(label)
   x.revision++
   const instruction = prompt(x)[0]

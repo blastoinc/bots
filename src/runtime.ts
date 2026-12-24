@@ -1,4 +1,4 @@
-import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, invoke, recall } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
 import { appSwitcher, configuredSwitcherUrls, switcherIcon } from "./app-switcher.ts"
@@ -11,7 +11,7 @@ import { requestLanguage } from "./i18n/languages.ts"
 import { localize, translator } from "./i18n/messages.ts"
 
 function loopback(url: URL) {
-  return /^https?:$/.test(url.protocol) && /^(?:([a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname)
+  return /^https?:$/.test(url.protocol) && recall("loopback", [url.hostname]) === "yes"
 }
 
 const assets: Record<string, [string, string] | undefined> = {

@@ -1,0 +1,62 @@
+// Shared ASCII text checks. Callers handle Unicode case and whitespace before the call.
+export function letter(ch: string): boolean {
+    return ch.length === 1 && "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".includes(ch);
+}
+
+export function digit(ch: string): boolean {
+    return ch.length === 1 && "0123456789".includes(ch);
+}
+
+export function wordChar(ch: string): boolean {
+    return letter(ch) || digit(ch) || ch === "_";
+}
+
+export function charOf(text: string, index: u32): string {
+    return text.charAt(index) ?? "";
+}
+
+export function after(text: string, start: u32): string {
+    return text.slice(i64(start), i64(text.length));
+}
+
+export function before(text: string, end: u32): string {
+    return text.slice(0, i64(end));
+}
+
+// Every character is a letter, digit, underscore or one of the extra characters.
+export function wordy(text: string, extra: string): boolean {
+    if (text.length === 0) return false;
+    let i: u32 = 0;
+    while (i < text.length) {
+        const ch = charOf(text, i);
+        if (!wordChar(ch) && !extra.includes(ch)) return false;
+        i = i + 1;
+    }
+    return true;
+}
+
+export function allDigits(text: string): boolean {
+    if (text.length === 0) return false;
+    let i: u32 = 0;
+    while (i < text.length) {
+        if (!digit(charOf(text, i))) return false;
+        i = i + 1;
+    }
+    return true;
+}
+
+export function trimEndOf(text: string, ch: string): string {
+    let end = text.length;
+    while (end > 0 && charOf(text, end - 1) === ch) {
+        end = end - 1;
+    }
+    return before(text, end);
+}
+
+export function mentions(text: string, words: string[]): boolean {
+    return words.some(word => text.includes(word));
+}
+
+export function yesNo(ok: boolean): string {
+    return ok ? "yes" : "no";
+}

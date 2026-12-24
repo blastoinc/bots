@@ -1,0 +1,31 @@
+// Which worksheet answers and questions are acceptable.
+import { Facts, flag, listSize, listed, text } from "./facts.blasto";
+import { yesNo } from "./text.blasto";
+
+export function onlyOptions(input: Facts): boolean {
+    if (const values = input.lists.get("values")) {
+        return values.every(value => listed(input, "options", value));
+    } else {
+        return false;
+    }
+}
+
+export function worksheetAnswer(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const kind = text(input, "input_type");
+    if (kind !== "multiselect" && listSize(input, "values") > 1) return "Choose one answer";
+    if (kind !== "text" && !flag(input, "allow_custom") && !onlyOptions(input)) return "Unknown option";
+    return "";
+}
+
+export function worksheetQuestion(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const kind = text(input, "input_type");
+    if (!flag(input, "named") || flag(input, "repeated") || !flag(input, "typed")) return "no";
+    return yesNo(["text", "select", "multiselect"].includes(kind) && (kind === "text" || flag(input, "has_options")));
+}
+
+export function worksheetStatus(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    return (input[0] ?? "") === "submit" || (input[1] ?? "") === "submitted" ? "submitted" : "in_progress";
+}

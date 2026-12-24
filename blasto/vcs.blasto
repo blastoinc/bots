@@ -1,0 +1,157 @@
+// Repository names, provider detection, pull request operations and merge rules.
+import { Facts, flag, listSize, listed, quoted, record, text } from "./facts.blasto";
+import { after, allDigits, before, charOf, trimEndOf, wordChar, wordy, yesNo } from "./text.blasto";
+
+export function ownerRepo(repo: string): boolean {
+    const parts: string[] = repo.split("/");
+    return parts.length === 2 && parts.every(part => wordy(part, ".-") && part !== ".") && !repo.includes("..");
+}
+
+// Text after https://, ssh:// or git@, or empty when the value is not a remote URL.
+export function remoteRest(value: string): string {
+    const lower = value.toLowerCase();
+    for (const scheme of ["https://", "http://", "ssh://"]) {
+        if (lower.startsWith(scheme)) {
+            const rest = after(value, scheme.length);
+            return rest.toLowerCase().startsWith("git@") ? after(rest, 4) : rest;
+        }
+    }
+    return lower.startsWith("git@") ? after(value, 4) : "";
+}
+
+export function hostLength(rest: string): u32 {
+    let i: u32 = 0;
+    while (i < rest.length && (wordChar(charOf(rest, i)) || ".-".includes(charOf(rest, i)))) {
+        i = i + 1;
+    }
+    return i;
+}
+
+export function repositoryResult(error: string, provider: string, repo: string): string {
+    return record(["error", quoted(error), "provider", quoted(provider), "repo", quoted(repo)]);
+}
+
+export function repository(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let repo = trimEndOf(text(input, "value").trim(), "/").stripSuffix(".git");
+    let detected = "";
+    const rest = remoteRest(repo);
+    const end = hostLength(rest);
+    if (repo.startsWith("origin://")) {
+        detected = "origin";
+        repo = after(repo, 9);
+    } else if (end > 0 && end + 1 < rest.length && ":/".includes(charOf(rest, end))) {
+        const host = before(rest, end).toLowerCase();
+        repo = after(rest, end + 1);
+        if (host === "github.com") {
+            detected = "github";
+        } else if (host === "bitbucket.org") {
+            detected = "bitbucket";
+        } else if (["origin.cursor.com", "origin.grok.com", "cursor.com", "grok.com", text(input, "origin_host")].includes(host)) {
+            detected = "origin";
+            if (repo.split("/").length === 3) {
+                repo = repo.startsWith("git/") ? after(repo, 4) : repo.stripPrefix("codebase/");
+            }
+        } else {
+            return repositoryResult("Unknown repository host", "", "");
+        }
+    }
+    let selected = text(input, "provider");
+    if (selected.length === 0) selected = detected.length > 0 ? detected : "github";
+    if (!["github", "bitbucket", "origin"].includes(selected) || (detected.length > 0 && selected !== detected))
+        return repositoryResult("Invalid or conflicting provider", "", "");
+    if (!ownerRepo(repo)) return repositoryResult("Enter owner/repo or a repository URL", "", "");
+    return repositoryResult("", selected, repo);
+}
+
+export function positive(value: string): boolean {
+    return allDigits(value) && !value.startsWith("0");
+}
+
+export function operation(name: string, id: string): string {
+    return record(["name", quoted(name), "id", quoted(id)]);
+}
+
+// Names the operation for a method and path. An empty name is not supported.
+export function vcsOperation(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const get = (input[0] ?? "") === "GET";
+    const post = (input[0] ?? "") === "POST";
+    const parts: string[] = (input[1] ?? "").split("/");
+    const id = parts[1] ?? "";
+    const action = parts[2] ?? "";
+    if ((parts[0] ?? "") === "prs") {
+        if (parts.length === 1) return operation(get ? "list" : post ? "create" : "", "");
+        if (!positive(id) || parts.length > 3) return operation("", "");
+        if (parts.length === 2) return operation(get ? "show" : "", id);
+        if (get && ["reviews", "comments", "merge-status"].includes(action)) return operation(action, id);
+        if (post && action === "comments") return operation("comment", id);
+        if (post && action === "reviews") return operation("review", id);
+        if (post && action === "merge") return operation("merge", id);
+        return operation("", "");
+    }
+    if ((parts[0] ?? "") === "actions") {
+        if (parts.length === 1) return operation(get ? "runs" : "", "");
+        if (post && parts.length === 2 && id === "trigger") return operation("trigger", "");
+        if (post && parts.length === 3 && action === "cancel" && wordy(id, "{}-")) return operation("cancel", id);
+    }
+    return operation("", "");
+}
+
+// The guardrail action that covers a provider call.
+export function vcsAction(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const path = input[1] ?? "";
+    if ((input[0] ?? "") === "GET") return "connector.read";
+    if (path.endsWith("/merge")) return "github.merge";
+    return path.endsWith("/reviews") ? "vcs.review" : "connector.invoke";
+}
+
+export function strategyResult(error: string, name: string): string {
+    return record(["error", quoted(error), "name", quoted(name)]);
+}
+
+export function mergeStrategy(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const strategy = input[2] ?? "";
+    const mapped = match (strategy) {
+        "merge" => "merge_commit", "squash" => "squash", "rebase" => "rebase_fast_forward", _ => ""
+    };
+    if (mapped.length === 0) return strategyResult("Choose merge, squash or rebase", "");
+    if ((input[1] ?? "") === "hosted" && strategy === "rebase")
+        return strategyResult("Hosted Origin supports merge and squash only", "");
+    return strategyResult("", (input[0] ?? "") === "bitbucket" ? mapped : strategy);
+}
+
+// true, false, or null while the provider has not decided.
+export function mergeable(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const provider = text(input, "provider");
+    const reported = text(input, "mergeable");
+    if (provider === "bitbucket") {
+        if (listed(input, "blocking", "true")) return "false";
+        const open = listSize(input, "blocking") > 0 && !flag(input, "more")
+            && !listed(input, "blocking", "unknown");
+        return open ? "true" : "null";
+    }
+    if (provider === "origin") {
+        const verdict = text(input, "verdict");
+        if (verdict === "mergeable") return "true";
+        return verdict === "blocked" ? "false" : reported;
+    }
+    const blocked = flag(input, "draft") || flag(input, "merged") || text(input, "state").toLowerCase() !== "open"
+        || ["blocked", "dirty"].includes(text(input, "mergeable_state"));
+    return blocked ? "false" : reported;
+}
+
+export function workflowOk(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const name = input[0] ?? "";
+    return yesNo(wordy(name, ".-") && trimEndOf(name, ".").length > 0);
+}
+
+export function reviewEvent(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const event = (input[0] ?? "").toUpperCase();
+    return ["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event) ? event : "";
+}

@@ -1,3 +1,4 @@
+import { decide } from "./blasto-runtime.ts"
 import type { Key } from "./i18n/messages.ts"
 
 export interface TurnstileConfig {
@@ -14,11 +15,9 @@ export function turnstileSiteKey(env: TurnstileConfig) {
 }
 
 export function turnstileMode(env: TurnstileConfig): "off" | "on" | "closed" {
-  const site = turnstileSiteKey(env)
-  const secret = clean(env.TURNSTILE_SECRET_KEY)
-  if (site && secret) return "on"
-  if (site || secret || env.TURNSTILE_REQUIRED === "true") return "closed"
-  return "off"
+  return decide("turnstile-mode", {
+    site: !!turnstileSiteKey(env), secret: !!clean(env.TURNSTILE_SECRET_KEY), required: env.TURNSTILE_REQUIRED === "true",
+  }) as "off" | "on" | "closed"
 }
 
 export function clientIp(req: Request) {
@@ -42,7 +41,10 @@ export async function verifyTurnstile(
     })
     if (!result.ok) return false
     const data = await result.json<{ success?: boolean, hostname?: string, action?: string }>()
-    return data.success === true && data.hostname === hostname && data.action === expectedAction
+    return decide("turnstile-result", {
+      success: data.success === true, hostname: String(data.hostname), action: String(data.action),
+      expected_hostname: hostname, expected_action: expectedAction,
+    }) === "yes"
   } catch {
     return false
   }

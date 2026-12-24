@@ -1,3 +1,5 @@
+import { decide } from "./blasto-runtime.ts"
+
 export interface Github {
   clientId: string
   secret: string
@@ -42,9 +44,14 @@ export async function verifyAccess(config: Access, jwt: string, http: typeof fet
     const { iss, aud, exp, nbf, email } = parse(payload)
     const issuer = "https://" + config.domain
     const now = Date.now() / 1000
-    if (alg !== "RS256" || !kid || iss !== issuer || !(Array.isArray(aud) ? aud.includes(config.aud) : aud === config.aud)
-      || !Number.isFinite(exp) || exp <= now || (nbf !== undefined && (!Number.isFinite(nbf) || nbf > now))
-      || email.toLowerCase() !== config.email.toLowerCase()) return false
+    const accepted = decide("access-claims", {
+      algorithm: String(alg), has_key: !!kid, issuer_ok: iss === issuer,
+      audience_ok: Array.isArray(aud) ? aud.includes(config.aud) : aud === config.aud,
+      has_expiry: Number.isFinite(exp), expiry: Number.isFinite(exp) ? exp : 0,
+      not_before: nbf === undefined ? "missing" : Number.isFinite(nbf) ? "time" : "invalid", starts: Number.isFinite(nbf) ? nbf : 0,
+      email_ok: email.toLowerCase() === config.email.toLowerCase(), now,
+    })
+    if (accepted !== "yes") return false
 
     if (!cache || cache.issuer !== issuer || cache.until <= now) {
       const response = await http(issuer + "/cdn-cgi/access/certs", { redirect: "manual" })

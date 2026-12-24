@@ -1,3 +1,4 @@
+import { recall } from "./blasto-runtime.ts"
 import {
   type ActionResult,
   ApiError,
@@ -44,7 +45,7 @@ export function parseController(value: unknown): Controller {
 }
 export function parseSession(d: Raw, bot_id: string | null): NewSession {
   const { width = 1280, height = 720 } = d.viewport ?? {}
-  if (![width, height].every((n) => Number.isInteger(n) && n >= 200 && n <= 4096)) throw invalid("Invalid viewport")
+  if (![width, height].every(Number.isFinite) || recall("viewport", [width, height]) !== "yes") throw invalid("Invalid viewport")
   return { bot_id, url: pageUrl(d.url ?? "about:blank"), viewport: { width, height } }
 }
 export function parseAction(d: Raw): BrowserAction {

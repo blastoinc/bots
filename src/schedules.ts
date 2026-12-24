@@ -9,6 +9,7 @@ import { actionContext, redactJob, safetyFailure, trustFeatures, trustResponse }
 import { object } from "./system-context.ts"
 import { routeTurn, withDefaults, type Bot, type Room } from "./team.ts"
 import { SPEED_MODES } from "./models.ts"
+import { decide, recall, rule } from "./blasto-runtime.ts"
 
 export const scheduleRoute = /^\/api\/(?:bots\/([\w-]+)\/)?schedules(?:\/([\w-]+)(?:\/(pause|resume|run|runs))?)?$/
 
@@ -17,8 +18,8 @@ export function describeTrigger(trigger: Raw, lang: Language) {
   if (trigger.kind === "daily") return t("scheduleAt", { time: formatTime(trigger.time, lang), zone: trigger.timezone || "UTC" })
   if (trigger.kind === "event") return t("scheduleEvent") + " · " + trigger.event_type
   const seconds = trigger.every_seconds ?? trigger.every_minutes * 60
-  const count = new Intl.NumberFormat(localeFor(lang)).format(seconds % 60 ? seconds : seconds / 60)
-  return seconds === 60 ? t("scheduleMinute") : t(seconds % 60 ? "scheduleSeconds" : "scheduleEvery", { count })
+  const { key, count } = JSON.parse(recall("schedule-interval", [Number(seconds) || 0])) as { key: Key; count: number }
+  return t(key, { count: new Intl.NumberFormat(localeFor(lang)).format(count) })
 }
 
 function invalid(): never {
@@ -31,10 +32,9 @@ function missing(): never {
 export function scheduleError(e: unknown, lang: Language, token: string) {
   const safety = safetyFailure(e)
   if (safety) return trustResponse(safety, lang, token)
-  const status = e instanceof ApiError ? e.status : e instanceof CoreError && [400, 403, 404, 409].includes(e.status)
-    ? e.status : e instanceof SyntaxError ? 400 : 502
-  const key: Key = status === 404 ? "scheduleMissing" : status === 403 ? "forbidden" :
-    status === 400 ? "scheduleInvalid" : status === 503 ? "scheduleUnavailable" : "scheduleFailed"
+  const source = e instanceof ApiError ? "api" : e instanceof CoreError ? "core" : e instanceof SyntaxError ? "syntax" : ""
+  const { status, key } = rule<{ status: number; key: Key }>("schedule-failure",
+    { source, status: e instanceof ApiError || e instanceof CoreError ? e.status : 0 })
   return Response.json({ ok: false, api_version: "v1", code: key, error: translator(lang)(key) },
     { status, headers: { "Cache-Control": "no-store" } })
 }
@@ -157,21 +157,11 @@ export function chatSchedule(text: string, timezone = "UTC") {
   if (match) {
     const before = line.slice(0, match.index).trim()
     const after = line.slice(match.index + match[0].length).replace(/^[\s,.:!-]+/, "")
-    const prompt = before || after
-    if (prompt && !(before && after)) {
-      if (interval && +interval[1] > 0) {
-        const every_minutes = +interval[1] * (/^h/i.test(interval[2]) ? 60 : 1)
-        return { prompt, trigger: { kind: "interval", every_minutes } }
-      }
-      if (daily) {
-        let hour = +daily[1]
-        const minute = daily[2] ?? "00", period = daily[3]?.toLowerCase()
-        if (+minute < 60 && (period ? hour >= 1 && hour <= 12 : hour < 24)) {
-          if (period) hour = hour % 12 + (period === "p" ? 12 : 0)
-          return { prompt, trigger: { kind: "daily", time: String(hour).padStart(2, "0") + ":" + minute, timezone } }
-        }
-      }
-    }
+    const { kind, prompt, ...cadence } = rule<{ kind: string; prompt: "before" | "after" }>("schedule-chat", {
+      before: !!before, after: !!after, count: interval?.[1] ?? "", unit: interval?.[2] ?? "",
+      hour: daily?.[1] ?? "", minute: daily?.[2] ?? "", period: daily?.[3] ?? "",
+    })
+    if (kind) return { prompt: prompt === "before" ? before : after, trigger: { kind, ...cadence, ...(kind === "daily" && { timezone }) } }
   }
   if (explicit) invalid()
 }
@@ -202,7 +192,7 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
   const results: ScheduledJob[] = []
   const latest = schedule.last_run?.run_id
   const batch = { conversation, name: schedule.name, model: schedule.task.model, results, seen, synced: latest,
-    delay: schedule.status === "paused" ? 300000 : 30000, cursor: undefined as string | undefined }
+    delay: Number(recall("schedule-delay", { complete: true, paused: schedule.status === "paused" })), cursor: undefined as string | undefined }
   if (!latest || latest === poll.synced) return batch
   const { runs } = await client.runs(scheduleId)
   const history = runs.filter(r => r.schedule_id === scheduleId && r.status === "submitted" && r.job_id)
@@ -219,13 +209,15 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
     try {
       const job = await client.job(run.job_id!)
       const source = job.source_context
-      if (job.schedule_id === scheduleId && job.schedule_run_id === run.run_id &&
-          (job.owner_user_id === undefined || job.owner_user_id === context.user) &&
-          source?.kind === "bots" && source.bot_id === bot && source.workspace_id === context.workspace &&
-          source.conversation_id === conversation) {
-        if (["waiting", "running", "queued"].includes(job.status ?? "")) continue
-        results.push(guardrails?.secret_redaction ? await redactJob(settings, job) : job)
-      }
+      const delivery = decide("schedule-job", {
+        same_schedule: job.schedule_id === scheduleId, same_run: job.schedule_run_id === run.run_id,
+        same_owner: job.owner_user_id === undefined || job.owner_user_id === context.user,
+        same_bot: source?.bot_id === bot, same_workspace: source?.workspace_id === context.workspace,
+        same_conversation: source?.conversation_id === conversation,
+        kind: String(source?.kind ?? ""), status: String(job.status ?? ""),
+      })
+      if (delivery === "wait") continue
+      if (delivery === "deliver") results.push(guardrails?.secret_redaction ? await redactJob(settings, job) : job)
       delivered.add(run.run_id)
     } catch {
       // A failed read or redaction must not acknowledge this job.
@@ -234,7 +226,7 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
   batch.seen = history.filter(r => delivered.has(r.run_id)).map(r => r.run_id)
   if (batch.seen.length < history.length || !runs.some(r => r.run_id === latest)) {
     batch.synced = undefined
-    batch.delay = 4000
+    batch.delay = Number(recall("schedule-delay", { complete: false }))
   }
   return batch
 }

@@ -1,0 +1,53 @@
+// License status, offline grace windows and installation access. Signatures are verified before this point.
+import { Facts, bool, flag, listed, number, quoted, record, text } from "./facts.blasto";
+
+// The expiry is none, time or invalid. trial_days is -1 when there is no countdown.
+export function licenseStatus(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let status = text(input, "status").length > 0 ? text(input, "status") : "active";
+    if (status === "active" && (flag(input, "refused") || !flag(input, "has_terms"))) status = "invalid";
+    const current = text(input, "expiry") === "none" || (text(input, "expiry") === "time" && number(input, "remaining_ms") > 0.0);
+    if (status === "active" && !current) status = "expired";
+    let days: i64 = -1;
+    if (text(input, "plan") === "trial" && text(input, "expiry") === "time") {
+        days = 0;
+        if (number(input, "remaining_ms") > 0.0) days = i64(Math.ceil(number(input, "remaining_ms") / 86400000.0));
+    }
+    return record([
+        "status", quoted(status),
+        "valid", bool(status === "active"),
+        "is_comped", bool(text(input, "plan") === "free_comp"),
+        "is_trial", bool(text(input, "plan") === "trial"),
+        "trial_days", JSON.stringify(days)
+    ]);
+}
+
+// Only a previous positive decision can grant grace, and it never outlives the license. 0 means none.
+export function licenseGrace(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let until = number(input, "verified") + number(input, "hours") * 3600000.0;
+    if (flag(input, "has_expiry") && number(input, "expiry") < until) until = number(input, "expiry");
+    const open = until <= 8640000000000000.0 && until > number(input, "now");
+    return open ? until.toString() : "0";
+}
+
+// A saved approval applies only to the same key and Admin origin, inside its window.
+export function licenseOffline(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const open = flag(input, "same_key") && flag(input, "same_admin") && number(input, "saved_at") <= number(input, "now")
+        && number(input, "now") < number(input, "saved_at") + number(input, "hours") * 3600000.0;
+    return open ? "allow" : "deny";
+}
+
+// other means the manifest belongs to another tenant or product.
+export function licenseAccess(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "same_tenant") || !(listed(input, "products", "bots") || listed(input, "products", "*"))) return "other";
+    if (flag(input, "payment_required") || text(input, "access") !== "active") return "suspended_unpaid";
+    if (text(input, "state") !== "active" && text(input, "state") !== "grace") return "suspended_unpaid";
+    if (!flag(input, "has_issued") || number(input, "issued") > number(input, "now")) return "suspended_unpaid";
+    if (!flag(input, "unlimited") && !(flag(input, "has_expiry") && number(input, "now") < number(input, "expiry"))) return "suspended_unpaid";
+    if (!flag(input, "has_due") || !flag(input, "has_grace") || number(input, "grace_hours") < 0.0) return "suspended_unpaid";
+    if (number(input, "now") >= number(input, "due") + number(input, "grace_hours") * 3600000.0) return "suspended_unpaid";
+    return number(input, "now") < number(input, "due") ? "active" : "grace";
+}

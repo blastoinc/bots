@@ -1,15 +1,13 @@
 export const helpDialog = String.raw`
 <style>
-#help{background:var(--bg);color:var(--ink);max-height:90dvh}
 #help .row{margin-bottom:12px}
 #help button{white-space:normal}
 #help article,#helpHistory{white-space:pre-wrap}
 #helpHistory{overflow:auto;max-height:42dvh}
 #helpHistory .card{margin:6px 0}
-#helpHistory button{color:var(--accent);font-size:13px;border-radius:18px;margin:6px 5px 0 0}
-#help summary{color:var(--accent);font-weight:600}
+#helpHistory button{font-size:13px;border-radius:18px;margin:6px 5px 0 0}
+#help summary{font-weight:600}
 #help article{margin-top:12px}
-@media(max-width:520px){#helpOpen span{display:none}}
 </style>
 <dialog id="help" class="wide" aria-labelledby="helpTitle"></dialog>`
 
@@ -55,12 +53,11 @@ const helpCenter=(()=>{
   function open(tab,id){
     if(!key)return
     view=tab
-    panel.innerHTML='<div class="row"><h2 id="helpTitle">'+t('helpOpen')+'</h2><button id="helpClose">'+t('close')+'</button></div>'+
-      '<div class="row"><button id="docsTab">'+t('helpDocs')+'</button><button id="assistantTab">'+t('helpAssistant')+'</button></div><div id="helpBody"></div>'
+    panel.innerHTML='<div class="row"><h2 id="helpTitle">'+t('helpOpen')+'</h2><button id="helpClose" class="icon-btn" aria-label="'+t('close')+'">✕</button></div>'+
+      '<div class="segmented"><button id="docsTab">'+t('helpDocs')+'</button><button id="assistantTab">'+t('helpAssistant')+'</button></div><div id="helpBody"></div>'
     $('helpClose').onclick=()=>panel.close()
     for(const name of ['docs','assistant']){
       const button=$(name+'Tab')
-      button.classList.toggle('selected',name===tab)
       button.setAttribute('aria-pressed',String(name===tab))
       button.onclick=()=>open(name)
     }
@@ -72,12 +69,13 @@ const helpCenter=(()=>{
   const fold=value=>value.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'')
   async function reader(id){
     const body=$('helpBody'),lang=document.documentElement.lang
-    body.textContent=t('thinking')
+    body.textContent=''
+    showLoading(body)
     try{
       const data=docs?.language===lang?docs:await api('help/docs?lang='+lang)
       if(!body.isConnected)return
       docs=data
-      body.innerHTML='<div class="row"><input type="search" id="helpSearch" aria-label="'+t('helpSearch')+'" placeholder="'+t('helpSearch')+'">'+
+      body.innerHTML='<div class="row stackable"><input type="search" id="helpSearch" aria-label="'+t('helpSearch')+'" placeholder="'+t('helpSearch')+'">'+
         '<select id="helpCategory" aria-label="'+t('helpFilter')+'"><option value="">'+t('helpFilter')+'</option>'+
         data.categories.map(c=>'<option>'+esc(c)+'</option>').join('')+'</select></div><div id="helpResults"></div>'
       const search=$('helpSearch'),category=$('helpCategory')
@@ -94,13 +92,15 @@ const helpCenter=(()=>{
       filter()
       if(id)body.querySelector('details[open]')?.scrollIntoView({block:'start'})
       else search.focus()
-    }catch{body.textContent=t('failed')}
+    }catch(error){
+      if(body.isConnected){body.textContent='';showFailed(body,error,()=>reader(id))}
+    }
   }
   function chat(){
     $('helpBody').innerHTML='<small>'+t('helpPrivacy')+'</small><div id="helpHistory" role="log"></div>'+
       '<form id="helpForm"><label>'+t('helpPrompt')+'<textarea required maxlength="4000" rows="3" id="helpQuestion"></textarea></label>'+
       '<div class="row"><button class="primary" id="helpSend">'+t('send')+'</button><button type="button" id="helpClear">'+
-      t('helpClear')+'</button></div><small id="helpError" role="alert"></small></form>'
+      t('helpClear')+'</button></div></form>'
     $('helpClear').onclick=()=>{historyItems=[];save();draw()}
     $('helpForm').onsubmit=send
     draw()
@@ -115,17 +115,19 @@ const helpCenter=(()=>{
     for(const button of log.querySelectorAll('[data-article]'))button.onclick=()=>{
       open('docs',button.dataset.article)
     }
-    $('helpClear').disabled=$('helpSend').disabled=$('helpQuestion').disabled=busy
-    $('helpSend').textContent=t(busy?'thinking':'send')
+    $('helpClear').disabled=$('helpQuestion').disabled=busy
     log.scrollTop=log.scrollHeight
   }
-  async function send(event){
+  function send(event){
     event.preventDefault()
+    if(!$('helpQuestion').value.trim()||busy)return
+    return run($('helpSend'),'send',ask,{pendingLabel:t('thinking'),toast:false})
+  }
+  async function ask(){
     const content=$('helpQuestion').value.trim()
-    if(!content||busy)return
+    if(!content||busy)return CANCELLED
     const serial=++request
     busy=true
-    $('helpError').textContent=''
     $('helpQuestion').value=''
     historyItems.push({role:'user',content})
     draw()
@@ -133,17 +135,15 @@ const helpCenter=(()=>{
     try{
       const result=await api('help/ask','POST',{messages,language:document.documentElement.lang,
         platform:/Electron/i.test(navigator.userAgent)?'desktop':'web',page:'help/assistant'})
-      if(serial!==request)return
+      if(serial!==request)return CANCELLED
       historyItems.push({role:'assistant',content:result.answer,citations:result.citations,provider:result.provider,model:result.model})
       historyItems=historyItems.slice(-24)
       save()
-    }catch{
-      if(serial!==request)return
+    }catch(error){
+      if(serial!==request)return CANCELLED
       historyItems.pop()
-      if($('helpQuestion')){
-        $('helpQuestion').value=content
-        $('helpError').textContent=t('failed')
-      }
+      if($('helpQuestion'))$('helpQuestion').value=content
+      throw error
     }finally{
       if(serial===request){busy=false;draw();$('helpQuestion')?.focus()}
     }

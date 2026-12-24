@@ -215,5 +215,5 @@ test("UI includes Live Browser and Workers hooks with a valid script", () => {
     assert.ok(html.includes('id="' + id + '"'), id)
   for (const text of ["Take control", "Hand back to AI", "AI controlling", "You have control - AI paused", "Low disk"])
     assert.ok(html.includes(text), text)
-  new Function(html.match(/<script>([\s\S]*)<\/script>/)[1])
+  new Function(html.split("<script>").at(-1).split("</script>")[0])
 })

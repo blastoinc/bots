@@ -7,6 +7,7 @@ import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
 import { ATTACHMENT_POLICY } from "./attachments.ts"
 import { labels } from "./database.ts"
+import { actionScript, baseStyle, kitScript, navScript, navSheet, pageBody, pageHead, themeScript } from "./shell_ui.ts"
 import { catalogs, translator } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { INTL_LOCALES } from "./i18n/locale-format.ts"
@@ -26,47 +27,51 @@ const accept = Object.values(ATTACHMENT_POLICY.categories).flatMap(c => c.types.
 export function html(lang: Language = "en") {
   const t = translator(lang)
   return String.raw`<!doctype html>
-<html lang="${lang}" dir="ltr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blasto Bots</title>
+<html lang="${lang}" dir="ltr">
+${pageHead}
 <style>
-:root{color-scheme:light;--bg:#f7f6f2;--card:#fffefa;--ink:#302d29;--muted:#716e68;--line:#dedbd4;--accent:#ad4828;--blue:#315d99;--good:#10734f;--bad:#bc3438}
-:root.dark{color-scheme:dark;--bg:#1f1e1d;--card:#282725;--ink:#eeeae3;--muted:#b2aba1;--line:#45413d;--accent:#f29a75;--blue:#a0cafa;--good:#70dbab;--bad:#ff9393}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui;overflow-wrap:anywhere}
+${baseStyle}
+/* The canvas stays put. Only the conversation, the navigation and dialogs scroll. */
+:root{--main-h:calc(100dvh - var(--blasto-topbar-h) - env(safe-area-inset-top,0px));--blue:var(--blasto-info-text)}
 header,.row,main,form,.stack{display:flex;gap:10px}
 header,.row{align-items:center}
-header,nav,aside,dialog,.bubble,button,input,textarea,select{background:var(--card);color:inherit}
-strong,h2{font-size:18px;margin:0 auto 0 0}
-main{height:calc(100dvh - 48px);gap:0}
-nav,aside{padding:18px;width:235px;overflow:auto;border-right:1px solid var(--line)}
-aside{width:min(360px,36%);border-left:1px solid var(--line)}
+strong,h2{font-family:var(--blasto-font-heading);font-size:18px;margin:0 auto 0 0}
+h3{font-family:var(--blasto-font-heading);font-size:16px;margin:0}
+hr{width:100%;border:0;border-top:1px solid var(--line)}
+main{height:var(--main-h);gap:0}
+nav,aside{padding:18px;width:250px;overflow:auto;background:var(--blasto-surface-glass);border-right:1px solid var(--line)}
+aside{width:min(360px,36%);border-right:0;border-left:1px solid var(--line)}
 .stack,form{flex-direction:column}
-button,input,textarea,select,dialog,.bubble{border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;min-width:0}
-button{cursor:pointer;white-space:nowrap;flex-shrink:0}
-button:hover,.selected,a,.thinking{color:var(--accent);border-color:var(--accent)}
-.primary{background:#ac4628;color:white;border-color:transparent}
-.primary:hover{color:white;filter:brightness(1.12)}
-:disabled{opacity:.6;cursor:default}
+form>*,.stack>*{min-width:0}
+.row>button,.row>.button{flex-shrink:0;max-width:100%}
+.row>h2,.row>strong{flex:1 1 0;min-width:0}
 input:not([type=checkbox]),textarea,select{width:100%}
-#language{width:auto}
 textarea{resize:vertical}
-nav button{white-space:normal;width:100%;text-align:left;margin:2px 0}
-nav button:not(.selected){border-color:transparent}
 small,label,.note,p{color:var(--muted);font-size:13px}
-label input,label textarea,label select{color:var(--ink);font-size:15px}
+label input:not([type=checkbox]),label textarea,label select{display:block;margin-top:6px}
+label:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);cursor:pointer}
+label:has(>input[type=checkbox])>input{flex:none}
 small{display:block}
 section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 #log{flex:1;overflow:auto;padding:12px 0}
-.bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap}
-.user{margin-left:auto;background:var(--ink);color:var(--card)}
-.badge{display:inline-block;background:var(--bg);padding:2px 9px;border-radius:20px;color:var(--blue)}
-.waitlist-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.thinking{color:var(--blasto-accent-text)}
+nav .nav-item{font-size:14px;min-height:44px;margin:2px 0}
+nav .nav-item small{font-weight:400}
+nav label,nav select{margin-bottom:8px}
+nav p{margin:16px 0 4px}
+.bubble{max-width:85%;width:fit-content;margin:0 0 15px;padding:12px 16px;white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-card)}
+.bubble form{margin-top:10px;white-space:normal}
+.user{margin-left:auto;background:var(--blasto-accent-soft);border-color:transparent}
+.badge{display:inline-block;max-width:100%;padding:2px 10px;background:var(--blasto-info-bg);color:var(--blue);border:1px solid var(--blasto-info-border);border-radius:var(--blasto-radius-pill);font-size:12px}
+.badge.warn{background:var(--blasto-danger-bg);color:var(--bad);border-color:var(--blasto-danger-border)}
+.waitlist-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.waitlist-row>div{flex:1 1 12em;min-width:0}
 .waitlist-row input{margin-top:4px}
-.license{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px}
+.license{border:1px solid var(--line);border-radius:var(--blasto-radius-card);padding:14px;margin-top:14px}
 .license .row{flex-wrap:wrap}
-.license .badge{color:var(--accent);font-weight:600}
 .tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);background:var(--tint);border-color:var(--edge)}
-:root.dark .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
+:root[data-theme=dark] .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}}
 .tint>b{color:var(--name)}
 .handoff{border-left:3px solid var(--blue)}
 .icon{width:26px;height:26px;border-radius:7px;object-fit:cover;vertical-align:middle;flex-shrink:0}
@@ -75,86 +80,110 @@ section{flex:1;min-width:0;padding:20px max(16px,4vw)}
 .icons{display:flex;flex-shrink:0}
 .icons .icon+.icon{margin-left:-12px}
 .item{display:flex;align-items:center}
-.item [data-open]{flex:1 1 0;display:flex;align-items:center;gap:9px;white-space:normal}
-nav .item [data-pin]{width:auto;padding:6px;opacity:.45}
-nav .item [data-pin]:hover,nav .item [data-pin][aria-pressed=true]{opacity:1}
+.item [data-open]{flex:1 1 0;gap:9px}
+.item [data-pin]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent;opacity:.55}
+.item [data-pin]:hover,.item [data-pin]:focus-visible,.item [data-pin][aria-pressed=true]{opacity:1}
 .bubble small{margin-top:6px}
-.reply{border:0;background:none;padding:4px 0 0;font-size:13px;color:var(--blue)}
-.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:#ac4628;color:white;font-size:11px;font-weight:600;flex-shrink:0}
+.reply{min-height:44px;margin-bottom:-10px;border:0;background:none;padding:4px 0 0;font-size:13px;color:var(--blue)}
+.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:var(--blasto-accent-strong);color:var(--blasto-on-accent);font-size:11px;font-weight:600;flex-shrink:0}
 .unread:empty{display:none}
 .reply .unread{margin-left:6px}
-.bar{flex-wrap:wrap}
+.wrap,.bar{flex-wrap:wrap}
 .bar select{width:auto;max-width:100%}
-.bar button,.bar select{padding:5px 9px;font-size:13px}
-#replies button{white-space:normal;max-width:100%}
+.bar button,.bar select{padding:5px 12px;font-size:13px}
+#replies button{max-width:100%}
+.selected:not(.nav-item),[aria-pressed=true]:not([data-pin],.theme-segmented>*,.segmented>*){background:var(--blasto-accent-soft);color:var(--blasto-accent-text);border-color:var(--blasto-accent)}
 #panel .bubble{max-width:100%}
 .note{margin:14px 0;text-align:center}
-dialog{width:min(460px,94vw);padding:22px}
-dialog.wide{width:min(670px,95vw)}
-.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+dialog{width:min(480px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;padding:22px;background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--blasto-radius-lg);box-shadow:var(--blasto-shadow-overlay)}
+dialog.wide{width:min(700px,calc(100vw - 24px))}
+.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:var(--blasto-radius-md);min-width:0}
 .wide .row{flex-wrap:wrap}
 .wide .row select,.wide .row input:not([type=checkbox]){flex:1;min-width:120px}
-.wide button{white-space:normal}
 .wide progress{width:100%;accent-color:var(--accent)}
-.wide summary{cursor:pointer;color:var(--blue)}
+summary{min-height:44px;padding:10px 0;cursor:pointer;color:var(--blasto-accent-text)}
 .wide legend{font-weight:600}
 dialog section{padding:0}
-#notice:not(:empty){position:sticky;bottom:0;background:var(--card);padding:10px;border:1px solid var(--line);border-radius:8px}
+dialog::backdrop{background:#14131a8c}
+.actions{flex-wrap:wrap}
+dialog>form>.actions,aside>form>.actions{position:sticky;bottom:0;margin:0 -22px -22px;padding:12px 22px;background:var(--blasto-surface-raised);border-top:1px solid var(--line);z-index:1}
+aside>form>.actions{margin:0 -18px;padding:12px 18px}
+.appearance{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.appearance .theme-segmented{flex:1 1 230px}
 .checklist{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}
 .checklist small{text-transform:capitalize}
 .checklist .complete{color:var(--good)}
-.checklist .pending{color:var(--accent)}
+.checklist .pending{color:var(--warn)}
 #source .row{flex-wrap:wrap}#results{white-space:pre-wrap;max-height:32vh;overflow:auto;font-size:14px}
-dialog::backdrop{background:#14110d88}
-#menu,[hidden]{display:none!important}
-#error{position:fixed;bottom:12px;left:10%;background:var(--bad);color:white;padding:10px;border-radius:8px;z-index:5}
-#error:empty{display:none}
 #browser{width:min(680px,50%)}
 #browser .row,#browser form{margin-bottom:10px}
 #frame{display:block;width:100%;border:1px solid var(--line);border-radius:10px}
 #frame.human{border-color:var(--accent);cursor:crosshair}
 #snapshot{max-height:160px;overflow:auto;white-space:pre-wrap}
 #snapshot:empty{display:none}
-.wrap{flex-wrap:wrap}
-.chip button{border:0;background:none;padding:0 0 0 8px}
+.chip button{min-width:44px;min-height:36px;border:0;background:none;padding:0}
 .dropping #composer{outline:2px dashed var(--accent);outline-offset:6px;border-radius:10px}
 .files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .file{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;padding:8px 10px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;text-decoration:none;font-size:13px}
 .file img{max-width:min(220px,100%);max-height:160px;border-radius:7px}
 .file small{margin:0}
 #contextMeter{position:relative;font-size:13px;color:var(--muted)}
-#contextMeter summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none}
+#contextMeter summary{display:flex;align-items:center;gap:6px;list-style:none;color:inherit}
 #contextMeter i{display:block;width:44px;height:5px;background:var(--line);border-radius:5px;overflow:hidden}
 #contextBar{display:block;height:100%;background:var(--good)}
-[data-level=medium] #contextBar{background:var(--accent)}
+[data-level=medium] #contextBar{background:var(--warn)}
 [data-level=high] #contextBar{background:var(--bad)}
-#contextDetails{position:absolute;bottom:26px;left:0;width:max-content;max-width:80vw;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;z-index:1}
-.card{max-width:640px;margin:14px 0;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+#contextDetails{position:absolute;bottom:44px;left:0;width:max-content;max-width:min(80vw,320px);padding:10px 12px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--blasto-shadow-raised);z-index:1}
+#log .card{max-width:640px;margin:14px 0}
+.limited{max-width:560px}
 .diskBar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
 .diskBar div{height:100%;background:var(--good)}
 .low .diskBar div{background:var(--bad)}
-.badge.warn{color:var(--bad)}
-@media(max-width:760px){
-header{gap:5px;font-size:12px}#language,header button{padding:6px}
-#browser{width:96vw}
-#menu{display:block!important}
-nav,aside{position:fixed;inset:48px 0 0 auto;width:min(360px,96vw);box-shadow:0 12px 30px #0003;z-index:2}
-nav{left:0;right:auto;display:none}nav.open{display:block}
-section,header{padding:12px}button{padding:8px}}
+#navSheet nav{width:auto;padding:0;border:0;background:none;overflow:visible}
+#navSheet .nav-item{min-height:48px;font-size:15px}
+#sheetTools{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+@media(max-width:767px){
+ main>section{padding:12px max(12px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+ #title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ #titleRow{flex-wrap:wrap}
+ aside,#browser{position:fixed;inset:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px)) 0 0;width:auto;background:var(--blasto-surface-raised);z-index:90;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+ .bubble{max-width:94%}
+ dialog{padding:16px}
+ dialog>form>.actions{margin:0 -16px -16px;padding:12px 16px}
+}
+@media(max-width:639px){
+ .item [data-pin],.icon-btn{min-width:44px}
+ .row{flex-wrap:wrap}
+ .row>:is(input:not([type=checkbox]),select,label){flex:1 1 140px}
+ .row>textarea{flex:1 1 90px}
+ #composer{position:relative}
+ #contextMeter{position:static}
+ #contextDetails{right:0;bottom:56px;width:auto;max-width:none}
+ #composer .bar select,#composer .bar #modelInfo{flex:1 1 130px}
+ .actions>button{flex:1 1 130px}
+ .actions>.form-status{flex-basis:100%}
+ .stackable{flex-direction:column;align-items:stretch}
+}
 ${switcherStyle}
-</style>
-<header>${switcherHeader}<button id="menu" aria-label="${t("menu")}">☰</button><div class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<button id="theme">${t("dark")}</button><button id="logout">${t("logout")}</button></div></header>
+</style></head>
+${pageBody}
+<header class="blasto-topbar">${switcherHeader}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
+<button type="button" class="icon-btn" id="account" aria-controls="navSheet" aria-label="${t("account")}"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="8" r="4"/><path d="M3.5 19a7.5 7.5 0 0 1 15 0"/></svg></button>
+<button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
+<div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button id="logout">${t("logout")}</button></div></header>
+${navSheet(t)}
 <main>
 <nav id="nav"></nav>
 <section class="stack">
-<div class="row"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
-<div class="row" id="vibe" hidden style="flex-wrap:wrap">
+<div class="row" id="titleRow"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
+<div class="row wrap" id="vibe" hidden>
 <button id="pick">${t("linkVibe")}</button><button id="createVibe">${t("createVibe")}</button>
 <small id="context"></small></div>
+<div id="live" hidden></div>
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden>${t("thinking")}</div>
 <form id="setupChat" hidden>
-<div id="replies" class="row" style="flex-wrap:wrap"></div>
+<div id="replies" class="row wrap"></div>
 <div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
 </form>
 <form id="composer" hidden>
@@ -169,12 +198,12 @@ ${switcherStyle}
 <div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select>
 <select id="speedMode" aria-label="${t("speedMode")}"></select><small id="modelInfo"></small>
 <details id="contextMeter" hidden><summary><span id="contextLabel"></span><i><span id="contextBar"></span></i></summary><div id="contextDetails"></div></details>
-<button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false" style="margin-left:auto">${t("voiceMode")}</button></div>
+<button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false">${t("voiceMode")}</button></div>
 </form>
 </section>
 <aside hidden id="panel"></aside>
 <aside hidden id="browser" aria-label="${t("browser")}">
-<div class="row"><h2>${t("browser")}</h2><button id="closeBrowser" aria-label="Close">×</button></div>
+<div class="row"><h2>${t("browser")}</h2><button id="closeBrowser" class="icon-btn" aria-label="${t("close")}">✕</button></div>
 <div class="row wrap"><span id="controlStatus" class="badge" role="status">Connecting…</span><button id="control" class="primary">Take control</button></div>
 <form id="addressBar"><div class="row">
 <button type="button" data-browser="back" aria-label="Back">←</button><button type="button" data-browser="forward" aria-label="Forward">→</button><button type="button" data-browser="reload" aria-label="Reload">↻</button>
@@ -195,8 +224,9 @@ ${switcherStyle}
 ${remoteDialogs}
 ${helpDialog}
 ${trustDialog}
-<dialog id="modal"></dialog><div id="error" role="alert"></div>
+<dialog id="modal"></dialog>
 <dialog id="aiKeysDialog" class="wide" aria-label="${t("aiKeys")}"></dialog>
+${kitScript}
 <script>
 const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
 let strings=catalogs[document.documentElement.lang]
@@ -206,7 +236,7 @@ function t(key,vars={}){
 const locales=${JSON.stringify(INTL_LOCALES)}
 let clock
 function formatDateTime(value){
-  const date=new Date(value)
+  const date=new Date(value??NaN)
   return Number.isFinite(date.getTime())?clock.format(date):''
 }
 function applyLanguage(lang){
@@ -227,19 +257,22 @@ function applyLanguage(lang){
   $('mic').textContent=!Recognition?t('speechUnavailable'):listening?t('stop'):t('speak')
   $('language').ariaLabel=t('language')
   $('helpOpen').ariaLabel=$('helpOpen').querySelector('span').textContent=t('helpOpen')
-  $('menu').ariaLabel=t('menu')
+  $('menu').ariaLabel=$('sheetTitle').textContent=t('menu')
+  $('account').ariaLabel=t('account')
+  $('logout').textContent=t('logout')
+  $('sheetClose').ariaLabel=$('closeBrowser').ariaLabel=t('close')
+  appearance.localize()
   $('reply').ariaLabel=t('reply')
   $('thinking').textContent=t('thinking')
   $('draft').placeholder=t('message')
   $('attach').ariaLabel=$('attach').title=t('attachFiles')
   drawFiles()
   $('send').textContent=$('setupChat').querySelector('button.primary').textContent=t('send')
-  theme(document.documentElement.classList.contains('dark'))
 }
 const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
-let state,current,room,timer,version=0,last='',newest='',errorTimer,voice=false,listening
+let state,current,room,timer,version=0,last='',newest='',voice=false,listening
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
 let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
@@ -294,33 +327,22 @@ async function watch(v){
   try{
     const unread=await api('state/unread')
     if(v===version)badges(unread)
+    connection()
+  }catch(error){
+    if(v===version)connection(error)
   }finally{
     if(v===version)timer=setTimeout(()=>watch(v),6000)
   }
 }
-function theme(dark){
-  document.documentElement.classList.toggle('dark',dark)
-  $('theme').textContent=dark?t('light'):t('dark')
-}
-theme(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))
-$('theme').onclick=()=>{
-  const dark=!document.documentElement.classList.contains('dark')
-  localStorage.theme=dark?'dark':'light'
-  theme(dark)
-}
-$('menu').onclick=()=>$('nav').classList.toggle('open')
-window.onunhandledrejection=e=>{
-  const out=$('remote').open?$('remoteError'):$('vault').open?$('vaultError'):$('modal').open?$('notice'):$('error')
-  out.textContent=e.reason.message
-  clearTimeout(errorTimer)
-  errorTimer=setTimeout(()=>out.textContent='',5000)
-}
-$('logout').onclick=async()=>{
-  appSwitch.clear()
+${actionScript}
+${navScript}
+onAction($('logout'),'signOut',async()=>{
+  if(!leaveForms())return CANCELLED
   const {logout_url}=await api('logout','POST')
+  appSwitch.clear()
   helpCenter.identify(null)
   location.replace(logout_url||'/')
-}
+},{toast:false,errorBox:document.createElement('div')})
 async function api(path,method='GET',data){
   // The browser sets the multipart boundary for uploads.
   const upload=data instanceof FormData
@@ -347,8 +369,12 @@ function switcher(shared){
   return '<select id="workspace" aria-label="Workspace"><option>Personal Workspace</option><option '+(shared?'selected':'')+'>Shared Spaces</option></select>'
 }
 function bindSwitcher(){
-  $('workspace').onchange=e=>e.target.selectedIndex?spaces():load(null)
+  $('workspace').onchange=e=>{
+    if(!leaveForms()){e.target.selectedIndex=1-e.target.selectedIndex;return}
+    return e.target.selectedIndex?spaces():load(null)
+  }
   $('vibeActivity').onclick=vibe
+  navItems()
 }
 function badge(bot){
   return '<small class="badge">'+(bot.visibility_scope==='system_wide'?'System-Wide':'Workspace')+'</small>'
@@ -359,7 +385,11 @@ function botQuery(id=$('viewAs')?.value){
 async function spaces(id,botId=$('viewAs')?.value){
   clearTimeout(timer)
   const v=++version
-  const {spaces:items}=await api('spaces'+botQuery(botId))
+  const nav=$('nav')
+  nav.setAttribute('aria-busy','true')
+  let items
+  try{({spaces:items}=await api('spaces'+botQuery(botId)))}
+  finally{nav.removeAttribute('aria-busy')}
   if(version!==v)return
   current=items.find(x=>x.id===id)||items[0]
   room=null
@@ -368,13 +398,13 @@ async function spaces(id,botId=$('viewAs')?.value){
   closeBrowser()
   $('avatar').textContent=''
   $('liveBrowser').hidden=$('vibe').hidden=$('modelBar').hidden=$('voiceBar').hidden=true
-  $('nav').classList.remove('open')
   $('nav').innerHTML=switcher(true)+'<label>View as<select id="viewAs"><option value="">Human · '+esc(state.user_id)+'</option>'+
     state.bots.map(b=>'<option value="'+b.id+'" '+(botId===b.id?'selected':'')+'>Bot · '+esc(b.name)+'</option>').join('')+
     '</select></label><p>SHARED SPACES</p>'+items.map(x=>
-    '<button data-space="'+x.id+'" class="'+(x===current?'selected':'')+'">'+esc(x.name)+'<small>'+esc(x.scope.replace('_',' '))+'</small></button>'
+    '<button data-space="'+x.id+'"><span>'+esc(x.name)+'<small>'+esc(x.scope.replace('_',' '))+'</small></span></button>'
   ).join('')+'<button id="createSpace">+ New space</button><hr><button id="vibeActivity">Blasto Vibe</button>'
   bindSwitcher()
+  markNav($('nav').querySelector('[data-space="'+CSS.escape(current?.id||'')+'"]'))
   $('viewAs').onchange=()=>spaces()
   $('createSpace').hidden=!!botId
   $('nav').querySelectorAll('[data-space]').forEach(b=>b.onclick=()=>spaces(b.dataset.space))
@@ -383,16 +413,18 @@ async function spaces(id,botId=$('viewAs')?.value){
     input('Linked project ID (optional)','project_id'),async d=>{
       const {space}=await api('spaces','POST',d)
       await spaces(space.id)
-    })
+    },null,false,'create')
   $('setupChat').hidden=$('thinking').hidden=$('panel').hidden=true
-  $('title').textContent=current?.name||'Shared Spaces'
+  pageTitle(current?.name||'Shared Spaces')
+  connection()
+  clearErrors()
   $('edit').hidden=$('composer').hidden=!current
   $('draft').value=''
   clearFiles()
   $('log').textContent=current?.description||''
   if(!current){
     if(botId){$('log').textContent='No spaces visible to this bot.';return}
-    $('log').innerHTML='<p>Create a space to chat with people and bots.</p><button id="firstSpace">New space</button>'
+    $('log').innerHTML='<p>Create a space to chat with people and bots.</p><button id="firstSpace" class="primary">New space</button>'
     $('firstSpace').onclick=$('createSpace').onclick
     return
   }
@@ -400,8 +432,12 @@ async function spaces(id,botId=$('viewAs')?.value){
   $('edit').onclick=()=>participants(current)
   $('composer').hidden=!current.can_post
   $('draft').placeholder='Message '+current.name
+  showLoading($('log'))
   $('send').disabled=true
   poll(v)
+}
+function clearErrors(){
+  document.querySelectorAll('#composer .action-error,#setupChat .action-error').forEach(x=>x.remove())
 }
 function participants(space){
   const path='spaces/'+space.id+'/participants'
@@ -409,24 +445,26 @@ function participants(space){
   const eligible=state.bots.filter(b=>space.owner_user_id===state.user_id&&space.workspace_id===state.workspace_id&&
     !space.participants.some(p=>p.bot_id===b.id)&&(space.scope!=='system_wide'||b.visibility_scope==='system_wide'))
   const choices=eligible.map(b=>'<option value="'+b.id+'">Bot · '+esc(b.name)+'</option>').join('')
-  const list=space.participants.map(p=>'<div class="row"><span class="badge">'+(p.kind==='bot'?'Bot':'Human')+
-    '</span><div style="flex:1">'+esc(p.display_name)+'<small>'+esc(p.role)+'</small></div>'+
-    (admin&&p.id!==space.owner_user_id?'<button type="button" data-remove="'+esc(p.id)+'">Remove</button>':'')+'</div>').join('')
+  const list=space.participants.map(p=>'<div class="row wrap"><span class="badge">'+(p.kind==='bot'?'Bot':'Human')+
+    '</span><div style="flex:1 1 9em;min-width:0">'+esc(p.display_name)+'<small>'+esc(p.role)+'</small></div>'+
+    (admin&&p.id!==space.owner_user_id?'<button type="button" class="btn-danger" data-remove="'+esc(p.id)+'">Remove</button>':'')+'</div>').join('')
   editor('Participants',list+(admin?'<hr><label>Add participant<select name="bot_id"><option value="">Human</option>'+choices+'</select></label>'+
     input('User ID','user_id')+'<label>'+t('role')+'<select name="role"><option>collaborator</option><option>viewer</option><option>editor</option><option>admin</option></select></label>':''),async d=>{
-    if(!admin)return
+    if(!admin)return CANCELLED
     await api(path,'POST',d.bot_id?{kind:'bot',bot_id:d.bot_id,role:d.role}:{kind:'human',user_id:d.user_id,role:d.role})
     await spaces(space.id)
-  })
-  $('modal').querySelector('.primary').textContent=admin?'Add participant':'Done'
-  $('modal').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{
+  },null,false,'update')
+  const done=$('modal').querySelector('.primary')
+  done.textContent=admin?'Add participant':'Done'
+  if(!admin)done.onclick=e=>{e.preventDefault();$('modal').close()}
+  $('modal').querySelectorAll('[data-remove]').forEach(b=>onAction(b,'delete',async()=>{
+    if(!confirm(t('confirmDelete')))return CANCELLED
     await api(path+'/'+b.dataset.remove,'DELETE')
     $('modal').close()
     await spaces(space.id)
-  })
+  }))
 }
-async function vibe(){
-  const {entries}=await api('vibe/activity')
+const vibe=()=>openPanel('Blasto Vibe',()=>api('vibe/activity'),({entries})=>{
   editor('Blasto Vibe',input('Project ID','project',state.settings.core_project,'text','required pattern="[A-Za-z0-9_\-]+"')+
     '<label>Post as<select name="bot_id" required>'+state.bots.map(b=>'<option value="'+b.id+'" '+(current?.id===b.id?'selected':'')+'>'+esc(b.name)+'</option>').join('')+'</select></label>'+
     area('Activity','message','',3)+input('Item reference','target_ref')+
@@ -437,25 +475,26 @@ async function vibe(){
       const {project,marked,vibe_url,...data}=d
       const path='vibe/projects/'+project+'/activity'
       const body={...data,task_id:crypto.randomUUID(),marked:!!marked,vibe_url:vibe_url||undefined}
-      if(!await guardrails.preview(path,body))return
-      const result=await api(path,'POST',body)
-      $('error').textContent=result.forwarded?'Posted to Blasto Vibe':'Saved locally · Not forwarded'
-      setTimeout(()=>$('error').textContent='',4500)
-    })
-  $('modal').querySelector('.primary').textContent='Post activity'
-}
+      if(!await guardrails.preview(path,body))return CANCELLED
+      return api(path,'POST',body)
+    },null,false,'send',{once:true,toast:result=>t(result.forwarded?'vibePosted':'vibeLocal')})
+  $('modal').querySelector('.primary').textContent=t('vibePost')
+})
+${themeScript}
 async function load(id=current?.id){
   try { state=await api('state') }
   catch(error){
     applyLanguage(document.documentElement.lang)
     $('nav').innerHTML='<button id="recover">'+t('systemRecovery')+'</button><div id="recoveryPanel" class="stack"></div>'
-    $('recover').onclick=()=>recoveryPanel($('recoveryPanel'))
+    onAction($('recover'),'check',()=>recoveryPanel($('recoveryPanel')),{toast:false})
+    if(!wide.matches)BlastoUI.openNavSheet($('navSheet'),$('menu'))
     await recoveryPanel($('recoveryPanel'))
     throw error
   }
   helpCenter.identify(state)
   applyLanguage(state.settings.locale)
   appSwitch.identify(state)
+  appearance.identify(state)
   sidebar()
   badges(state.unread)
   $('model').innerHTML=options(modelOptions(),$('model').value||'auto')
@@ -487,16 +526,17 @@ function sidebar(){
   $('aiKeys').onclick=openAiKeys
   $('security').onclick=security
   $('health').onclick=health
-  $('nav').querySelectorAll('[data-open]').forEach(b=>{
-    b.classList.toggle('selected',b.dataset.open===current?.id)
-    b.onclick=()=>select(b.dataset.open)
-  })
-  $('nav').querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{
+  markNav(navButton(current?.id))
+  $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
+  $('nav').querySelectorAll('[data-pin]').forEach(b=>onAction(b,'save',async()=>{
+    if(!leaveForms())return CANCELLED
     const x=all.find(x=>x.id===b.dataset.pin)
     await api((x.members?'rooms/':'bots/')+x.id,'PUT',{pinned:!x.pinned})
     await load()
-  })
+    Array.from($('nav').querySelectorAll('[data-pin]')).find(y=>y.dataset.pin===x.id)?.focus()
+  },{pendingLabel:'…',successLabel:'✓',toast:()=>t('saved')}))
 }
+const navButton=id=>Array.from($('nav').querySelectorAll('[data-open]')).find(b=>b.dataset.open===id)
 function select(id){
   clearTimeout(timer)
   version++
@@ -504,11 +544,9 @@ function select(id){
   const changed=current?.id!==id
   current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
-  $('nav').classList.remove('open')
-  $('nav').querySelectorAll('[data-open]').forEach(b=>b.classList.toggle('selected',b.dataset.open===id))
-  $('health').classList.remove('selected')
-  $('security').classList.remove('selected')
-  $('workers').classList.remove('selected')
+  markNav(navButton(id))
+  connection()
+  clearErrors()
   $('panel').hidden=true
   closeBrowser()
   $('edit').hidden=$('composer').hidden=!current
@@ -527,7 +565,7 @@ function select(id){
   $('avatar').innerHTML=icons(current)
   $('log').textContent=''
   $('thinking').hidden=true
-  $('title').textContent=current?.name||t('build')
+  pageTitle(current?.name||t('build'))
   $('vibe').hidden=true
   $('setupChat').hidden=true
   $('reply').value=''
@@ -545,8 +583,13 @@ function select(id){
   $('send').disabled=true
   modelStatus()
   $('edit').textContent=room?t('editRoom'):t('inspect')
-  $('edit').onclick=()=>room?editRoom(current):$('panel').hidden?inspect(current):$('panel').hidden=true
+  $('edit').onclick=()=>{
+    if(room)editRoom(current)
+    else if($('panel').hidden)inspect(current)
+    else if(leaveForms($('panel')))$('panel').hidden=true
+  }
   $('draft').placeholder=room?t('mention',{name:state.bots.find(b=>room.includes(b.id))?.name||'bot'}):t('direct',{name:current.name})
+  showLoading($('log'))
   poll(++version)
 }
 function setupChat(){
@@ -563,25 +606,25 @@ function setupChat(){
     const button=document.createElement('button')
     button.type='button'
     button.textContent=replyLabels[i]
-    button.onclick=()=>{input.value=reply;form.requestSubmit()}
+    onAction(button,'send',()=>respond(reply),{toast:false})
     $('replies').append(button)
   }
   log.scrollTop=log.scrollHeight
-  form.onsubmit=async e=>{
-    e.preventDefault()
+  // The answer stays in place until setup accepts it, so a retry sends the same one.
+  async function respond(value){
     const v=version
-    const data=step==='token'?{token:input.value}:{text:input.value}
+    const data=step==='token'?{token:value}:{text:value}
     if(step==='model'&&$('setupSpeed').value)data.speed_mode=$('setupSpeed').value
-    input.value=''
-    form.hidden=true
     $('thinking').hidden=false
     try{
       await api('onboarding','POST',{revision,...data})
+      input.value=''
       await load()
     }finally{
-      if(v===version){form.hidden=false;$('thinking').hidden=true}
+      if(v===version)$('thinking').hidden=true
     }
   }
+  onSubmit(form,'send',()=>respond(input.value),{toast:false})
 }
 function thread(){
   return current.kind==='shared_space'?'spaces/'+current.id+'/messages'+botQuery():'threads/'+current.id+'/messages'
@@ -730,7 +773,7 @@ function hush(){
     listening.onend=listening.onerror=null
     listening.abort()
     listening=null
-    $('mic').textContent='🎤 Speak'
+    $('mic').textContent=t('speak')
   }
   window.speechSynthesis?.cancel()
 }
@@ -758,7 +801,7 @@ $('mic').onclick=()=>{
   }
   listening.onend=()=>{
     listening=null
-    $('mic').textContent='🎤 Speak'
+    $('mic').textContent=t('speak')
     if(heard&&!$('send').disabled)$('composer').requestSubmit()
   }
   $('mic').textContent=t('stop')
@@ -791,14 +834,16 @@ $('log').onclick=e=>{
   if(button)openThread(button.dataset.reply)
 }
 function openThread(id){
+  if(!leaveForms($('panel')))return
   closeBrowser()
   const panel=$('panel'),path=thread()
-  panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button aria-label="Close">×</button></div><div></div>'+
+  panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button class="icon-btn" aria-label="'+t('close')+'">✕</button></div><div></div>'+
     '<div class="thinking" hidden>'+t('thinking')+'</div><form><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
     '<button class="primary">'+t('respondThread')+'</button></form></div>'
   panel.hidden=false
   const root=panel.firstChild
   const [,log,busy,form]=root.children
+  showLoading(log)
   const [text,send]=form.children
   const open=()=>panel.firstChild===root&&!panel.hidden
   let wait,seen
@@ -808,6 +853,7 @@ function openThread(id){
     try{
       const [{parent,messages,thinking},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
       if(!open())return
+      connection()
       viewed(unread,id)
       busy.hidden=!thinking
       send.disabled=thinking
@@ -816,11 +862,13 @@ function openThread(id){
       seen=key
       log.innerHTML=[parent,...messages].map(m=>bubble(m,false)).join('')
       questionForms(log,messages,async answer=>{
-        if(send.disabled)return
+        if(send.disabled)throw Error(t('threadBusy'))
         await api(path,'POST',{answer,parent_id:id,...turn()})
         await refresh()
       },1)
       form.scrollIntoView({block:'nearest'})
+    }catch(error){
+      if(open())connection(error)
     }finally{
       clearTimeout(wait)
       if(open())wait=setTimeout(refresh,busy.hidden?6000:1500)
@@ -832,18 +880,17 @@ function openThread(id){
       if(!send.disabled)form.requestSubmit()
     }
   }
-  form.onsubmit=async e=>{
+  form.onsubmit=e=>{
     e.preventDefault()
-    const value=text.value.trim()
-    if(!value||send.disabled)return
-    send.disabled=true
-    try{
-      await api(path,'POST',{text:value,parent_id:id,...turn()})
-      text.value=''
-    }finally{
-      send.disabled=false
-      refresh()
-    }
+    if(!text.value.trim()||send.disabled)return
+    run(send,'send',async()=>{
+      const value=text.value.trim()
+      if(!value)return CANCELLED
+      try{
+        await api(path,'POST',{text:value,parent_id:id,...turn()})
+        if(text.value.trim()===value)text.value=''
+      }finally{refresh()}
+    },{toast:false,once:true})
   }
   refresh()
 }
@@ -851,6 +898,7 @@ async function poll(v){
   try{
     const [{messages,thinking,vibe,context_usage},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
+    connection()
     if(current.kind==='shared_space'){
       badges(unread)
     }else{
@@ -879,13 +927,15 @@ async function poll(v){
     $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
       '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+t('members')+' · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||displayRole(current)||''))+'</p>'
     questionForms($('log'),messages,async answer=>{
-      if($('send').disabled)return
+      if($('send').disabled)throw Error(t('threadBusy'))
       await api(thread(),'POST',{answer,...turn()})
       if(v===version){clearTimeout(timer);poll(v)}
     })
     // A new reply count alone should not move the reader.
     if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
     newest=tail
+  }catch(error){
+    if(v===version)connection(error)
   }finally{
     if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
   }
@@ -896,28 +946,30 @@ $('draft').onkeydown=e=>{
     if(!$('send').disabled)$('composer').requestSubmit()
   }
 }
-$('composer').onsubmit=async e=>{
+$('composer').onsubmit=e=>{
   e.preventDefault()
-  const text=$('draft').value.trim(),files=pending
-  if((!text&&!files.length)||$('send').disabled)return
-  const v=++version
-  clearTimeout(timer)
-  $('send').disabled=true
-  try{
-    const path=thread(),shared=current.kind==='shared_space',asBot=shared&&botQuery()
-    const body=shared?{content:text}:{text,...turn()}
-    Object.assign(body,await uploadFiles(files,shared?{space_id:current.id}:{thread_id:current.id}))
-    if(asBot){
-      body.task_id=crypto.randomUUID()
-      if(!await guardrails.preview(path,body))return
-    }
-    await api(path,'POST',body)
-    if(v===version){
-      $('draft').value=''
-      pending=pending.filter(x=>!files.includes(x))
-      drawFiles()
-    }
-  }finally{if(v===version)poll(v)}
+  if((!$('draft').value.trim()&&!pending.length)||$('send').disabled)return
+  run($('send'),'send',async()=>{
+    const draft=$('draft').value,text=draft.trim(),files=pending
+    if(!text&&!files.length)return CANCELLED
+    const v=++version
+    clearTimeout(timer)
+    try{
+      const path=thread(),shared=current.kind==='shared_space',asBot=shared&&botQuery()
+      const body=shared?{content:text}:{text,...turn()}
+      Object.assign(body,await uploadFiles(files,shared?{space_id:current.id}:{thread_id:current.id}))
+      if(asBot){
+        body.task_id=crypto.randomUUID()
+        if(!await guardrails.preview(path,body))return CANCELLED
+      }
+      await api(path,'POST',body)
+      if(v===version){
+        if($('draft').value===draft)$('draft').value=''
+        pending=pending.filter(x=>!files.includes(x))
+        drawFiles()
+      }
+    }finally{if(v===version)poll(v)}
+  },{toast:false,once:true})
 }
 function input(label,key,value='',type='text',extra=''){
   return '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>'
@@ -925,25 +977,32 @@ function input(label,key,value='',type='text',extra=''){
 function area(label,key,value,rows=5){
   return '<label>'+label+'<textarea name="'+key+'" rows="'+rows+'">'+esc(value)+'</textarea></label>'
 }
-function editor(title,fields,submit,remove,panel=false){
-  $('nav').classList.remove('open')
+function editor(title,fields,submit,remove,panel=false,verb='save',opts){
   const el=$(panel?'panel':'modal')
-  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" aria-label="'+t('close')+'">×</button></div>'+fields+
-    '<div class="row"><button class="primary">'+t('save')+'</button>'+(remove?'<button type="button">'+t('delete')+'</button>':'')+'</div>'+(panel?'':'<small id="notice"></small>')+'</form>'
-  const close=()=>panel?el.hidden=true:el.close()
+  if(!panel)el.classList.remove('wide')
+  el.innerHTML='<form><div class="row"><h2>'+title+'</h2><button type="button" class="icon-btn" aria-label="'+t('close')+'">✕</button></div>'+fields+
+    '<div class="row actions"><button class="primary">'+t('save')+'</button>'+(remove?'<button type="button" class="btn-danger">'+t('delete')+'</button>':'')+'</div></form>'
   const form=el.firstChild
-  form.querySelector('button').onclick=close
-  if(remove)form.querySelector('button.primary').nextSibling.onclick=async()=>{
-    if(confirm(t('confirmDelete'))){await remove();close()}
+  const close=()=>{
+    if(form.dataset.formState)BlastoUI.setFormDirty(form,false)
+    if(panel)el.hidden=true
+    else el.close()
   }
-  form.onsubmit=async e=>{
-    e.preventDefault()
-    const data=new FormData(form)
-    await submit(Object.fromEntries(data),data)
+  form.querySelector('button').onclick=()=>{if(leaveForms(el))close()}
+  if(remove)onAction(form.querySelector('.actions .btn-danger'),'delete',async()=>{
+    if(!confirm(t('confirmDelete')))return CANCELLED
+    await remove()
     close()
-  }
+  })
+  track(form)
+  onSubmit(form,verb,async()=>{
+    const data=new FormData(form)
+    const result=await submit(Object.fromEntries(data),data)
+    if(result!==CANCELLED)close()
+    return result
+  },opts)
   if(panel){closeBrowser();el.hidden=false}
-  else el.showModal()
+  else if(!el.open)el.showModal()
 }
 function closeBrowser(){
   browserVersion++
@@ -956,8 +1015,9 @@ function closeBrowser(){
   $('browser').hidden=true
 }
 $('closeBrowser').onclick=closeBrowser
-$('liveBrowser').onclick=async()=>{
-  if(!$('browser').hidden)return closeBrowser()
+onAction($('liveBrowser'),'connect',async()=>{
+  if(!$('browser').hidden){closeBrowser();return CANCELLED}
+  if(!leaveForms($('panel')))return CANCELLED
   const v=++browserVersion
   const path='bots/'+current.id+'/browser/sessions'
   $('panel').hidden=true
@@ -976,15 +1036,17 @@ $('liveBrowser').onclick=async()=>{
     throw e
   }
   watchBrowser(v)
-}
+},{toast:false})
 async function watchBrowser(v){
   clearTimeout(browserTimer)
   try{
     const s=await api('browser/sessions/'+browserId+'/stream')
-    if(v===browserVersion)drawBrowser(s)
+    if(v===browserVersion){connection();drawBrowser(s)}
   }catch(e){
-    if(v===browserVersion&&e.status===404)closeBrowser()
-    throw e
+    if(v===browserVersion){
+      if(e.status===404)closeBrowser()
+      connection(e)
+    }
   }finally{
     if(v===browserVersion)browserTimer=setTimeout(()=>watchBrowser(v),1500)
   }
@@ -993,7 +1055,7 @@ function drawBrowser(s){
   human=s.controller==='human'
   viewport=s.viewport
   $('controlStatus').textContent=human?'You have control - AI paused':'AI controlling'
-  $('control').textContent=human?'Hand back to AI':'Take control'
+  if(!$('control').dataset.state)$('control').textContent=human?'Hand back to AI':'Take control'
   if(document.activeElement!==$('address'))$('address').value=s.url
   $('frame').hidden=!s.frame
   if(s.frame&&$('frame').src!==s.frame)$('frame').src=s.frame
@@ -1004,14 +1066,14 @@ function drawBrowser(s){
 // Requests run in order so typing, clicks and handback cannot overtake each other.
 function send(sub,data){
   const id=browserId
-  const run=queue.then(async()=>{
+  const job=queue.then(async()=>{
     if(!id)return
     const result=await api('browser/sessions/'+id+'/'+sub,'POST',data)
     if(id===browserId)watchBrowser(++browserVersion)
     return result
   })
-  queue=run.catch(()=>{})
-  return run.then(x=>x)
+  queue=job.catch(()=>{})
+  return job.then(x=>x)
 }
 const act=data=>send('action',{actor:'human',...data})
 function flushTyped(){
@@ -1019,30 +1081,32 @@ function flushTyped(){
   if(typed)act({action:'type',text:typed})
   typed=''
 }
-$('control').onclick=()=>{
+// Browser input is never repeated automatically, so these offer no Retry once the server may have it.
+const browserAction={once:true,toast:false}
+onAction($('control'),'update',()=>{
   flushTyped()
-  send('control',{controller:human?'ai':'human'})
-}
-$('browser').querySelectorAll('[data-browser]').forEach(b=>b.onclick=()=>act({action:b.dataset.browser}))
-$('addressBar').onsubmit=e=>{
-  e.preventDefault()
-  act({action:'navigate',url:$('address').value})
+  return send('control',{controller:human?'ai':'human'})
+},{...browserAction,resetMs:0})
+$('browser').querySelectorAll('[data-browser]').forEach(b=>
+  onAction(b,'work',()=>act({action:b.dataset.browser}),{...browserAction,pendingLabel:'…',successLabel:'✓'}))
+onSubmit($('addressBar'),'load',()=>{
+  const url=$('address').value
   $('address').blur()
-}
-$('quickAction').onsubmit=async e=>{
-  e.preventDefault()
+  return act({action:'navigate',url})
+},browserAction)
+onSubmit($('quickAction'),'work',async()=>{
   const id=browserId,value=$('quickValue').value
   const [x,y]=value.split(',').map(n=>n.trim()?Number(n):NaN)
   // The server reads only the fields its action needs.
   const done=await act({action:$('quick').value,url:value,text:value,key:value,x,y,dy:Number(value)||400})
   if(id===browserId)$('snapshot').textContent=done?.result?.dom||''
-}
-$('endBrowser').onclick=async()=>{
+},browserAction)
+onAction($('endBrowser'),'work',async()=>{
   const id=browserId
-  if(!id)return
+  if(!id)return CANCELLED
   await api('browser/sessions/'+id,'DELETE')
   if(id===browserId)closeBrowser()
-}
+})
 $('frame').onclick=e=>{
   if(!human)return
   const box=$('frame').getBoundingClientRect()
@@ -1069,17 +1133,7 @@ $('frame').onkeydown=e=>{
   }else return
   e.preventDefault()
 }
-async function workers(){
-  select(null)
-  const v=version
-  $('title').textContent=t('workers')
-  $('workers').classList.add('selected')
-  $('log').innerHTML='<p>Loading…</p>'
-  const {workers,summary,message}=await api('workers').catch(e=>{
-    if(v===version)$('log').innerHTML='<p>Could not load workers.</p>'
-    throw e
-  })
-  if(v!==version)return
+const workers=()=>openView('workers',t('workers'),()=>api('workers'),({workers,summary,message})=>{
   const badge=(text,warn)=>'<span class="badge'+(warn?' warn':'')+'">'+esc(text)+'</span>'
   const gb=(free,total)=>(free??'?')+' GB free of '+(total??'?')+' GB'
   const uptime=s=>s===null?'unknown':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
@@ -1092,15 +1146,31 @@ async function workers(){
       '<small>CPU · '+(w.cpu_count??'?')+' cores · load '+(w.load_avg.join(' ')||'unknown')+' · up '+uptime(w.uptime_s)+'</small>'+
       '<small>'+esc([w.os,w.arch].filter(Boolean).join(' / ')||'Unknown OS')+' · '+w.active_workspaces+' workspaces · '+w.active_browser_sessions+' browser sessions</small>'+
       '<div class="row wrap">'+[...w.toolchains,...w.capabilities].map(x=>badge(x)).join('')+'</div></div>').join('')||'<p>'+esc(message)+'</p>')
+})
+const readFile=file=>new Promise((resolve,reject)=>{
+  const reader=new FileReader()
+  reader.onload=()=>resolve(reader.result)
+  reader.onerror=()=>reject(reader.error)
+  reader.readAsDataURL(file)
+})
+const hasEdits=root=>!!root.querySelector('form[data-form-state=dirty],form[data-form-state=error]')
+// File inputs have no button, so a status strip below the field shows the upload.
+async function uploading(field,task){
+  const host=field.uploadStatus||=document.createElement('div')
+  field.parentNode.after(host)
+  field.disabled=true
+  report(host,{kind:'info',label:t('uploading'),progress:true})
+  try{
+    await task()
+    report(host,{kind:'success',label:t('uploaded')})
+    notify(t('uploaded'))
+  }catch(error){
+    report(host,{kind:'danger',label:t('uploadFailed'),summary:error.message})
+  }finally{field.disabled=false}
 }
 async function readIcon(file){
   if(file.size>262144)throw Error('Choose an image up to 256 KB')
-  const src=await new Promise((resolve,reject)=>{
-    const reader=new FileReader()
-    reader.onload=()=>resolve(reader.result)
-    reader.onerror=()=>reject(reader.error)
-    reader.readAsDataURL(file)
-  })
+  const src=await readFile(file)
   // The server reads colors from SVG source.
   if(file.type==='image/svg+xml')return {src}
   const img=new Image()
@@ -1124,12 +1194,13 @@ async function readIcon(file){
   return {src,color:best&&'#'+best.slice(1).map(c=>Math.round(c/best[0]).toString(16).padStart(2,'0')).join('')}
 }
 function inspect(bot={}){
+  if(!leaveForms($('panel')))return
   const r=bot.routing||{}
   const path='bots/'+bot.id
   let newIcon
-  editor(bot.id?t('inspect'):t('newBot'),'<div class="row"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
+  editor(bot.id?t('inspect'):t('newBot'),'<div class="row wrap"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
     '<label>Upload icon · up to 256 KB<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>'+
-    '<div class="row"><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
+    '<div class="row" data-separate><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
     (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions)+
     '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
@@ -1144,7 +1215,7 @@ function inspect(bot={}){
       const routing={difficulty,provider,model,smart_routing:!!d.smart_routing,speed_mode:d.speed_mode||null}
       const saved=await api(bot.id?path:'bots',bot.id?'PUT':'POST',{name,role,system_instructions,routing,icon:newIcon})
       await load(saved.id)
-    },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true)
+    },bot.id?async()=>{await api(path,'DELETE');await load(null)}:null,true,bot.id?'save':'create')
   const {provider,model,speed_mode}=$('panel').querySelector('form').elements
   provider.oninput=model.oninput=()=>{
     const entries=modelOptions().filter(m=>m.model!=='auto'&&(!provider.value||!m.provider||m.provider===provider.value))
@@ -1173,37 +1244,38 @@ function inspect(bot={}){
   }
   $('iconFile').onchange=async e=>{
     const file=e.target.files[0]
-    if(file)await setIcon(await readIcon(file))
+    e.target.value=''
+    if(file)await uploading(e.target,async()=>setIcon(await readIcon(file)))
   }
-  $('iconMake').onclick=async()=>{
+  onAction($('iconMake'),'generate',async()=>{
     const prompt=$('iconPrompt').value.trim()
-    if(!prompt)return $('iconPrompt').focus()
+    if(!prompt){$('iconPrompt').focus();return CANCELLED}
     await setIcon({prompt})
-  }
+  })
   $('iconPrompt').onkeydown=e=>{
     if(e.key==='Enter'){
       e.preventDefault()
       $('iconMake').click()
     }
   }
-  if(bot.id)$('iconAuto').onclick=()=>setIcon({})
+  if(bot.id)onAction($('iconAuto'),'generate',()=>setIcon({}))
   if(!bot.id)return
   const system=bot.visibility_scope==='system_wide'
   $('panel').insertAdjacentHTML('afterbegin','<div class="row">'+badge(bot)+'<button id="scope">'+(system?'Limit to workspace':'Make system-wide')+'</button></div>')
-  $('scope').onclick=async()=>{
+  onAction($('scope'),'update',async()=>{
+    if(!leaveForms($('panel')))return CANCELLED
     await api(path+'/scope','PATCH',{visibility_scope:system?'workspace':'system_wide'})
     await load(bot.id)
-  }
+  })
   $('panel').insertAdjacentHTML('beforeend','<label>Upload icon to object storage<input id="icon" type="file" accept="image/png,image/jpeg,image/webp"></label>')
   $('icon').onchange=async e=>{
     const file=e.target.files[0]
-    if(!file)return
-    const reader=new FileReader()
-    reader.onload=async()=>{
-      await api('storage/objects','POST',{kind:'icon',bot_id:bot.id,content_type:file.type,content_base64:reader.result.split(',')[1]})
-      await load(bot.id)
-    }
-    reader.readAsDataURL(file)
+    e.target.value=''
+    if(file)await uploading(e.target,async()=>{
+      const url=await readFile(file)
+      await api('storage/objects','POST',{kind:'icon',bot_id:bot.id,content_type:file.type,content_base64:url.split(',')[1]})
+      if(!hasEdits($('panel')))await load(bot.id)
+    })
   }
   $('panel').insertAdjacentHTML('beforeend','<p>'+t('files')+'</p><div class="stack" id="files"></div>')
   for(const f of [...bot.files,{}]){
@@ -1216,8 +1288,11 @@ function inspect(bot={}){
         state=await api('state')
         current=state.bots.find(b=>b.id===bot.id)
         const form=$('panel').querySelector('form')
+        const edited=form.dataset.formState
+        if(edited)BlastoUI.setFormDirty(form,false)
         inspect(current)
-        $('panel').firstChild.replaceWith(form)
+        $('panel').querySelector('form').replaceWith(form)
+        if(edited)BlastoUI.setFormDirty(form,edited)
       }
       editor(t('botFile'),input(t('filename'),'name',f.name,'text','required')+area(t('content'),'content',f.content,12),
         async d=>{await api(url,f.id?'PUT':'POST',d);await refresh()},
@@ -1232,66 +1307,55 @@ function editRoom(x={}){
     (!state.bots.length?'<small>'+t('first')+'</small>':''),async(d,data)=>{
       const saved=await api(x.id?path:'rooms',x.id?'PUT':'POST',{name:d.name,description:d.description,members:data.getAll('members')})
       await load(saved.id)
-    },x.id?async()=>{await api(path,'DELETE');await load(null)}:null)
+    },x.id?async()=>{await api(path,'DELETE');await load(null)}:null,false,x.id?'save':'create')
 }
-async function health(){
-  select(null)
+const health=()=>openView('health',t('health').replace('&amp;','&'),()=>Promise.all([api('health/status'),api('snapshots')]),([h,{snapshots}])=>{
   const v=version
-  $('health').classList.add('selected')
-  $('title').textContent='Health & storage'
-  $('log').textContent='Checking fleet…'
-  const [h,{snapshots}]=await Promise.all([api('health/status'),api('snapshots')])
-  if(v!==version)return
-  const badge=status=>'<span class="badge" style="color:var(--'+(status==='healthy'?'good':status==='recovering'?'blue':'bad')+')">'+esc(status)+'</span>'
+  const kind=status=>({healthy:'success',recovering:'info'})[status]||'danger'
+  const badge=status=>'<span class="pill pill-'+kind(status)+'">'+esc(status)+'</span>'
   const time=value=>value?esc(formatDateTime(value)):'Unknown'
-  $('log').innerHTML='<div class="stack" style="max-width:520px"><div class="row"><h2>Fleet '+badge(h.status)+'</h2><button id="refresh">Refresh</button></div>'+
-    '<small>Last context sync · '+time(h.last_context_sync_at)+' · Core storage · '+esc(h.fleet.storage_backend||'Unknown')+'</small>'+
-    h.workers.map(w=>'<div class="row"><div style="flex:1">'+esc(w.id)+' '+badge(w.status)+'<small>'+esc(w.storage_backend||'Unknown')+' · '+time(w.last_context_sync_at)+'</small></div>'+
+  $('log').innerHTML='<div class="stack limited"><div class="row"><h2>Fleet</h2><button id="refresh">Refresh</button></div><div id="fleetStatus"></div>'+
+    h.workers.map(w=>'<div class="row wrap"><div style="flex:1 1 12em;min-width:0">'+esc(w.id)+' '+badge(w.status)+'<small>'+esc(w.storage_backend||'Unknown')+' · '+time(w.last_context_sync_at)+'</small></div>'+
       '<button data-recover="'+esc(w.id)+'" '+(w.status==='recovering'?'disabled':'')+'>Recover</button></div>').join('')+
     '<hr><h2>Bot storage · '+esc(h.storage_backend)+'</h2><label>Backend for new objects<select id="backend">'+
     h.capabilities.storage_backends.runtime.map(b=>'<option '+(b===h.storage_backend?'selected':'')+'>'+esc(b)+'</option>').join('')+
     '</select></label><small>Configure bindings and secrets on the Worker first. Keep earlier backends available for reads.</small>'+
-    '<button id="apply">Save backend</button><hr><div class="row"><h2>Snapshots</h2><button id="backup">Back up now</button></div>'+
-    snapshots.map(s=>'<div class="row"><div style="flex:1">'+time(s.created_at)+'<small>'+esc(s.storage_backend)+' · '+s.size_bytes+' bytes</small></div>'+
+    '<button id="apply" class="primary">Save backend</button><hr><div class="row wrap"><h2>Snapshots</h2><button id="backup">Back up now</button></div>'+
+    snapshots.map(s=>'<div class="row wrap"><div style="flex:1 1 12em;min-width:0">'+time(s.created_at)+'<small>'+esc(s.storage_backend)+' · '+s.size_bytes+' bytes</small></div>'+
       '<button data-restore="'+esc(s.id)+'">Restore</button></div>').join('')+'</div>'
-  $('refresh').onclick=health
-  function action(button,run){
-    button.onclick=async()=>{
-      button.disabled=true
-      try{await run()}finally{button.disabled=false}
-    }
-  }
-  action($('apply'),async()=>{
+  report($('fleetStatus'),{kind:kind(h.status),label:h.status,summary:'Core storage · '+(h.fleet.storage_backend||'Unknown')+
+    ' · Last context sync · '+(formatDateTime(h.last_context_sync_at)||'Unknown')})
+  const refresh=()=>{if(v===version)return health()}
+  onAction($('refresh'),'check',refresh,{toast:false})
+  onAction($('apply'),'save',async()=>{
     await api('storage/config','PUT',{backend:$('backend').value})
-    if(v===version)await health()
+    await refresh()
   })
-  action($('backup'),async()=>{
+  onAction($('backup'),'create',async()=>{
     await api('snapshots','POST',{})
-    if(v===version)await health()
-  })
-  $('log').querySelectorAll('[data-recover]').forEach(b=>action(b,async()=>{
+    await refresh()
+  },{toast:()=>t('snapshotCreated')})
+  $('log').querySelectorAll('[data-recover]').forEach(b=>onAction(b,'start',async()=>{
     const body={worker_id:b.dataset.recover}
-    if(!await guardrails.preview('health/recover',body))return
+    if(!await guardrails.preview('health/recover',body))return CANCELLED
     await api('health/recover','POST',body)
-    b.replaceWith('Recovery requested')
-  }))
-  $('log').querySelectorAll('[data-restore]').forEach(b=>action(b,async()=>{
-    if(!confirm('Replace bots, groups and messages with this snapshot?'))return
+  },{once:true,toast:()=>t('recoveryRequested'),onSuccess(){b.disabled=true}}))
+  $('log').querySelectorAll('[data-restore]').forEach(b=>onAction(b,'restore',async()=>{
+    if(!confirm('Replace bots, groups and messages with this snapshot?'))return CANCELLED
     await api('snapshots/'+b.dataset.restore+'/restore','POST',{})
     await load(null)
   }))
-}
-async function sourceControl(){
-  $('nav').classList.remove('open')
+})
+const sourceControl=()=>openPanel(t('source'),()=>api('vcs/bindings'),bindings=>{
   const modal=$('modal')
-  let bindings=await api('vcs/bindings')
+  modal.classList.remove('wide')
   const options=state.capabilities.vcs_providers.map(p=>
     '<option value="'+esc(p)+'">'+esc(({github:'GitHub',bitbucket:'Bitbucket',origin:'Origin (Cursor/Grok)'})[p]||p)+'</option>').join('')
-  modal.innerHTML='<form id="source"><div class="row"><h2>'+t('source')+'</h2><button type="button" id="dismiss">Close</button></div>'+
+  modal.innerHTML='<form id="source"><div class="row"><h2>'+t('source')+'</h2><button type="button" class="icon-btn" id="dismiss" aria-label="'+t('close')+'">✕</button></div>'+
     '<div class="row"><label>Product<select name="product"><option>bots</option><option>core</option><option>vibe</option><option>blasto</option></select></label>'+
     '<label>Provider<select name="provider"><option value="">Auto from URL</option>'+options+'</select></label></div>'+
     input('Repository URL or owner/repo','repo')+
-    '<button hidden disabled></button><div class="row"><button value="save">Save binding</button><button value="clear">Clear binding</button></div>'+
+    '<button hidden disabled></button><div class="row"><button value="save">Save binding</button><button value="clear" class="btn-danger">Clear binding</button></div>'+
     '<div class="row"><button value="prs">Pull requests</button><button value="actions">Actions / pipelines</button></div>'+
     '<details><summary>New pull request</summary>'+input('Title','title')+input('Head branch','head')+input('Base branch','base','main')+
     area(t('description'),'description','',2)+'<button value="create">Create PR</button></details>'+
@@ -1303,7 +1367,7 @@ async function sourceControl(){
     '<div class="row"><button value="merge-status">Check mergeability</button><button value="merge">Merge…</button></div></details>'+
     '<details><summary>Manage runs</summary>'+input('Workflow or custom pipeline (optional for Bitbucket)','workflow')+
     input('Branch or ref','ref','main')+'<button value="trigger">Trigger run</button>'+input('Run ID or pipeline UUID','run')+
-    '<button value="cancel">Cancel run…</button></details><small id="notice"></small><div id="results" aria-live="polite"></div></form>'
+    '<button value="cancel">Cancel run…</button></details><div id="results" aria-live="polite"></div></form>'
   $('dismiss').onclick=()=>modal.close()
   const form=$('source'), fields=form.elements, out=$('results')
   function restore(){
@@ -1315,12 +1379,14 @@ async function sourceControl(){
   fields.product.onchange=restore
   restore()
   const buttons=form.querySelectorAll('button[value]')
-  const notice=form.querySelector('#notice')
+  const actionVerbs={save:'save',clear:'delete',create:'create',comment:'send',approve:'approve',request_changes:'send',
+    'merge-status':'check',merge:'work',trigger:'start',cancel:'cancel'}
+  let working=false
   form.onsubmit=async e=>{
     e.preventDefault()
-    const action=e.submitter?.value
-    if(!action||buttons[0].disabled)return
-    const {product,provider,repo,number,title,head,base,description,body,strategy,workflow,ref,run}=Object.fromEntries(new FormData(form))
+    const button=e.submitter,action=button?.value
+    if(!action||working)return
+    const {product,provider,repo,number,title,head,base,description,body,strategy,workflow,ref,run:runId}=Object.fromEntries(new FormData(form))
     const target={provider,repo}
     const get=path=>api('vcs/'+path+'?'+new URLSearchParams(target))
     const post=async(path,data)=>{
@@ -1339,8 +1405,8 @@ async function sourceControl(){
       if(action==='create')return post('prs',{title,head,base,body:description})
       if(action==='trigger')return post('actions/trigger',{workflow,ref})
       if(action==='cancel'){
-        if(!run)throw Error('Enter a run ID')
-        if(confirm('Cancel run '+run+' on '+label+'?'))return post('actions/'+encodeURIComponent(run)+'/cancel')
+        if(!runId)throw Error('Enter a run ID')
+        if(confirm('Cancel run '+runId+' on '+label+'?'))return await post('actions/'+encodeURIComponent(runId)+'/cancel')
         return
       }
       if(!/^[1-9]\d*$/.test(number))throw Error('Enter a PR number')
@@ -1354,35 +1420,31 @@ async function sourceControl(){
       }
       return get(pr+'/'+action)
     }
-    buttons.forEach(b=>b.disabled=true)
-    notice.textContent='Working…'
-    out.textContent=''
-    try{
-      const result=await submit()
-      if(result===undefined)return
-      if(action==='merge-status'){
-        out.textContent=(result.mergeable===null?'Unknown':result.mergeable?'Mergeable':'Blocked')+'\n'+JSON.stringify(result.details,null,2)
-        return
+    const verb=actionVerbs[action]
+    const others=Array.from(buttons).filter(b=>b!==button)
+    await run(button,verb||'load',async()=>{
+      working=true
+      others.forEach(b=>b.disabled=true)
+      out.textContent=''
+      try{
+        const result=await submit()
+        if(result===undefined)return CANCELLED
+        out.textContent=action==='merge-status'?
+          (result.mergeable===null?'Unknown':result.mergeable?'Mergeable':'Blocked')+'\n'+JSON.stringify(result.details,null,2):
+          Array.isArray(result)?result.map(x=>x.title?'#'+(x.number??x.id)+' · '+x.title:
+          x.uuid||x.status?[x.uuid??x.id,x.name??x.target?.ref_name,x.conclusion??x.status??x.state?.name].join(' · '):
+          x.content?.raw||x.body||JSON.stringify(x)).join('\n')||'No results':
+          typeof result==='string'?result:JSON.stringify(result,null,2)
+      }finally{
+        working=false
+        others.forEach(b=>b.disabled=false)
       }
-      out.textContent=Array.isArray(result)?result.map(x=>x.title?'#'+(x.number??x.id)+' · '+x.title:
-        x.uuid||x.status?[x.uuid??x.id,x.name??x.target?.ref_name,x.conclusion??x.status??x.state?.name].join(' · '):
-        x.content?.raw||x.body||JSON.stringify(x)).join('\n')||'No results':
-        typeof result==='string'?result:JSON.stringify(result,null,2)
-    }finally{
-      buttons.forEach(b=>b.disabled=false)
-      notice.textContent=''
-    }
+    },{once:true,toast:!!verb&&verb!=='check'})
   }
-  modal.showModal()
-}
-async function security(){
-  select(null)
-  const v=version
-  const s=await api('security')
-  if(v!==version)return
-  $('title').textContent=t('security')
-  $('security').classList.add('selected')
-  $('log').innerHTML='<div class="stack" style="max-width:480px"></div>'
+  if(!modal.open)modal.showModal()
+})
+const security=()=>openView('security',t('security'),()=>api('security'),s=>{
+  $('log').innerHTML='<div class="stack limited"></div>'
   const root=$('log').firstChild
   if(s.sso_enabled){
     root.innerHTML='<p>'+t('ssoManaged')+'</p>'
@@ -1391,20 +1453,19 @@ async function security(){
   function section(name,title,fields,enabled){
     if(s.sso_enabled)return
     const form=document.createElement('form')
-    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row"><button class="primary">'+t('save')+'</button>'+
-      (enabled?'<button type="button">'+t('disable')+'</button>':'')+'<small></small></div><hr>'
+    form.innerHTML='<h2>'+title+'</h2>'+fields+'<div class="row wrap"><button class="primary">'+t('save')+'</button>'+
+      (enabled?'<button type="button" class="btn-danger">'+t('disable')+'</button>':'')+'</div><hr>'
     const path='security/'+name
-    form.onsubmit=async e=>{
-      e.preventDefault()
+    onSubmit(track(form),'save',async()=>{
       await api(path,'PUT',Object.fromEntries(new FormData(form)))
-      await security()
-      if($('saved'+name))$('saved'+name).textContent=t('saved')
-    }
-    form.querySelector('.row small').id='saved'+name
-    if(enabled)form.querySelector('button[type=button]').onclick=async()=>{
+      BlastoUI.setFormDirty(form,false)
+      if(!hasEdits(root))await security()
+    })
+    if(enabled)onAction(form.querySelector('button[type=button]'),'update',async()=>{
+      if(!confirm(t('confirmDisable',{name:title})))return CANCELLED
       await api(path,'DELETE')
       await security()
-    }
+    })
     root.append(form)
   }
   section('owner',t('owner'),input(t('username'),'username',s.username,'text','required')+
@@ -1420,28 +1481,26 @@ async function security(){
     input(t('domain'),'domain',s.access?.domain,'text','placeholder="myteam.cloudflareaccess.com"')+
     input(t('aud'),'aud',s.access?.aud)+input(t('email'),'email',s.access?.email,'email'),s.access)
   root.insertAdjacentHTML('beforeend','<h2>'+t('apiKey')+'</h2><div class="row"><button id="generate">'+
-    (s.apiKey?t('rotate'):t('generate'))+'</button><button id="revoke" '+(s.apiKey?'':'hidden')+'>'+t('revoke')+'</button></div><div id="once"></div>')
-  $('generate').onclick=async e=>{
-    if(!$('revoke').hidden&&!confirm(t('replace')))return
-    e.target.disabled=true
-    try{
-      const {key}=await api('security/apiKey','POST')
-      root.querySelector('#once').innerHTML=input(t('copy'),'key',key,'text','readonly')
-      root.querySelector('#revoke').hidden=false
-      e.target.textContent=t('rotate')
-    }finally{e.target.disabled=false}
-  }
-  $('revoke').onclick=async()=>{
-    if(confirm(t('confirmRevoke'))){await api('security/apiKey','DELETE');await security()}
-  }
-}
+    (s.apiKey?t('rotate'):t('generate'))+'</button><button id="revoke" class="btn-danger" '+(s.apiKey?'':'hidden')+'>'+t('revoke')+'</button></div><div id="once"></div>')
+  onAction($('generate'),'generate',async()=>{
+    if(s.apiKey&&!confirm(t('replace')))return CANCELLED
+    if(!leaveForms(root))return CANCELLED
+    const {key}=await api('security/apiKey','POST')
+    await security()
+    $('once').innerHTML=input(t('copy'),'key',key,'text','readonly')
+  })
+  onAction($('revoke'),'update',async()=>{
+    if(!confirm(t('confirmRevoke')))return CANCELLED
+    await api('security/apiKey','DELETE')
+    await security()
+  })
+})
 function workspace(title,body){
-  $('nav').classList.remove('open')
   const modal=$('modal')
   modal.classList.add('wide')
   modal.onclose=()=>modal.classList.remove('wide')
-  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" aria-label="'+t('close')+'">×</button></div><small role="alert" id="notice"></small>'+body+'</div>'
-  $('dismiss').onclick=()=>modal.close()
+  modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" class="icon-btn" aria-label="'+t('close')+'">✕</button></div>'+body+'</div>'
+  $('dismiss').onclick=()=>closeDialog(modal)
   if(!modal.open)modal.showModal()
 }
 const contextCategories=['background','interest','preference','convention','project_learning','goal']
@@ -1449,54 +1508,64 @@ function categorySelect(value,all=false){
   return '<select name="category" aria-label="Category">'+(all?'<option value="">All categories</option>':'')+
     contextCategories.map(c=>'<option value="'+c+'" '+(value===c?'selected':'')+'>'+c.replace('_',' ')+'</option>').join('')+'</select>'
 }
-async function contextPanel(q='',category='',notice=''){
+const contextPanel=()=>openPanel(t('context'),()=>api('context/system?q=&category='),data=>drawContext(data))
+function drawContext(data,q='',category=''){
   const path='context/system'
-  const data=await api(path+'?'+new URLSearchParams({q,category}))
+  // Other entries on this panel may have unsaved edits, so ask before redrawing them.
+  async function show(q,category){
+    const next=await api(path+'?'+new URLSearchParams({q,category}))
+    if($('modal').open&&$('filters')&&leaveForms($('modal')))drawContext(next,q,category)
+  }
   const entry=e=>'<form class="entry"><div class="row">'+categorySelect(e.category||'preference')+
     '<label><input name="pinned" type="checkbox" '+(e.pinned?'checked':'')+'> Pin</label></div>'+
     '<textarea name="content" aria-label="Context" required placeholder="What should Blasto Bots remember?">'+esc(e.content)+'</textarea>'+
-    '<div class="row"><button class="primary">'+(e.id?'Save':'Add entry')+'</button>'+
-    (e.id?'<button type="button">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
+    '<div class="row"><button class="primary">'+(e.id?t('save'):'Add entry')+'</button>'+
+    (e.id?'<button type="button" class="btn-danger">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
   workspace(t('context'),'<details><summary>Learning and peer settings</summary><form id="peers">'+
     '<label><input type="checkbox" name="auto_learn" '+(data.auto_learn?'checked':'')+'> Automatically learn from chat and worksheets</label>'+
     input(t('url'),'core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
     input('Blasto Bots URL','bots_url',data.peers.bots_url,'url')+
     '<small>Sync shares all entries, including forgotten records, with the configured Blasto Core and Blasto Vibe servers.</small>'+
     '<div class="row"><button>Save settings</button><button value="sync">Save and sync</button></div></form></details>'+
-    entry({})+'<form id="filters"><div class="row"><input name="q" placeholder="Search" value="'+esc(q)+'">'+categorySelect(category,true)+
+    entry({})+'<form id="filters"><div class="row"><input name="q" aria-label="Search" placeholder="Search" value="'+esc(q)+'">'+categorySelect(category,true)+
     '<button>Filter</button></div></form>'+data.entries.map(entry).join('')+(data.entries.length?'':'<small>No matching entries</small>'))
-  $('notice').textContent=notice
-  $('filters').onsubmit=e=>{
+  onSubmit($('filters'),'load',()=>{
+    const f=new FormData($('filters'))
+    return show(f.get('q'),f.get('category'))
+  },{toast:false})
+  const peers=track($('peers'))
+  peers.onsubmit=e=>{
     e.preventDefault()
-    const f=new FormData(e.target)
-    return contextPanel(f.get('q'),f.get('category'))
-  }
-  $('peers').onsubmit=async e=>{
-    e.preventDefault()
-    const f=new FormData(e.target)
-    await api(path+'/settings','PUT',{...Object.fromEntries(f),auto_learn:f.has('auto_learn')})
-    let message='Settings saved'
-    if(e.submitter?.value==='sync'){
-      const result=await api(path+'/sync','POST',{})
-      message='Merged '+result.merged_count+' entries'+(result.failed_peers.length?' · Failed to reach '+result.failed_peers.join(', '):'')
-    }
-    await contextPanel(q,category,message)
+    const sync=e.submitter?.value==='sync'
+    return run(e.submitter||peers.querySelector('button'),sync?'sync':'save',async()=>{
+      const f=new FormData(peers)
+      await api(path+'/settings','PUT',{...Object.fromEntries(f),auto_learn:f.has('auto_learn')})
+      const result=sync&&await api(path+'/sync','POST',{})
+      BlastoUI.setFormDirty(peers,'saved')
+      await show(q,category)
+      return result
+    },{form:peers,toast(result){
+      if(result?.failed_peers.length)notify('Failed to reach '+result.failed_peers.join(', '),'warning')
+      return result?'Merged '+result.merged_count+' entries':t('saved')
+    }})
   }
   document.querySelectorAll('#modal .entry').forEach((form,i)=>{
     const item=data.entries[i-1],url=item?path+'/'+encodeURIComponent(item.id):path+'/learn'
-    form.onsubmit=async e=>{
-      e.preventDefault()
+    onSubmit(track(form),item?'save':'create',async()=>{
       const f=new FormData(form)
       const entry={...Object.fromEntries(f),pinned:f.has('pinned')}
       await api(url,item?'PATCH':'POST',item?entry:{entry,explicit:true})
-      await contextPanel(q,category)
-    }
-    if(item)form.querySelector('button[type=button]').onclick=async()=>{
-      if(confirm('Forget this entry across synced services?')){
-        await api(url,'DELETE')
-        await contextPanel(q,category)
-      }
-    }
+      BlastoUI.setFormDirty(form,'saved')
+      if(!item)form.reset()
+      await show(q,category)
+    })
+    if(item)onAction(form.querySelector('button[type=button]'),'delete',async()=>{
+      if(!confirm('Forget this entry across synced services?'))return CANCELLED
+      await api(url,'DELETE')
+      BlastoUI.setFormDirty(form,false)
+      form.hidden=true
+      await show(q,category)
+    })
   })
 }
 
@@ -1506,10 +1575,7 @@ function questionForms(log,messages,submit,offset=0){
     if(!q)continue
     const form=document.createElement('form')
     form.innerHTML=choices(q)+'<button class="primary">'+t('respondThread')+'</button>'
-    form.onsubmit=async e=>{
-      e.preventDefault()
-      await submit(readChoice(form,q))
-    }
+    onSubmit(form,'send',()=>submit(readChoice(form,q)),{toast:false,once:true})
     log.children[i+offset].append(form)
   }
 }
@@ -1529,17 +1595,16 @@ function readChoice(el,q){
   const values=Array.from(el.querySelectorAll('[name=value]')).filter(x=>x.type!=='checkbox'||x.checked).map(x=>x.value)
   return {selected:q.input_type==='multiselect'?values:values[0],custom:el.querySelector('[name=custom]')?.value,note:el.querySelector('[name=note]').value}
 }
-async function worksheets(){
-  const {worksheets:list}=await api('worksheets')
+const worksheets=()=>openPanel(t('plans'),()=>api('worksheets'),({worksheets:list})=>{
   workspace(t('plans'),'<form id="createSheet">'+input('Goal','goal','','text','required')+
     '<button class="primary">Create worksheet</button></form>'+list.map(w=>'<button class="sheet">'+esc(w.title)+' · '+esc(w.status)+'</button>').join(''))
-  $('createSheet').onsubmit=async e=>{
-    e.preventDefault()
-    showSheet((await api('worksheets','POST',{goal:new FormData(e.target).get('goal')})).worksheet)
-  }
-  document.querySelectorAll('.sheet').forEach((b,i)=>b.onclick=async()=>showSheet((await api('worksheets/'+list[i].id)).worksheet))
-}
+  onSubmit($('createSheet'),'create',async()=>
+    showSheet((await api('worksheets','POST',{goal:new FormData($('createSheet')).get('goal')})).worksheet))
+  document.querySelectorAll('.sheet').forEach((b,i)=>
+    onAction(b,'load',async()=>showSheet((await api('worksheets/'+list[i].id)).worksheet),{toast:false}))
+})
 function showSheet(w){
+  if(!$('modal').open)return
   const path='worksheets/'+w.id
   const questions=w.sections.flatMap(s=>s.questions)
   workspace(w.title,'<small>'+esc(w.summary)+' · '+esc(w.status)+'</small><div class="row jumps"><button id="back">All worksheets</button>'+
@@ -1549,8 +1614,8 @@ function showSheet(w){
       '<fieldset class="stack"><legend>'+esc(q.prompt)+'</legend>'+esc(q.note)+choices(q,w.answers[q.id])+'</fieldset>').join('')).join('')+
     '<div class="row jumps"><button value="save">Save draft</button><button value="export">Export Markdown</button>'+
     '<button class="primary" value="submit">Submit &amp; Apply Decisions</button></div></form>')
-  $('back').onclick=worksheets
-  const form=$('decisions')
+  $('back').onclick=()=>{if(leaveForms($('modal')))worksheets()}
+  const form=track($('decisions'))
   document.querySelectorAll('.jump').forEach((b,i)=>b.onclick=()=>form.querySelectorAll('h3')[i].scrollIntoView())
   const answers=()=>Object.fromEntries(Array.from(form.querySelectorAll('fieldset'),(el,i)=>[questions[i].id,readChoice(el,questions[i])]))
   form.oninput=()=>{
@@ -1560,9 +1625,8 @@ function showSheet(w){
   }
   form.oninput()
   let initial=JSON.stringify(answers())
-  form.onsubmit=async e=>{
-    e.preventDefault()
-    const action=e.submitter?.value,data={answers:answers()}
+  const save=async action=>{
+    const data={answers:answers()}
     if(action==='export'){
       if(initial!==JSON.stringify(data.answers)){
         await api(path,'PATCH',data)
@@ -1579,51 +1643,44 @@ function showSheet(w){
     const apply=action==='submit'
     showSheet((await api(path+(apply?'/submit':''),apply?'POST':'PATCH',data)).worksheet)
     $('modal').scrollTop=0
-    $('notice').textContent=apply?'Decisions submitted':'Draft saved'
+  }
+  form.onsubmit=e=>{
+    e.preventDefault()
+    const button=e.submitter||form.querySelector('.primary'),action=button.value
+    return run(button,action==='submit'?'send':action==='export'?'load':'save',()=>save(action),{form,toast:action!=='export'})
   }
 }
 function licensePanel(){
   const panel=document.createElement('div')
   panel.className='license stack'
-  panel.innerHTML='<div class="row"><strong>License &amp; Trial</strong><small class="badge" role="status">Checking…</small></div>'+
-    '<small class="details"></small>'+
+  panel.innerHTML='<div class="row"><strong>License &amp; Trial</strong></div><div class="licenseStatus"></div>'+
     '<form><label>License key<input name="license_key" type="password" autocomplete="off" placeholder="BLASTO-…" required></label>'+
     '<button>Activate License Key</button></form>'+
     '<form><label>Email address<input name="email" type="email" autocomplete="email" required></label>'+
-    '<label>Invitation code<input name="code" autocomplete="off" required></label><button>Redeem Code</button></form>'+
-    '<small role="alert"></small>'
+    '<label>Invitation code<input name="code" autocomplete="off" required></label><button>Redeem Code</button></form>'
   $('modal').append(panel)
-  const badge=panel.querySelector('.badge'),notice=panel.querySelector('[role=alert]')
+  const host=panel.querySelector('.licenseStatus')
   function show(s){
-    badge.textContent=s.mode==='self_hosted'?'Self-hosted':[(s.plan||'').replaceAll('_',' '),s.status].filter(Boolean).join(' · ')
-    badge.style.color=s.valid?'var(--good)':'var(--bad)'
-    panel.querySelector('.details').textContent=[
-      s.trial_days_remaining!=null?s.trial_days_remaining+' trial days left':'',
-      s.expires_at?'Expires '+formatDateTime(s.expires_at):'',
-      s.mode==='grace'?'Offline grace until '+formatDateTime(s.grace_until):''
-    ].filter(Boolean).join(' · ')
+    report(host,{kind:s.valid?'success':'danger',
+      label:s.mode==='self_hosted'?'Self-hosted':[(s.plan||'').replaceAll('_',' '),s.status].filter(Boolean).join(' · '),
+      summary:[
+        s.trial_days_remaining!=null?s.trial_days_remaining+' trial days left':'',
+        s.expires_at?'Expires '+formatDateTime(s.expires_at):'',
+        s.mode==='grace'?'Offline grace until '+formatDateTime(s.grace_until):''
+      ].filter(Boolean).join(' · ')})
   }
-  const buttons=panel.querySelectorAll('button')
-  async function run(action,form){
-    buttons.forEach(b=>b.disabled=true)
-    notice.textContent=''
-    try{
-      show(await api('license/'+action,form?'POST':'GET',form?Object.fromEntries(new FormData(form)):undefined))
-      if(form){form.reset();notice.textContent='License activated.'}
-    }catch(e){
-      if(!form)badge.textContent='Unavailable'
-      notice.textContent=e.message
-    }finally{buttons.forEach(b=>b.disabled=false)}
+  async function check(){
+    showLoading(host)
+    try{show(await api('license/status'))}
+    catch(error){showFailed(host,error,check)}
   }
-  panel.querySelectorAll('form').forEach((form,i)=>form.onsubmit=e=>{
-    e.preventDefault()
-    run(i?'redeem':'activate',form)
-  })
-  run('status')
+  panel.querySelectorAll('form').forEach((form,i)=>onSubmit(form,'update',async()=>{
+    show(await api('license/'+(i?'redeem':'activate'),'POST',Object.fromEntries(new FormData(form))))
+    form.reset()
+  },{toast:()=>t('licenseActivated')}))
+  check()
 }
-async function pickProject(id,linked){
-  const {projects}=await api('vibe/projects')
-  if(current?.id!==id)return
+const pickProject=(id,linked)=>openPanel(t('linkVibe'),()=>api('vibe/projects'),({projects})=>{
   editor('Vibe project','<label>Share future messages and bot replies with<select name="project_id"><option value="">No project</option>'+
     projects.map(p=>'<option value="'+esc(p.id)+'" '+(linked===p.id?'selected':'')+'>'+
       esc((p.parent_id?(projects.find(x=>x.id===p.parent_id)?.name||'Subproject')+' / ':'')+p.name)+'</option>').join('')+
@@ -1631,8 +1688,10 @@ async function pickProject(id,linked){
       await api('threads/'+id+'/link-vibe','POST',{project_id:d.project_id||null})
       if(current?.id===id)select(id)
     })
-}
+})
 function createInVibe(id,project){
+  // A retry after a failed sync must not create the item twice.
+  let created=false
   editor('Create in Vibe','<label>Type<select name="type">'+
     (project?'<option value="create_task">Task</option><option value="create_artifact">Artifact</option><option value="create_subproject">Subproject</option>':'')+
     '<option value="project">New project</option></select></label>'+
@@ -1640,14 +1699,14 @@ function createInVibe(id,project){
     input(t('name'),'name','','text','required')+area('Details','description',$('draft').value),async d=>{
       if(d.type==='project')await api('vibe/projects','POST',{name:d.name,description:d.description})
       else{
-        await api('vibe/projects/'+encodeURIComponent(project.id)+'/actions','POST',{...d,content:d.description})
+        if(!created)await api('vibe/projects/'+encodeURIComponent(project.id)+'/actions','POST',{...d,content:d.description})
+        created=true
         await api('vibe/context/sync','POST',{thread_id:id,project_id:project.id})
       }
       if(current?.id===id)select(id)
-    })
+    },null,false,'create',{once:true})
 }
-async function storage(){
-  const {config,database_status:status}=await api('storage/config')
+const storage=()=>openPanel(t('storageSetup'),()=>api('storage/config'),({config,database_status:status})=>{
   const schema=${JSON.stringify(fields)}
   const sections=Object.keys(schema)
   const names={hyperdrive:t('databaseRecommended',{name:t('databaseHyperdrive')}),d1:t('databaseD1'),durable_object:t('databaseBuiltIn'),mysql:t('databaseDirect')}
@@ -1664,91 +1723,117 @@ async function storage(){
       (status.pinned?' '+t('databasePinned'):''))+'</small>'+
     sections.map(k=>'<label>'+(k==='database'?t('databaseLabel'):t('objectStorageLabel'))+'<select id="'+k+'"'+(editable.includes(k)?'':' disabled')+'>'+
       providers[k].map(p=>'<option value="'+p+'">'+(k==='database'?names[p]:p)+'</option>').join('')+'</select></label><div class="stack" id="'+k+'Fields"></div>').join('')+
-    '<button type="button" id="validate">Test configuration</button><small id="checks"></small>',async()=>{
+    '<button type="button" id="validate">Test configuration</button><div id="checks"></div>',async()=>{
       const {database_status:saved}=await api('storage/config','PUT',read())
       if(saved&&!saved.pinned&&saved.active!==$('database').value)throw Error(t('databaseWaiting'))
     })
   for(const k of editable){
     $(k).value=config[k].provider
     $(k).onchange=()=>{
-      $('checks').textContent=''
+      $('checks').replaceChildren()
       $(k+'Fields').innerHTML=schema[k][$(k).value].map(name=>input(name.replaceAll('_',' '),name,config[k].provider===$(k).value?config[k][name]:name==='binding'?bindings[$(k).value]:'')).join('')
     }
     $(k).onchange()
   }
-  $('validate').onclick=async()=>{
+  onAction($('validate'),'check',async()=>{
     const {ok,checks}=await api('storage/test','POST',read())
-    $('checks').textContent=ok?'Valid configuration. No network calls made.':checks.filter(c=>!c.ok).map(c=>c.field+' · '+c.message).join(' · ')
-  }
-}
+    report($('checks'),{kind:ok?'success':'danger',label:t(ok?'configValid':'configInvalid'),
+      summary:ok?'No network calls made.':checks.filter(c=>!c.ok).map(c=>c.field+' · '+c.message).join(' · ')})
+  },{toast:false})
+})
 function delivery(result){
-  return {sent:'Accepted by Cloudflare',outbox:'Saved to dev outbox only',failed:'Delivery failed'}[result.delivery]
+  if(result.delivery==='failed')throw Error(t('deliveryFailed'))
+  return {sent:'Accepted by Cloudflare',outbox:'Saved to dev outbox only'}[result.delivery]
 }
 function emailTest(refresh){
-  $('mailTest').onclick=async()=>{
+  onAction($('mailTest'),'send',async()=>{
     const result=await api('email/test','POST',{})
-    await refresh(result)
-    $('notice').textContent=delivery(result)
-  }
+    const message=delivery(result)
+    await refresh(message)
+    return message
+  },{once:true,toast:message=>message})
 }
 const testButton='<button type="button" id="mailTest">Send test email</button>'
-async function walkthrough(update){
-  const path='setup/walkthrough'
-  const w=await (update?api(path+'/progress','POST',update):api(path))
+const walkthrough=update=>openPanel(t('walkthrough'),()=>walkthroughStatus(update),drawWalkthrough)
+const walkthroughStatus=update=>update?api('setup/walkthrough/progress','POST',update):api('setup/walkthrough')
+function drawWalkthrough(w){
   state.walkthrough_dismissed=w.dismissed
   $('walk').textContent=t('walkthrough')
-  const modal=$('modal')
-  $('nav').classList.remove('open')
-  modal.innerHTML='<section class="stack"><h2>'+t('walkthrough')+'</h2>'+
+  const refresh=async update=>{
+    const next=await walkthroughStatus(update)
+    if($('modal').open&&$('paired'))drawWalkthrough(next)
+  }
+  workspace(t('walkthrough'),
     '<div class="checklist">'+w.steps.map((step,i)=>'<span>'+ (i+1)+'. '+esc(step.label)+'</span><small class="'+esc(step.status)+'">'+esc(step.status)+'</small>').join('')+'</div>'+
     '<small>Save your email in Security. Configure companion URLs in Worker settings. Pair with the workspace URL and an API key from Security.</small>'+
     '<label><input type="checkbox" id="paired" '+(w.mobile?'checked':'')+'> I connected my mobile app</label>'+
-    testButton+'<small id="notice" role="status"></small><button id="refresh">Refresh checks</button><button id="dismiss">Dismiss</button></section>'
-  if(!modal.open)modal.showModal()
-  $('paired').onchange=e=>walkthrough({mobile:e.target.checked})
-  $('refresh').onclick=()=>walkthrough()
-  $('dismiss').onclick=async()=>{
-    await api(path+'/progress','POST',{dismissed:true})
-    modal.close()
-    state.walkthrough_dismissed=true
-    $('walk').textContent='Reopen Setup Walkthrough'
+    '<div class="row actions">'+testButton+'<button id="refresh">Refresh checks</button><button id="hideWalk">'+t('dismiss')+'</button></div>')
+  $('paired').onchange=async e=>{
+    const box=e.target
+    box.disabled=true
+    try{
+      await refresh({mobile:box.checked})
+      notify(t('saved'))
+    }catch(error){
+      box.checked=!box.checked
+      box.disabled=false
+      throw error
+    }
   }
-  emailTest(()=>walkthrough())
+  onAction($('refresh'),'check',()=>refresh(),{toast:false})
+  onAction($('hideWalk'),'save',async()=>{
+    await api('setup/walkthrough/progress','POST',{dismissed:true})
+    $('modal').close()
+    state.walkthrough_dismissed=true
+    $('walk').textContent=t('reopen')+t('walkthrough')
+  })
+  emailTest(()=>refresh())
 }
 const categories={human_needed:'Human input and Planning Worksheets',bot_activity:'Bot milestones',worker_health:'Worker health and rollout alerts'}
-async function recoveryPanel(root,notice=''){
+async function recoveryPanel(root){
+  if(!root.childElementCount)showLoading(root)
   try{
     const [h,{snapshots}]=await Promise.all([api('migrations/status'),api('recovery/snapshots')])
     const w=h.watchdog
     const status={current:t('migrationCurrent'),pending:t('migrationPending'),blocked:t('migrationBlocked')}
     const labels={'Before migration':t('beforeMigration'),'Before rollback':t('beforeRollback'),'Manual snapshot':t('manualSnapshot')}
     root.innerHTML='<strong>'+t('systemRecovery')+'</strong>'+
-      '<div>'+t('schemaStatus',{version:h.schema_version,status:status[h.migration_status]})+'</div>'+
-      '<small>'+(h.safe_mode?t('safeOn'):t('safeOff'))+' · '+
-      t('watchdog',{count:w.crashes,limit:w.threshold,minutes:w.window_ms/60000})+'</small>'+
+      '<div data-status></div>'+
       '<label>'+t('snapshotCount',{count:snapshots.length})+'<select>'+
       snapshots.map(x=>'<option value="'+esc(x.id)+'" '+(x.is_last_known_good?'selected':'')+'>'+
         (x.is_last_known_good?t('lastGood')+' · ':'')+esc(Object.hasOwn(labels,x.label)?labels[x.label]:x.label)+' · v'+x.schema_version+' · '+
         esc(formatDateTime(x.created_at))+'</option>').join('')+'</select></label>'+
-      '<div class="row" style="flex-wrap:wrap"><button type="button" data-action="recovery/snapshots">'+t('createSnapshot')+'</button>'+
+      '<div class="row wrap"><button type="button" data-action="recovery/snapshots">'+t('createSnapshot')+'</button>'+
       '<button type="button" data-action="migrations/run">'+t('runMigrations')+'</button>'+
-      '<button type="button" data-action="recovery/rollback" '+(snapshots.length?'':'disabled')+'>'+t('rollback')+'</button></div>'+
-      '<small role="status">'+esc(notice)+'</small>'
-    root.querySelectorAll('button').forEach(button=>button.onclick=async()=>{
+      '<button type="button" class="btn-danger" data-action="recovery/rollback" '+(snapshots.length?'':'disabled')+'>'+t('rollback')+'</button></div>'
+    report(root.querySelector('[data-status]'),{kind:h.safe_mode?'danger':{pending:'warning',blocked:'danger'}[h.migration_status]||'success',
+      label:t('schemaStatus',{version:h.schema_version,status:status[h.migration_status]}),
+      summary:(h.safe_mode?t('safeOn'):t('safeOff'))+' · '+t('watchdog',{count:w.crashes,limit:w.threshold,minutes:w.window_ms/60000})})
+    const buttons=root.querySelectorAll('[data-action]')
+    buttons.forEach(button=>{
       const path=button.dataset.action
       const rollback=path==='recovery/rollback'
-      if(rollback&&!confirm(t('confirmRollback')))return
-      root.querySelectorAll('button').forEach(b=>b.disabled=true)
-      try{
-        await api(path,'POST',rollback?{snapshot_id:root.querySelector('select').value}:{})
-        if(rollback||h.safe_mode&&path==='migrations/run')return location.reload()
-        await recoveryPanel(root,path==='migrations/run'?t('migrationsDone'):t('snapshotCreated'))
-      }catch(error){await recoveryPanel(root,error.message)}
+      const migrate=path==='migrations/run'
+      onAction(button,rollback?'restore':migrate?'work':'create',async()=>{
+        if(rollback&&!confirm(t('confirmRollback')))return CANCELLED
+        const others=Array.from(buttons).filter(b=>b!==button&&!b.disabled)
+        others.forEach(b=>b.disabled=true)
+        try{
+          await api(path,'POST',rollback?{snapshot_id:root.querySelector('select').value}:{})
+          if(rollback||h.safe_mode&&migrate)return location.reload()
+          await recoveryPanel(root)
+        }finally{others.forEach(b=>b.disabled=false)}
+      },{toast:rollback?true:()=>t(migrate?'migrationsDone':'snapshotCreated')})
     })
-  }catch(error){root.textContent=error.message}
+  }catch(error){
+    root.replaceChildren()
+    showFailed(root,error,()=>recoveryPanel(root))
+  }
 }
-async function waitlistPanel(page=1){
-  const data=await api('waitlist?page='+page+'&limit=20')
+const waitlistPage=page=>api('waitlist?page='+page+'&limit=20')
+const waitlistPanel=()=>openPanel(t('waitlistTitle'),()=>waitlistPage(1),drawWaitlist)
+function drawWaitlist(data){
+  const {page}=data
   const selected=new Set()
   const pending=data.requests.filter(row=>row.status==='pending')
   const rows=data.requests.map(row=>{
@@ -1759,14 +1844,17 @@ async function waitlistPanel(page=1){
       (open?'<button type="button" data-approve="'+esc(row.id)+'">'+t('waitlistApprove')+'</button>':'')+'</div>'
   }).join('')||'<p>'+t('waitlistEmpty')+'</p>'
   workspace(t('waitlistTitle'),
-    '<div class="row"><label><input type="checkbox" id="waitlistAll"'+(pending.length?'':' disabled')+'> '+t('waitlistSelectAll')+'</label>'+
+    '<div class="row wrap"><label><input type="checkbox" id="waitlistAll"'+(pending.length?'':' disabled')+'> '+t('waitlistSelectAll')+'</label>'+
     '<span class="badge" id="waitlistCount">'+t('waitlistSelected',{count:0})+'</span>'+
-    '<button type="button" id="waitlistBulk" disabled>'+t('waitlistApproveSelected')+'</button></div>'+
+    '<button type="button" id="waitlistBulk" class="primary" disabled>'+t('waitlistApproveSelected')+'</button></div>'+
     '<div id="waitlistRows">'+rows+'</div>'+
     '<div class="row"><button type="button" id="waitlistPrev"'+(data.has_prev?'':' disabled')+'>'+t('waitlistPrev')+'</button>'+
     '<small>'+t('waitlistPage',{page:data.page,pages:data.total_pages})+' · '+t('waitlistTotal',{count:data.total})+'</small>'+
     '<button type="button" id="waitlistNext"'+(data.has_next?'':' disabled')+'>'+t('waitlistNext')+'</button></div>')
-  const notice=text=>{$('notice').textContent=text}
+  const show=async page=>{
+    const next=await waitlistPage(page)
+    if($('modal').open&&$('waitlistRows'))drawWaitlist(next)
+  }
   const refresh=()=>{
     $('waitlistCount').textContent=t('waitlistSelected',{count:selected.size})
     $('waitlistBulk').disabled=!selected.size
@@ -1781,42 +1869,37 @@ async function waitlistPanel(page=1){
     $('modal').querySelectorAll('[data-wait]').forEach(box=>{box.checked=$('waitlistAll').checked;if(box.checked)selected.add(box.dataset.wait)})
     refresh()
   }
-  $('modal').querySelectorAll('[data-approve]').forEach(button=>{
-    button.onclick=async()=>{
-      try{
-        const result=await api('waitlist/'+button.dataset.approve+'/approve','POST',{})
-        await waitlistPanel(page)
-        notice(emailNote(result.email))
-      }catch(error){notice(error.message)}
-    }
-  })
-  $('waitlistBulk').onclick=async()=>{
-    try{
-      const result=await api('waitlist/approve','POST',{ids:[...selected]})
-      await waitlistPanel(page)
-      notice(t('waitlistBulkDone',{approved:result.approved.length,skipped:result.skipped.length,failed:result.failed.length,emails:result.emails_sent}))
-    }catch(error){notice(error.message)}
-  }
-  $('waitlistPrev').onclick=()=>waitlistPanel(page-1)
-  $('waitlistNext').onclick=()=>waitlistPanel(page+1)
+  $('modal').querySelectorAll('[data-approve]').forEach(button=>onAction(button,'approve',async()=>{
+    const result=await api('waitlist/'+button.dataset.approve+'/approve','POST',{})
+    await show(page)
+    return result
+  },{toast:result=>emailNote(result.email)}))
+  onAction($('waitlistBulk'),'approve',async()=>{
+    const result=await api('waitlist/approve','POST',{ids:[...selected]})
+    await show(page)
+    return result
+  },{toast:result=>t('waitlistBulkDone',{approved:result.approved.length,skipped:result.skipped.length,failed:result.failed.length,emails:result.emails_sent})})
+  onAction($('waitlistPrev'),'load',()=>show(page-1),{toast:false})
+  onAction($('waitlistNext'),'load',()=>show(page+1),{toast:false})
 }
-async function settings(){
-  const [mail,prefs]=await Promise.all([api('email/status'),api('notifications/email/preferences')])
-  const controls='<hr><h3>Cloudflare Email Sending</h3><small id="mailState">'+
+const settings=()=>openPanel(t('settings'),()=>Promise.all([api('email/status'),api('notifications/email/preferences')]),([mail,prefs])=>{
+  const controls='<div class="stack" data-separate><hr><h3>Cloudflare Email Sending</h3><small id="mailState">'+
     (mail.configured?(mail.tested?'Test accepted':'Configured · test pending'):'Dev outbox only')+' · '+esc(mail.from.email)+'</small>'+
     testButton+'<small>'+esc(mail.email||'Add your email in Security')+(mail.verified?' · verified':'')+'</small>'+
     (mail.email&&!mail.verified?'<button type="button" id="resend">Request verification code</button>'+input('Verification code','code')+'<button type="button" id="verify">Verify Email</button>':'')+
     '<h3>Email Notification Preferences</h3><small>Verify your address to receive notifications. Security and recovery emails are always enabled.</small>'+
     Object.entries(categories).map(([key,label])=>'<label><input type="checkbox" name="'+key+'" '+(prefs[key]?'checked':'')+'> '+label+'</label>').join('')+
-    '<button type="button" id="savePrefs">Save email preferences</button><small role="status" id="prefStatus"></small>'+
-    input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button>'
+    '<button type="button" id="savePrefs">Save email preferences</button>'+
+    input('Invite by email · grants no access','recipient')+'<button type="button" id="invite">Send invitation</button></div>'
   const s=state.settings
   const choices=modelOptions()
   choices.splice(1,0,...state.providers.map(p=>({...p,model:'auto'})))
   const savedModel={model:s.default_model,provider:s.default_provider}
   if(!choices.some(m=>modelKey(m)===modelKey(savedModel)))
     choices.push({...state.models.find(m=>m.model===savedModel.model),...savedModel})
-  editor(t('settings'),'<div id="recoveryPanel" class="stack">'+t('checkingSystem')+'</div>'+
+  editor(t('settings'),'<h3 id="appearanceTitle">'+t('appearance')+'</h3><div class="appearance"><span id="themeLabel">'+t('theme')+'</span>'+
+    '<div data-blasto-theme-control aria-labelledby="appearanceTitle themeLabel"></div></div><small>'+t('themeHelp')+'</small><hr>'+
+    '<div id="recoveryPanel" class="stack"></div>'+
     '<button type="button" id="openVault">'+t('vault')+'</button>'+input(t('url'),'core_url',s.core_url,'url',s.url_locked?'disabled':'')+
     input(t('token')+(s.has_token?t('stored'):'') ,'core_token','','password',s.token_locked?'disabled':'autocomplete="new-password"')+
     input(t('vibeUrl'),'vibe_url',s.vibe_url,'url',s.vibe_url_locked?'disabled':'')+
@@ -1832,7 +1915,7 @@ async function settings(){
     (s.core_url?'<a href="'+esc(s.core_url)+'" target="_blank" rel="noopener noreferrer">'+t('integrations')+'</a>':'')+
     '<small>'+t('onboarding')+(state.onboarding.complete?t('complete'):t('progress'))+'</small>'+
     '<button type="button" id="restart">'+t('restart')+'</button><button type="button" id="sync">'+t('sync')+'</button>'+
-    '<button type="button" id="test">'+t('test')+'</button><small id="status">'+t('tests')+'</small>'+controls,async d=>{
+    '<button type="button" id="test">'+t('test')+'</button><small>'+t('tests')+'</small><div id="status"></div>'+controls,async d=>{
       for(const key of [...Object.keys(categories),'code','recipient'])delete d[key]
       if(!d.vibe_token)delete d.vibe_token
       if(!d.core_token)delete d.core_token
@@ -1842,6 +1925,7 @@ async function settings(){
       await api('settings','PUT',{...d,max_hops:+d.max_hops,poll_timeout_s:+d.poll_timeout_s})
       await load()
     })
+  BlastoUI.syncThemeControls()
   $('openVault').onclick=openVault
   $('settingsAiKeys').onclick=openAiKeys
   const profile=$('modal').querySelector('form').elements
@@ -1850,51 +1934,53 @@ async function settings(){
     profile.speed_mode.innerHTML=speedOptions(profile.speed_mode.value,selected?.speed_modes)
   }
   profile.default_model.onchange()
-  $('savePrefs').onclick=async()=>{
+  onAction($('savePrefs'),'save',async()=>{
     const updates={}
     for(const key of Object.keys(categories))updates[key]=$('modal').querySelector('[name="'+key+'"]').checked
     await api('notifications/email/preferences','PUT',updates)
-    $('prefStatus').textContent='Email preferences saved.'
-  }
-  emailTest(result=>{$('mailState').textContent=delivery(result)})
-  $('invite').onclick=async()=>{
-    $('notice').textContent=delivery(await api('invites','POST',{email:$('modal').querySelector('[name=recipient]').value}))
-  }
+  })
+  emailTest(message=>{$('mailState').textContent=message})
+  onAction($('invite'),'send',async()=>
+    delivery(await api('invites','POST',{email:$('modal').querySelector('[name=recipient]').value})),{once:true,toast:message=>message})
   if($('resend')){
-    $('resend').onclick=async()=>{$('notice').textContent=delivery(await api('auth/verify-email/request','POST',{}))}
-    $('verify').onclick=async()=>{
+    onAction($('resend'),'send',async()=>delivery(await api('auth/verify-email/request','POST',{})),{once:true,toast:message=>message})
+    onAction($('verify'),'check',async()=>{
       await api('auth/verify-email/confirm','POST',{token:$('modal').querySelector('[name=code]').value})
-      $('notice').textContent='Email verified.'
-      $('verify').disabled=$('resend').disabled=true
-    }
+    },{toast:()=>t('emailVerified'),onSuccess(){$('verify').disabled=$('resend').disabled=true}})
   }
   recoveryPanel($('recoveryPanel'))
   licensePanel()
-  $('storage').onclick=storage
-  $('restart').onclick=async()=>{
+  $('storage').onclick=()=>{if(leaveForms($('modal')))storage()}
+  onAction($('restart'),'start',async()=>{
+    if(!leaveForms($('modal')))return CANCELLED
     await api('onboarding','POST',{action:'restart'})
     $('modal').close()
     await load('setup')
-  }
-  $('sync').onclick=async()=>{
-    await api('onboarding','POST',{action:'sync'})
-    $('status').textContent=t('synced')
-  }
-  $('test').onclick=async()=>{
-    const out=$('status')
-    out.textContent=t('testing')
-    out.textContent=(await api('core/test')).status
-  }
-}
+  })
+  onAction($('sync'),'sync',()=>api('onboarding','POST',{action:'sync'}),{toast:()=>t('synced')})
+  onAction($('test'),'check',async()=>{
+    report($('status'),{kind:'info',label:t('testing'),progress:true})
+    try{
+      const {status}=await api('core/test')
+      report($('status'),{kind:status===t('connected')?'success':'warning',label:t('test'),summary:status})
+    }catch(error){
+      $('status').replaceChildren()
+      throw error
+    }
+  },{toast:false})
+})
 $('language').onchange=async e=>{
+  if(!leaveForms()){e.target.value=document.documentElement.lang;return}
   const preferred_language=e.target.value
   e.target.disabled=true
   try{
     await api('settings','PUT',{preferred_language})
     document.cookie='bots_language='+preferred_language+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
-    const onSecurity=$('security')?.classList.contains('selected')
+    const views={security,health,workers}
+    const view=Object.keys(views).find(id=>$(id)?.hasAttribute('aria-current'))
     await load()
-    if(onSecurity)await security()
+    await views[view]?.()
+    notify(t('saved'))
   }catch(error){
     e.target.value=document.documentElement.lang
     throw error
@@ -1916,13 +2002,32 @@ load().then(helpCenter.shortcut)
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 const escapeHtml = (value: string) => escapeAttr(value).replaceAll(">", "&gt;")
 const turnstileWidget = (siteKey: string, action: string) =>
-  siteKey ? `<div class="cf-turnstile" data-sitekey="${escapeAttr(siteKey)}" data-action="${action}"></div>` : ""
+  siteKey ? `<div class="cf-turnstile" data-sitekey="${escapeAttr(siteKey)}" data-action="${action}" style="max-width:100%;overflow-x:auto"></div>` : ""
 const authErrorCss = `.auth-error{display:flex;align-items:flex-start;gap:12px;text-align:left;background:#9b1c1c;color:#fff;border:3px solid #5c1010;border-radius:12px;padding:16px 18px;margin:16px 0;font-size:1.15rem;font-weight:700;line-height:1.35;box-shadow:0 0 0 3px #fecaca}
 .auth-error[hidden]{display:none}
 .auth-error:focus{outline:3px solid #fff;outline-offset:3px}
 .auth-error-icon{flex:0 0 auto;width:1.7rem;height:1.7rem;border-radius:50%;background:#fff;color:#9b1c1c;display:flex;align-items:center;justify-content:center;font-size:1.25rem;font-weight:800;line-height:1}
 .auth-error-text{flex:1;font-weight:700}
 #notice{margin:12px 0;font-weight:600}`
+// Shared look of the pages people see before the app opens.
+const authHead = `${pageHead}
+<style>
+${baseStyle}
+body{display:grid;align-content:center;justify-items:center;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));font-size:16px}
+.auth-card{width:min(420px,100%);padding:24px;background:var(--blasto-surface-glass);border:1px solid var(--blasto-card-line);border-top:3px solid var(--blasto-module-accent);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-raised);text-align:center}
+h1{margin:16px 0 0;font:700 26px/1.2 var(--blasto-font-display)}
+h2{margin:8px 0 16px;font:600 18px/1.3 var(--blasto-font-heading)}
+label{display:block;margin:12px 0;color:var(--muted);text-align:left}
+input,select{display:block;width:100%;margin-top:6px}
+form>button,.primary{width:100%;margin:12px 0}
+summary{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--blasto-accent-text);cursor:pointer}
+a:not(.primary){display:inline-flex;align-items:center;min-height:44px}
+.auth-tools{display:grid;gap:10px}
+.auth-tools select{margin:0}
+${authErrorCss}
+</style></head>
+${pageBody}<main class="auth-card">`
+const authTools = (lang: Language) => `<div class="auth-tools">${switcher(lang)}<div data-blasto-theme-control></div></div>`
 const authErrorBanner = (message = "") => {
   const text = message.trim()
   return `<div id="auth-error" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"${text ? "" : " hidden"}>
@@ -1936,17 +2041,9 @@ if(banner&&!banner.hidden){banner.scrollIntoView({block:'center'});banner.focus(
 export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "") {
   const t = translator(lang)
   const widget = (action: string) => turnstileWidget(siteKey, action)
-  return String.raw`<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
-<style>
-:root{color-scheme:light dark}
-body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
-button,input,select{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
-button{background:#ad4828;color:white;cursor:pointer}
-label{display:block;text-align:left}
-${authErrorCss}
-</style>
-${switcher(lang)}
+  return String.raw`<!doctype html><html lang="${lang}" dir="ltr">
+${authHead}
+${authTools(lang)}
 <h1>Blasto Bots</h1>
 <h2>${setup?t('createOwner'):t('login')}</h2>
 ${authErrorBanner(error)}
@@ -1975,9 +2072,11 @@ ${widget("waitlist")}
 <label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>${widget("reset-password")}<button>${t("reset")}</button></form></details>
 <details><summary>${t("verifyEmail")}</summary>
 <form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label>${widget("verify-email")}<button>${t("verifyEmail")}</button></form></details>`}
-<p id="notice" role="status"></p>
+<p id="notice" role="status"></p></main>
+${kitScript}
 ${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}
 <script>
+BlastoUI.initTheme()
 document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
   location.reload()
@@ -2010,60 +2109,57 @@ ${siteKey ? `const resetTurnstile=form=>{
   const widget=form.querySelector('.cf-turnstile')
   if(window.turnstile&&widget)turnstile.reset(widget)
 }` : "const resetTurnstile=()=>{}"}
-for(const form of document.querySelectorAll('[data-action]'))form.onsubmit=async e=>{
-  e.preventDefault()
-  const action=form.dataset.action
-  try{
-    const res=await fetch(action==='waitlist'?'/api/v1/waitlist':'/api/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(Object.fromEntries(new FormData(form)))})
-    if(!res.ok){
-      showAuthError(await readAuthError(res))
+// The banner shows the error, so the button only needs its own state.
+function submit(form,path,pendingLabel,successLabel,done){
+  form.onsubmit=e=>{
+    e.preventDefault()
+    return BlastoUI.runAction(form.querySelector('button'),async()=>{
+      const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(Object.fromEntries(new FormData(form)))}).catch(()=>{throw Error(network)})
+      if(!res.ok)throw Error(await readAuthError(res))
+    },{pendingLabel,successLabel,errorBox:document.createElement('div'),onSuccess:done,onError(error){
+      showAuthError(error.message)
       resetTurnstile(form)
-      return
-    }
-    showNotice(action==='waitlist'?${JSON.stringify(t('waitlistPending'))}:
-      action==='forgot-password'?${JSON.stringify(t('checkEmail'))}:
-      action==='reset-password'?${JSON.stringify(t('passwordChanged'))}:${JSON.stringify(t('emailVerified'))})
+    }})
+  }
+}
+const messages=${JSON.stringify({
+    waitlist: t("waitlistPending"), "forgot-password": t("checkEmail"),
+    "reset-password": t("passwordChanged"), "verify-email/confirm": t("emailVerified"),
+  })}
+for(const form of document.querySelectorAll('[data-action]')){
+  const action=form.dataset.action
+  submit(form,action==='waitlist'?'/api/v1/waitlist':'/api/auth/'+action,${JSON.stringify(t("sending"))},${JSON.stringify(t("sent"))},()=>{
+    showNotice(messages[action])
+    BlastoUI.toast(messages[action],{kind:'success'})
     form.reset()
-  }catch{
-    showAuthError(network)
-    resetTurnstile(form)
-  }
+  })
 }
-document.getElementById('login').onsubmit=async e=>{
-  e.preventDefault()
-  try{
-    const res=await fetch('/api/${setup?'setup':'login'}',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(Object.fromEntries(new FormData(e.target)))})
-    if(res.ok){location.reload();return}
-    showAuthError(await readAuthError(res))
-  }catch{
-    showAuthError(network)
-  }
-  resetTurnstile(e.target)
-}
+submit(document.getElementById('login'),'/api/${setup ? "setup" : "login"}',${JSON.stringify(t(setup ? "creating" : "signingIn"))},${JSON.stringify(t(setup ? "created" : "signedIn"))},()=>location.reload())
 </script></html>`
 }
 
 /** Sign-in through Blasto Core. message explains a refusal and leave is where to switch accounts. */
 export function ssoPage(lang: Language, message = "", leave = "") {
   const t = translator(lang)
-  return `<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Blasto Bots</title>
-<style>
-:root{color-scheme:light dark}
-body{text-align:center;max-width:380px;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
-select,.primary{box-sizing:border-box;display:block;width:100%;padding:13px 20px;margin:12px 0;border:1px solid #8886;border-radius:10px;font:inherit}
-.primary{background:#ad4828;color:white;text-decoration:none}
-${authErrorCss}
-</style>
-${switcher(lang)}
+  return `<!doctype html><html lang="${lang}" dir="ltr">
+${authHead}
+${authTools(lang)}
 <h1>Blasto Bots</h1>
 <h2>${t("login")}</h2>
 ${authErrorBanner(message)}
-<a class="primary" href="/api/auth/sso/login">${t("ssoSignIn")}</a>
-${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}
+<a class="button primary" id="signIn" href="/api/auth/sso/login">${t("ssoSignIn")}</a>
+${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}</main>
+${kitScript}
 <script>
+BlastoUI.initTheme()
+const signIn=document.getElementById('signIn')
+signIn.classList.add('btn','btn-primary')
+// The browser leaves for Blasto Core, so the pending state lasts until the page closes.
+signIn.onclick=e=>{
+  if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey)BlastoUI.runAction(signIn,()=>new Promise(()=>{}),{pendingLabel:${JSON.stringify(t("signingIn"))}})
+}
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
   location.replace('/')
@@ -2074,11 +2170,7 @@ ${authErrorReveal}
 
 export function billingLocked(lang: Language, renewUrl: string) {
   const t = translator(lang)
-  return `<!doctype html><html lang="${lang}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Blasto Bots</title>
-<style>body{font:17px/1.6 system-ui;background:#faf7f3;color:#302620}
-main{max-width:30rem;margin:15vh auto;padding:2rem}a{display:inline-block;padding:.7rem 1rem;
-background:#933618;color:white;border-radius:.6rem;text-decoration:none}</style>
-<main>Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
-<a href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${t("billingRenew")}</a></main></html>`
+  return `<!doctype html><html lang="${lang}" dir="ltr">
+${authHead}Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
+<a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main></body></html>`
 }

@@ -222,7 +222,7 @@ test("custom worksheet and disabled learning", async () => {
 })
 
 test("browser script parses and exposes planning and context controls", () => {
-  new Function(html.split("<script>")[1].split("</script>")[0])
+  new Function(html.split("<script>").at(-1).split("</script>")[0])
   for (const label of ["System Context", "Planning Worksheets", "Export Markdown", "Submit &amp; Apply Decisions"])
     assert.ok(html.includes(label))
 })

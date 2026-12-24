@@ -377,6 +377,12 @@ Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Bla
 
 Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name and email. Optional fields are `company`, `use_case`, `language` and `source`. A pending request does not grant access. After a successful submission, Bots stores the request for the installation owner. Open Waitlist in the sidebar to review pages of requests, approve one person or approve the selected pending rows. Approval emails the applicant a sign-in link when Cloudflare Email Sending is configured. If email is not configured, approval still succeeds and the response reports the email as skipped.
 
+### Appearance and shared UI
+
+Open Settings and choose System, Light or Dark under Appearance. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+
+Colors, buttons, notices and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the `ui` folder from `blastoinc/branding` and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`.
+
 ### Cross-app switcher
 
 With two or more available apps, select Blasto Bots in the header or press Cmd/Ctrl+K to search. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu.

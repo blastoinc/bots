@@ -1,0 +1,31 @@
+{
+  "version": 5,
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.jobs.v1",
+      "api_version": "v1",
+      "optional_endpoints": [
+        {"method": "GET", "path": "/api/ai/models"},
+        {"method": "GET", "path": "/api/config"},
+        {"method": "GET", "path": "/api/ai/keys/user/{provider}"},
+        {"method": "PUT", "path": "/api/ai/keys/user/{provider}"},
+        {"method": "DELETE", "path": "/api/ai/keys/user/{provider}"},
+        {"method": "GET", "path": "/api/ai/keys/global/{provider}"},
+        {"method": "PUT", "path": "/api/ai/keys/global/{provider}"},
+        {"method": "DELETE", "path": "/api/ai/keys/global/{provider}"},
+        {"method": "GET", "path": "/api/profile/theme"},
+        {"method": "PUT", "path": "/api/profile/theme"}
+      ]
+    },
+    {
+      "service": "core",
+      "interface": "core.onboarding.v1",
+      "api_version": "v1",
+      "optional_endpoints": [
+        {"method": "GET", "path": "/api/state"},
+        {"method": "POST", "path": "/api/setup/walkthrough/progress"}
+      ]
+    }
+  ]
+}

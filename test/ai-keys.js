@@ -218,8 +218,9 @@ test("the key dialog uses password inputs, clears submitted values and limits co
       pending.push(response)
       return response
     }
-    const open = new Function("state", "t", "$", "document", "api", "confirm", aiKeysScript + "\nreturn openAiKeys")(
+    const open = new Function("state", "t", "$", "document", "api", "confirm", "run", aiKeysScript + "\nreturn openAiKeys")(
       state, translator("en"), id => nodes[id], document, request, message => prompts.push(message),
+      (button, verb, task) => task(),
     )
     open()
     assert.equal(nodes.aiKeysDialog.innerHTML.includes('id="keyScope"'), actor === "admin")

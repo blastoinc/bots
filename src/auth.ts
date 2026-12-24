@@ -9,6 +9,7 @@ import {
 import { principal } from "./sharing.ts"
 import { aiKeyRoute, aiKeySessions } from "./ai-keys.ts"
 import { address, send, type EmailConfig } from "./email.ts"
+import { themePath } from "./theme.ts"
 import { html, loginPage } from "./ui.ts"
 import { type Access, type Github, githubUser, teamDomain, verifyAccess } from "./providers.ts"
 import { clientIp, requireTurnstile, turnstileSiteKey, type TurnstileConfig } from "./turnstile.ts"
@@ -230,7 +231,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   if (installation_owner || !session)
     return targetsAnotherAccount(req, path, db) ? denied("forbidden", 403) : undefined
   const personalKey = (method === "PUT" || method === "DELETE") && path.match(aiKeyRoute)?.[1] === "user"
-  if (!["GET", "HEAD"].includes(method) && path !== "/api/help/ask" && !personalKey && !canWrite(session))
+  if (!["GET", "HEAD"].includes(method) && path !== "/api/help/ask" && path !== themePath && !personalKey && !canWrite(session))
     return denied("forbidden", 403, "ssoReadOnly")
   // Everyone else works in their own tenant, whatever user ID the client sent. Core IDs never contain a plus sign.
   const headers = new Headers(req.headers)

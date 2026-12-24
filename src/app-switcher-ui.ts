@@ -1,46 +1,45 @@
 export const switcherStyle = String.raw`
-header{position:sticky;top:0;z-index:100;height:48px;padding:0 16px;border-bottom:1px solid var(--line);--line:#d9d9cf}
-.dark header{--line:#3a3936}
-.headerActions{display:flex;align-items:center;gap:inherit;overflow-x:auto;scrollbar-width:none}
-header button,.headerActions select{height:32px;padding:0 9px;font-size:14px}
+.headerActions{display:flex;align-items:center;gap:8px}
+.headerActions>button,.headerActions>select{width:auto;min-height:40px;padding:0 12px;font-size:14px}
 .appAnnouncement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-#appSwitch{position:relative;max-width:240px;min-width:0;margin-right:auto;font:500 14px/20px Inter,system-ui,sans-serif;
- color:#1f1e1d;--sub:#5b5c53;--soft:#fff1e6;--hover:#f2f1ed;--pressed:#e9e8e4;
- --shadow:0 8px 24px #1f1e1d1f,0 2px 6px #1f1e1d14}
-.dark #appSwitch{color:#f7f6f2;--sub:#a9a79d;--soft:#2e2521;--hover:#343331;--pressed:#3d3c3a;
- --shadow:0 8px 24px #0000007a,0 2px 6px #00000052}
-#appSwitch img{width:20px;height:20px;flex:none;display:block;border-radius:21.875%}
-.dark #appSwitch img{box-shadow:0 0 0 1px rgba(169, 167, 157, 0.70)}
-#appSwitch .appMark{height:32px;display:flex;align-items:center;gap:8px;padding:0 10px 0 6px;max-width:100%;
- font:600 14px/20px Inter,system-ui,sans-serif;color:inherit;background:transparent;border:1px solid transparent;border-radius:9999px}
+#appSwitch{position:relative;max-width:240px;min-width:0;margin-right:auto;font:500 14px/20px var(--blasto-font-body)}
+#appSwitch img{width:24px;height:24px;flex:none;display:block;border-radius:21.875%}
+#appSwitch .appMark{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 12px 0 8px;max-width:100%;
+ font:600 14px/20px var(--blasto-font-body);color:var(--ink);background:transparent;border:1px solid transparent;border-radius:var(--blasto-radius-pill)}
 .appMark span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.appMark svg{flex:none;color:var(--sub)}
-#appSwitch button:hover,.appRow:hover{background:var(--hover)}
-#appSwitch button:active{background:var(--pressed)}
-#appSwitch button[aria-expanded=true],.appRow[aria-checked=true],.appRow[aria-selected=true]{background:var(--soft)}
-.appMark[aria-expanded=true] svg{transform:rotate(180deg);color:var(--accent)}
-#appSwitch button:focus-visible,#appJump:focus-within,.appRow:focus-visible,.appRow[aria-selected=true]{outline:2px solid var(--accent);outline-offset:2px}
-.appRow:focus-visible,.appRow[aria-selected=true]{outline-offset:-2px}
-#appMenu,#appJump{background:var(--card);color:inherit;border:1px solid var(--line);box-shadow:var(--shadow);overflow:auto}
-#appMenu{position:absolute;top:38px;left:0;width:240px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 72px);padding:6px;border-radius:10px;z-index:1000}
-#appMenu small{display:block;padding:6px 10px 4px;color:var(--sub);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
-#appMenu footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 10px 0;margin-top:6px;color:var(--sub);font-size:12px}
-#appSwitch kbd{border:1px solid var(--sub);border-radius:4px;font:11px/16px ui-monospace,monospace;padding:1px 5px;color:var(--sub)}
-.appRow{display:flex;align-items:center;gap:10px;height:40px;width:100%;padding:0 10px;border-radius:6px;text-decoration:none;color:inherit;cursor:pointer}
+.appMark svg{flex:none;color:var(--muted)}
+#appSwitch button:hover,.appRow:hover{background:var(--blasto-surface-hover)}
+#appSwitch button[aria-expanded=true],.appRow[aria-checked=true],.appRow[aria-selected=true]{background:var(--blasto-module-soft)}
+.appMark[aria-expanded=true] svg{transform:rotate(180deg);color:var(--blasto-module-accent-text)}
+#appSwitch button:focus-visible,#appJump label:focus-within{outline:2px solid var(--blasto-focus);outline-offset:2px}
+.appRow:focus-visible,.appRow[aria-selected=true],#appJump label:focus-within{outline:2px solid var(--blasto-focus);outline-offset:-2px}
+#appMenu,#appJump{background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);box-shadow:var(--blasto-shadow-overlay);overflow:auto}
+#appMenu{position:absolute;top:48px;left:0;width:260px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 72px);padding:6px;border-radius:var(--blasto-radius-card);z-index:1000}
+#appMenu small{display:block;padding:6px 10px 4px;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+#appMenu footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 10px 0;margin-top:6px;color:var(--muted);font-size:12px}
+#appSwitch kbd{border:1px solid var(--blasto-line-strong);border-radius:4px;font:11px/16px ui-monospace,monospace;padding:1px 5px;color:var(--muted)}
+.appRow{display:flex;align-items:center;gap:10px;min-height:44px;width:100%;padding:0 10px;border-radius:var(--blasto-radius-md);text-decoration:none;color:inherit;cursor:pointer}
 .appRow+.appRow{margin-top:2px}
 .appRow[aria-current]{font-weight:600}
-.appRow span{margin-left:auto;color:var(--accent);font-size:16px}
-#appJump{width:480px;max-width:calc(100vw - 32px);margin:max(48px,12vh) auto 0;max-height:75dvh;padding:0;border-radius:16px}
-#appJump::backdrop{background:rgba(31,30,29,.4)}
-.dark #appJump::backdrop{background:rgba(0,0,0,.56)}
-#appJump label{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--sub)}
-#appJump input{flex:1;color:var(--ink);font-size:15px;padding:0;border:none;outline:none}
-#appJump input::placeholder{color:var(--sub)}
+.appRow span{margin-left:auto;color:var(--blasto-module-accent-text);font-size:16px}
+#appJump{width:480px;max-width:calc(100vw - 32px);margin:max(52px,12vh) auto 0;max-height:75dvh;padding:0;border-radius:var(--blasto-radius-lg)}
+#appJump label{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--muted);border-radius:var(--blasto-radius-lg) var(--blasto-radius-lg) 0 0}
+#appJump input{flex:1;margin:0;padding:0;background:none;color:var(--ink);border:none;outline:none}
+#appJump input::placeholder{color:var(--muted)}
 #appOptions{padding:6px}
-#appOptions .appRow{height:44px;padding:0 12px;gap:12px}
-#appOptions [role=presentation]{padding:16px;color:var(--sub);text-align:center}
-@media(max-width:767px){header{padding-left:12px}#appMenu footer{display:none}}
-@media(max-width:520px){header{padding-right:6px}#appSwitch{min-width:66px}header button,#language{font-size:12px;padding:0 4px}#language{max-width:65px}}
+#appOptions .appRow{padding:0 12px;gap:12px}
+#appOptions [role=presentation]{padding:16px;color:var(--muted);text-align:center}
+#sheetApps:not(:empty){margin:12px 0;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#sheetApps img{width:24px;height:24px;border-radius:21.875%}
+@media(min-width:768px){.topbar-title,#account,#menu{display:none!important}}
+@media(min-width:768px) and (max-width:1023px){.headerActions>[data-blasto-theme-control]{display:none}}
+@media(max-width:767px){
+ #appMenu footer{display:none}
+ #appSwitch{margin-right:0}
+ .appMark span{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+ .headerActions{display:grid;gap:10px}
+ .headerActions>button,.headerActions>select{width:100%;min-height:44px}
+}
 @media(prefers-reduced-motion:no-preference){
  .appMark,.appMark svg{transition:background-color 120ms ease-out,transform 120ms}
  #appMenu{animation:appSlide 120ms cubic-bezier(.2,0,0,1)}
@@ -61,8 +60,13 @@ const appSwitch=(()=>{
     $('appJump')?.close()
     host.replaceChildren(mark)
     language=document.documentElement.lang
-    const apps=cache?.entitled_apps
+    const apps=cache?.entitled_apps,sheet=$('sheetApps')
+    sheet?.replaceChildren()
     if(!apps||apps.length<=1)return
+    // On phones the navigation sheet lists the same apps.
+    if(sheet)sheet.innerHTML='<p>'+esc(t('switcher_menu_label'))+'</p>'+apps.map(app=>
+      '<a class="nav-item" href="'+esc(app.web_url)+'"'+(app.id===cache.current_app?' aria-current="page"':'')+'>'+
+      '<img alt="" src="/repo-icons/'+esc(app.icon_key)+'.svg">'+esc(app.name)+'</a>').join('')
     controller=new AbortController()
     const {signal}=controller
     host.innerHTML='<button type="button" class="appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="'+esc(t('switcher_aria_label'))+'">'+mark.innerHTML+

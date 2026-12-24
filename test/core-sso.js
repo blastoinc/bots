@@ -339,7 +339,7 @@ test("the sign-in page is localized and standalone installations are unchanged",
   assert.ok(page.includes(es.ssoSignIn) && page.includes('href="/api/auth/sso/login"'))
   assert.match(page, /id="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/)
   assert.doesNotMatch(page, /type="password"/)
-  for (const lang of ["en", "es"]) new Function(ssoPage(lang).match(/<script>([\s\S]+)<\/script>/)[1])
+  for (const lang of ["en", "es"]) new Function(ssoPage(lang).split("<script>").at(-1).split("</script>")[0])
 
   const local = client({ CORE_SSO_URL: "" })
   assert.equal(await (await local.send("/")).text(), loginPage(true, false, "en"))

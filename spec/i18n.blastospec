@@ -7,6 +7,7 @@
     "Keep the twelve switcher_ keys identical to the Blasto branding app-switcher-v1 locale contract. Preserve canonical product names and use localized accessible labels, search and Help copy.",
     "Ship matching English and Spanish Help articles with stable IDs, localized keywords, categories, citations and fallback excerpts. Explicit help language takes precedence over saved preferences.",
     "Localize all user-facing copy. No hardcoded UI copy.",
+    "Localize button progress and result labels, notices, theme names and navigation labels. The vendored Blasto UI kit carries its own English and Spanish strings and follows the page language.",
     "Localize automatic routing, speed modes, offline status, key sources and key management errors. Keep model IDs, provider IDs and speed_mode values stable across languages.",
     "Use plain, neutral Latin American Spanish with formal usted throughout the UI and Help. Do not use em dashes. Localize guardrail errors by code and format audit times, amounts, thresholds and counts with the active locale.",
     "Maintain 100% key and placeholder parity in both catalogs with no empty translations.",

@@ -127,7 +127,7 @@ test("localized templates render valid inline scripts", () => {
       assert.ok(page.includes('<html lang="' + lang + '" dir="ltr">'))
       assert.match(page, /English[\s\S]*Español/)
       assert.doesNotMatch(page, /Agent Foreman|Foreman Team|blasto333/i)
-      new Function(page.match(/<script>([\s\S]+)<\/script>/)[1])
+      new Function(page.split("<script>").at(-1).split("</script>")[0])
     }
   }
 })

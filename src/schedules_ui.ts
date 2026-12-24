@@ -1,41 +1,51 @@
 export const schedulesScript = String.raw`
 const deviceZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'
-async function schedulesPanel(notice=''){
-  workspace(t('schedules'),'<div id="scheduleList"></div>')
+const schedulesPanel=()=>openPanel(t('schedules'),()=>api('schedules'),drawSchedules)
+async function refreshSchedules(root){
+  const data=await api('schedules')
+  if(root.isConnected&&$('modal').open)drawSchedules(data)
+}
+function drawSchedules({schedules}){
+  workspace(t('schedules'),'<div id="scheduleList" class="stack"></div>')
   const root=$('scheduleList')
-  $('notice').textContent=notice
-  const {schedules}=await api('schedules')
-  if(!root.isConnected)return
-  const stamp=value=>value?esc(formatDateTime(value)):'–'
-  const button=(action,key)=>'<button data-action="'+action+'">'+t(key)+'</button>'
+  const button=(action,key)=>'<button data-action="'+action+'"'+(action==='delete'?' class="btn-danger"':'')+'>'+t(key)+'</button>'
   root.innerHTML='<div class="row wrap"><button class="primary" id="newSchedule">'+t('scheduleNew')+'</button>'+
     '<button id="refreshSchedules">'+t('scheduleRefresh')+'</button></div>'+
     (schedules.map((s,i)=>{
       const bot=state.bots.find(b=>b.id===s.source.bot_id)
       const paused=s.status==='paused'
       return '<div class="card stack" data-index="'+i+'"><div class="row wrap"><strong>'+esc(s.name)+'</strong>'+
-        '<span class="badge">'+t(paused?'schedulePaused':'scheduleActive')+'</span></div>'+
+        '<span class="pill pill-'+(paused?'neutral':'success')+'">'+t(paused?'schedulePaused':'scheduleActive')+'</span></div>'+
         '<div>'+icon(bot)+' '+esc(bot?.name)+' · '+esc(s.trigger_label)+'</div>'+
-        '<small>'+t('scheduleNext')+' · '+stamp(s.next_run_at)+'<br>'+t('scheduleLast')+' · '+stamp(s.last_run?.started_at)+
-        (s.last_run?.status==='failed'?' · '+t('scheduleFailedRun'):'')+'</small>'+
-        '<div class="row wrap">'+button('edit','scheduleEdit')+button(paused?'resume':'pause',paused?'trust_resume':'trust_pause')+
+        '<div data-status></div>'+
+        '<div class="action-group">'+button('edit','scheduleEdit')+button(paused?'resume':'pause',paused?'trust_resume':'trust_pause')+
         button('run','scheduleRun')+button('delete','delete')+'</div></div>'
     }).join('')||'<p>'+t('scheduleEmpty')+'</p>')
   $('newSchedule').disabled=!state.bots.length
   $('newSchedule').onclick=()=>scheduleForm()
-  $('refreshSchedules').onclick=()=>schedulesPanel()
-  root.querySelectorAll('[data-action]').forEach(b=>b.onclick=async()=>{
-    const card=b.closest('[data-index]'),s=schedules[card.dataset.index],action=b.dataset.action
-    if(action==='edit')return scheduleForm(s)
-    const remove=action==='delete'
-    if(remove&&!confirm(t('confirmDelete')))return
-    const buttons=card.querySelectorAll('button')
-    buttons.forEach(x=>x.disabled=true)
-    try{
+  onAction($('refreshSchedules'),'check',()=>refreshSchedules(root),{toast:false})
+  root.querySelectorAll('[data-index]').forEach(card=>{
+    const s=schedules[card.dataset.index],failed=s.last_run?.status==='failed'
+    report(card.querySelector('[data-status]'),{kind:failed?'danger':'neutral',label:failed?t('scheduleFailedRun'):'',
+      summary:t('scheduleNext')+' · '+(formatDateTime(s.next_run_at)||'–')+' · '+t('scheduleLast')+' · '+(formatDateTime(s.last_run?.started_at)||'–')})
+    const buttons=card.querySelectorAll('[data-action]')
+    buttons.forEach(b=>{
+      const action=b.dataset.action
+      if(action==='edit'){b.onclick=()=>scheduleForm(s);return}
       const path='bots/'+s.source.bot_id+'/schedules/'+encodeURIComponent(s.id)
-      const {run}=await api(remove?path:path+'/'+action,remove?'DELETE':'POST')
-      if(root.isConnected&&$('modal').open)await schedulesPanel(run?t(run.status==='failed'?'scheduleFailedRun':'scheduleRunning'):'')
-    }finally{buttons.forEach(x=>x.disabled=false)}
+      onAction(b,action==='run'?'start':action,async()=>{
+        const remove=action==='delete'
+        if(remove&&!confirm(t('confirmDelete')))return CANCELLED
+        const others=Array.from(buttons).filter(x=>x!==b)
+        others.forEach(x=>x.disabled=true)
+        try{
+          const {run:started}=await api(remove?path:path+'/'+action,remove?'DELETE':'POST')
+          if(started?.status==='failed')throw Error(t('scheduleFailedRun'))
+          // The change is saved. A failed refresh must not offer to repeat it.
+          await refreshSchedules(root).catch(error=>notify(error.message,'error'))
+        }finally{others.forEach(x=>x.disabled=false)}
+      },{once:action==='run',...(action==='run'&&{toast:()=>t('scheduleRunning')})})
+    })
   })
 }
 
@@ -53,7 +63,7 @@ function scheduleForm(s){
     '<div data-kind="daily">'+input(t('scheduleTime'),'time',trigger.time||'09:00','time','required')+
     input(t('scheduleZone'),'zone',trigger.timezone||deviceZone(),'text','required')+'</div>'+
     '<div data-kind="event">'+input(t('scheduleEventType'),'eventType',trigger.event_type,'text','required')+'</div>'+
-    '<div class="row"><button class="primary">'+t('save')+'</button><button type="button">'+t('scheduleCancel')+'</button></div></form>')
+    '<div class="row actions"><button class="primary">'+t('save')+'</button><button type="button">'+t('scheduleCancel')+'</button></div></form>')
   const form=$('scheduleForm'),f=form.elements
   f.bot.disabled=!!s
   f.prompt.required=true
@@ -68,11 +78,9 @@ function scheduleForm(s){
   })
   f.bot.onchange()
   f.kind.onchange()
-  form.querySelector('[type=button]').onclick=()=>schedulesPanel()
-  form.onsubmit=async event=>{
-    event.preventDefault()
-    const save=form.querySelector('.primary')
-    if(save.disabled)return
+  track(form)
+  form.querySelector('[type=button]').onclick=()=>{if(leaveForms(form))schedulesPanel()}
+  onSubmit(form,s?'save':'create',async()=>{
     const kind=f.kind.value
     const next=kind==='interval'?{kind,every_minutes:Number(f.minutes.value)}:
       kind==='daily'?{kind,time:f.time.value,timezone:f.zone.value}:{kind,event_type:f.eventType.value,filter:trigger.filter}
@@ -80,11 +88,8 @@ function scheduleForm(s){
       next[k] !== (trigger.every_minutes??trigger.every_seconds/60):next[k]!==trigger[k])
     const body={prompt:f.prompt.value,conversation_id:f.chat.value||null,
       ...(f.name.value.trim()&&{name:f.name.value.trim()}),...((!s||changed)&&{trigger:next})}
-    save.disabled=true
-    try{
-      await api('bots/'+f.bot.value+'/schedules'+(s?'/'+encodeURIComponent(s.id):''),s?'PATCH':'POST',body)
-      if(form.isConnected&&$('modal').open)await schedulesPanel()
-    }finally{save.disabled=false}
-  }
+    await api('bots/'+f.bot.value+'/schedules'+(s?'/'+encodeURIComponent(s.id):''),s?'PATCH':'POST',body)
+    if(form.isConnected&&$('modal').open)schedulesPanel()
+  },{once:!s})
 }
 `

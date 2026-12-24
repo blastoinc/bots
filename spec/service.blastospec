@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 14,
+  "revision": 15,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -36,6 +36,7 @@
   "architecture": {
     "boundaries": [
       "Worker and Node use the same compiled Blasto module for request and workspace routing, fleet status fallback and context budgets. Each WASI Preview 1 invocation has isolated memory, arguments and output. TypeScript owns authorization, bindings and I/O.",
+      "spec/optional-endpoints.blastospec lists optional Blasto Core calls by interface. Older Core versions may omit them. Use the fallback behavior of the matching consumes entry.",
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
       "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",
       "Blasto Vibe owns chat and code workspaces and source control; Bots reaches them only through the declared vibe.* interfaces.",
@@ -139,12 +140,27 @@
     },
     {
       "id": "cross-app-switcher",
-      "rule": "The shared runtime requires installation approval and authentication before serving the switcher. Preserve 402 LICENSE_SUSPENDED. Intersect signed products with Core product_scopes when present. A wildcard grants all tenant products. Only a Core owner, app admin or operator, or holder of admin:read, admin:operate or admin:admin may see Admin with a signed tenant URL or ADMIN_PUBLIC_URL. Use signed instance_urls before configured public HTTPS origins. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps. Use deterministic local filtering without AI. The 48px web header renders a static mark for at most one app, otherwise a keyboard menu and Cmd/Ctrl+K dialog. Scope memory to the signed-in user and workspace, clear on logout or suspension and refresh on boot, foreground and revision change.",
+      "rule": "The shared runtime requires installation approval and authentication before serving the switcher. Preserve 402 LICENSE_SUSPENDED. Intersect signed products with Core product_scopes when present. A wildcard grants all tenant products. Only a Core owner, app admin or operator, or holder of admin:read, admin:operate or admin:admin may see Admin with a signed tenant URL or ADMIN_PUBLIC_URL. Use signed instance_urls before configured public HTTPS origins. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps. Use deterministic local filtering without AI. The 52px web top bar renders a static mark for at most one app, otherwise a keyboard menu and Cmd/Ctrl+K dialog. On phones the navigation sheet lists the same apps as links. Scope memory to the signed-in user and workspace, clear on logout or suspension and refresh on boot, foreground and revision change.",
+      "severity": "must"
+    },
+    {
+      "id": "theme-preference",
+      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads the versioned /blasto-ui.css. Light is 06 Iridescent Horizon and dark is 03 Dusk Atelier, with the bots module accent. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
+      "severity": "must"
+    },
+    {
+      "id": "action-feedback",
+      "rule": "Every web action that waits for a server uses the shared run helper: immediate busy state, then success or an inline error with the reason. Tracked forms show unsaved, saving, saved and failed states and ask before discarding edits. Panels open at once with a loading state and keep a failed load with a retry. Never offer Retry for a dispatched task, message or command unless Core or Bots definitely rejected it with a 4xx status. Clear secrets when they are sent and never keep them for a retry.",
+      "severity": "must"
+    },
+    {
+      "id": "mobile-navigation",
+      "rule": "Below 768px the web app has a sticky 52px top bar and one navigation sheet with pages, apps, help, language, theme and sign out. The sheet locks scrolling, closes on Escape, backdrop or selection and returns focus. No page scrolls sideways at 320px, inputs use at least 16px text, touch targets are 44px and layouts respect safe areas.",
       "severity": "must"
     },
     {
       "id": "core-sso",
-      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions and setting or clearing the caller's own AI provider keys. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys and saving the caller's own theme. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
       "severity": "must"
     },
     {
@@ -290,6 +306,43 @@
         {
           "method": "GET", "path": "/repo-icons/{id}.svg", "auth": "bearer_or_session",
           "notes": "Verbatim image/svg+xml for the six canonical branding IDs, served as same-origin images."
+        }
+      ]
+    },
+    {
+      "id": "bots.theme.v1",
+      "api_version": "v1",
+      "capabilities": ["theme_preference"],
+      "envelope": {
+        "success_fields": ["theme_preference", "synced"],
+        "error_fields": ["error"],
+        "content_type": "application/json"
+      },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true, "min_supported_version": "v1" },
+      "endpoints": [
+        {
+          "method": "GET", "path": "/api/profile/theme", "auth": "bearer_or_session",
+          "response_fields": {
+            "theme_preference": { "type": "string", "description": "system, light or dark. Defaults to system." },
+            "synced": { "type": "boolean", "description": "True when the value comes from the caller's Core profile. Otherwise it is the device cookie or the default." }
+          }
+        },
+        {
+          "method": "PUT", "path": "/api/profile/theme", "auth": "bearer_or_session",
+          "request_fields": { "theme_preference": { "type": "string", "required": true } },
+          "response_fields": {
+            "theme_preference": { "type": "string" },
+            "synced": { "type": "boolean", "description": "False when Core is not connected, unreachable or older, so only the device keeps the choice." }
+          },
+          "notes": "Saves only the caller's own preference, also for read-only Core sign-ins. An unknown value returns 400."
+        },
+        {
+          "method": "GET", "path": "/blasto-ui.css", "auth": "none",
+          "notes": "Shared Blasto UI styles from vendor/blasto-ui. Public because sign-in and suspension pages use them. Cached for a year with a version query, otherwise for an hour."
+        },
+        {
+          "method": "GET", "path": "/blasto-ui.js", "auth": "none",
+          "notes": "Shared Blasto UI script with the same access and caching as /blasto-ui.css."
         }
       ]
     },
@@ -2840,17 +2893,7 @@
           ]
         }
       ],
-      "optional_endpoints": [
-        {"method": "GET", "path": "/api/ai/models"},
-        {"method": "GET", "path": "/api/config"},
-        {"method": "GET", "path": "/api/ai/keys/user/{provider}"},
-        {"method": "PUT", "path": "/api/ai/keys/user/{provider}"},
-        {"method": "DELETE", "path": "/api/ai/keys/user/{provider}"},
-        {"method": "GET", "path": "/api/ai/keys/global/{provider}"},
-        {"method": "PUT", "path": "/api/ai/keys/global/{provider}"},
-        {"method": "DELETE", "path": "/api/ai/keys/global/{provider}"}
-      ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",
@@ -3064,16 +3107,6 @@
         {
           "method": "GET",
           "path": "/api/onboarding/status"
-        }
-      ],
-      "optional_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/state"
-        },
-        {
-          "method": "POST",
-          "path": "/api/setup/walkthrough/progress"
         }
       ],
       "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable. If Core walkthrough progress is missing or fails, skip the client acknowledgment and keep startup and login working."

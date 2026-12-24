@@ -219,7 +219,7 @@ test("rendered control UI, settings and branding", () => {
   ])
     assert.ok(html.includes(label), label)
   assert.doesNotMatch(html + loginPage(false, false), /foreman|blasto333/i)
-  new Function(html.match(/<script>([\s\S]+?)<\/script>/)[1])
+  new Function(html.split("<script>").at(-1).split("</script>")[0])
 })
 test("zoom anchors the cursor and client coordinates follow the transformed viewport", () => {
   const script =
@@ -271,6 +271,9 @@ test("remote UI dispatches trackpad input and serializes WebAuthn get/create for
     api: async (...args) => {
       calls.push(args)
     },
+    track: form => form,
+    onSubmit() {},
+    onAction: (button, verb, task) => (button.onclick = task),
   }
   runInNewContext(remoteScript + "\nbase='remote-sessions/s';", ctx)
   $("trackpad").onclick()

@@ -14,7 +14,7 @@ const provider = (name, type = name, extra = {}) =>
   ({ provider: name, type, connected: true, default_model: null, models: [{ model: name + "-one", allowed: true }], ...extra })
 const claude = provider("claude", "claude", { default_model: "claude-opus-5-6", models: [{ model: "claude-opus-5-6", tiers: ["high"] }] })
 
-function setup(t, { providers = [], smart = true, trust, submit, job } = {}) {
+function setup(t, { providers = [], smart = true, trust, submit, job, redact } = {}) {
   const data = new Map()
   const db = {
     put: (k, v) => data.set(k, structuredClone(v)),
@@ -40,7 +40,7 @@ function setup(t, { providers = [], smart = true, trust, submit, job } = {}) {
     calls.push(call)
     if (path === "/api/trust/leases") return ok({ lease: { id: "l" }, lease_token: "temporary-token" })
     if (path === "/api/trust/leases/verify") return ok({ valid: true, lease: { id: "l" } })
-    if (path === "/api/trust/redact") return ok({ value: call.body.value })
+    if (path === "/api/trust/redact") return redact?.(call.body.value) ?? ok({ value: call.body.value })
     if (path.startsWith("/api/trust/")) return ok({ approvals: [{ id: "grant", status: "approved" }] })
     if (path === "/api/tasks/submit") return submit?.(call.body, tasks().length) ?? Response.json({ task_ids: ["job"] })
     return job?.(reads().length) ?? Response.json({ status: "completed", report: "Fine" })
@@ -247,6 +247,40 @@ test("a refused turn stays out of later prompts after its notice leaves the late
   // The other bot's answer and the later messages of the same refused turn stay hidden.
   assert.equal(tasks().length > start, true)
   for (const c of tasks().slice(start)) assert.ok(!c.body.prompt.includes(answer) && !c.body.prompt.includes("Filler"))
+})
+
+test("a conversation with more than 1,024 messages still answers and keeps refused turns out", async t => {
+  const { api, say, prompt, db } = setup(t, { providers: [claude], submit: blockSecret })
+  await say(secret)
+  let seq = db.get("seq")
+  for (let i = 0; i < 1100; i++) {
+    seq += 1
+    db.put("msg/chief/" + String(seq).padStart(16, "0"),
+      { id: "filler" + i, thread: "chief", sender_type: "bot", sender: "Chief", hop: 0, text: "Filler " + i, created_at: "2026-12-01T00:00:00Z" })
+  }
+  db.put("seq", seq)
+  await say("Next")
+  assert.equal((await api(chief)).messages.at(-1).text, "Fine")
+  assert.ok(!prompt().includes(secret) && !prompt().includes("Filler"))
+  assert.equal((await api("threads/chief/context")).context_usage.recent_messages > 0, true)
+})
+
+test("a streamed reply that redaction refuses marks the turn and keeps it out of later prompts", async t => {
+  let refuse = true
+  const { api, tick, db, prompt } = setup(t, { providers: [claude], trust: flags,
+    job: n => n === 1 ? Response.json({ status: "running", events: [{ type: "message", timestamp: "2026-12-25T00:00:01Z", summary: "Partial " + secret }] })
+      : Response.json({ status: "completed", report: "Fine" }),
+    redact: value => refuse && JSON.stringify(value).includes(secret) ? refusal() : Response.json({ ok: true, api_version: "v1", value }) })
+  const busy = () => [...db.list({ prefix: "work/" })].length > 0
+  await api(chief, { text: "Tell me " + secret })
+  for (let i = 0; i < 4 && busy(); i++) await tick()
+  refuse = false
+  while (busy()) await tick()
+  const { messages } = await api(chief)
+  assert.equal(messages.some(m => m.sender_type === "system" && m.safety_blocked), true)
+  await api(chief, { text: "Next" })
+  while (busy()) await tick()
+  assert.ok(!prompt().includes(secret))
 })
 
 test("reply threads and linked Vibe entries leave refused messages out", async t => {

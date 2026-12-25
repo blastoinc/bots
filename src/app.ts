@@ -647,7 +647,9 @@ class Workspace {
     if (turn.redact) {
       try {
         text = (await redactJob(s, { text })).text
-      } catch {
+      } catch (e) {
+        // A refusal ends the turn, so the turn handler marks it and forgets its notes.
+        if (trustFailure(e)?.code === "safety_blocked") throw e
         // Never keep text that could not be checked. The next read tries again.
         return
       }

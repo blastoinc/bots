@@ -131,29 +131,40 @@ export function coreRoute(raw: string): string {
 export function promptHistory(raw: string): string {
     const input: Facts = JSON.parse(raw);
     const count = listSize(input, "sender");
-    const turns: u32[] = [];
-    const refused: u32[] = [];
-    let turn: u32 = 0;
+    // Long conversations arrive in batches. turn carries the turn count from the batch before, and
+    // refused lists the turns that earlier batches found refused.
+    let turn: float = number(input, "turn");
+    const turns: float[] = [];
+    const refused: string[] = [];
+    for (const t of text(input, "refused").split(",")) {
+        if (t !== "") refused.push(t);
+    }
     let i: u32 = 0;
     while (i < count) {
-        if (itemAt(input, "sender", i) === "user") turn = turn + 1;
+        if (itemAt(input, "sender", i) === "user") turn = turn + 1.0;
         turns.push(turn);
         const notice = itemAt(input, "sender", i) === "system"
             && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
-        if (notice) refused.push(turn);
+        const name = JSON.stringify(turn);
+        if (notice && !refused.includes(name)) refused.push(name);
         i = i + 1;
     }
+    if (text(input, "phase") === "find") {
+        return record(["turn", JSON.stringify(turn), "refused", quoted(refused.join(","))]);
+    }
+    const last = number(input, "last");
     const answering = flag(input, "answering");
     const kept: string[] = [];
     i = 0;
     while (i < count) {
         const notice = itemAt(input, "sender", i) === "system"
             && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
-        const hidden = refused.includes(turns[i]) && !(answering && turns[i] === turn) && itemAt(input, "scheduled", i) !== "yes";
+        const hidden = refused.includes(JSON.stringify(turns[i])) && !(answering && turns[i] === last)
+            && itemAt(input, "scheduled", i) !== "yes";
         if (!notice && !hidden) kept.push(indexText(i));
         i = i + 1;
     }
-    return kept.join(",");
+    return record(["turn", JSON.stringify(turn), "kept", quoted(kept.join(","))]);
 }
 
 export function indexText(i: u32): string {

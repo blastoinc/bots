@@ -231,7 +231,8 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
         kind: String(source?.kind ?? ""), status: String(job.status ?? ""),
       })
       if (delivery === "wait") continue
-      const core_route = coreRoute(schedule.task, job)
+      // Only what Core reports for this job names its route. The schedule may have been edited since the run.
+      const core_route = coreRoute({}, job)
       if (delivery === "deliver") results.push(guardrails?.secret_redaction ? await redactJob({ ...settings, core_route }, job) : job)
       delivered.add(run.run_id)
     } catch {

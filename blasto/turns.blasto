@@ -1,7 +1,7 @@
 // Which provider and model runs one bot turn, and who may receive a handoff.
 import { Facts, bool, flag, itemAt, listSize, number, quoted, record, text } from "./facts.blasto";
 import { Alias, migrated, providerNameOk, sameFamily } from "./models.blasto";
-import { wordy, yesNo } from "./text.blasto";
+import { after, before, wordy, yesNo } from "./text.blasto";
 
 export function picked(value: string): string {
     const name = value.trim();
@@ -135,10 +135,9 @@ export function promptHistory(raw: string): string {
     // refused lists the turns that earlier batches found refused.
     let turn: float = number(input, "turn");
     const turns: float[] = [];
-    const refused: string[] = [];
-    for (const t of text(input, "refused").split(",")) {
-        if (t !== "") refused.push(t);
-    }
+    // Kept as one comma-separated text, so any number of refused turns stays within Blasto's list limit.
+    const earlier = text(input, "refused");
+    let refused = earlier === "" ? "," : "," + earlier + ",";
     let i: u32 = 0;
     while (i < count) {
         if (itemAt(input, "sender", i) === "user") turn = turn + 1.0;
@@ -146,11 +145,11 @@ export function promptHistory(raw: string): string {
         const notice = itemAt(input, "sender", i) === "system"
             && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
         const name = JSON.stringify(turn);
-        if (notice && !refused.includes(name)) refused.push(name);
+        if (notice && !refused.includes("," + name + ",")) refused = refused + name + ",";
         i = i + 1;
     }
     if (text(input, "phase") === "find") {
-        return record(["turn", JSON.stringify(turn), "refused", quoted(refused.join(","))]);
+        return record(["turn", JSON.stringify(turn), "refused", quoted(inner(refused))]);
     }
     const last = number(input, "last");
     const answering = flag(input, "answering");
@@ -159,12 +158,20 @@ export function promptHistory(raw: string): string {
     while (i < count) {
         const notice = itemAt(input, "sender", i) === "system"
             && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
-        const hidden = refused.includes(JSON.stringify(turns[i])) && !(answering && turns[i] === last)
+        const hidden = refused.includes("," + JSON.stringify(turns[i]) + ",") && !(answering && turns[i] === last)
             && itemAt(input, "scheduled", i) !== "yes";
         if (!notice && !hidden) kept.push(indexText(i));
         i = i + 1;
     }
     return record(["turn", JSON.stringify(turn), "kept", quoted(kept.join(","))]);
+}
+
+// Drop the leading and trailing commas of a refused-turn list.
+export function inner(list: string): string {
+    let result = list;
+    if (result.startsWith(",")) result = result.slice(1, i64(result.length));
+    if (result.endsWith(",")) result = result.slice(0, i64(result.length - 1));
+    return result;
 }
 
 export function indexText(i: u32): string {

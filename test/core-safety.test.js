@@ -267,9 +267,10 @@ test("a conversation with more than 1,024 messages still answers and keeps refus
 
 test("a streamed reply that redaction refuses marks the turn and keeps it out of later prompts", async t => {
   let refuse = true
-  const { api, tick, db, prompt } = setup(t, { providers: [claude], trust: flags,
-    job: n => n === 1 ? Response.json({ status: "running", events: [{ type: "message", timestamp: "2026-12-25T00:00:01Z", summary: "Partial " + secret }] })
-      : Response.json({ status: "completed", report: "Fine" }),
+  const resolved = { provider: "claude", model: "claude-opus-5-6" }
+  const { api, tick, db, prompt, calls } = setup(t, { providers: [claude], trust: flags,
+    job: n => n === 1 ? Response.json({ status: "running", resolved, events: [{ type: "message", timestamp: "2026-12-25T00:00:01Z", summary: "Partial " + secret }] })
+      : Response.json({ status: "completed", report: "Fine", resolved }),
     redact: value => refuse && JSON.stringify(value).includes(secret) ? refusal() : Response.json({ ok: true, api_version: "v1", value }) })
   const busy = () => [...db.list({ prefix: "work/" })].length > 0
   await api(chief, { text: "Tell me " + secret })
@@ -278,6 +279,10 @@ test("a streamed reply that redaction refuses marks the turn and keeps it out of
   while (busy()) await tick()
   const { messages } = await api(chief)
   assert.equal(messages.some(m => m.sender_type === "system" && m.safety_blocked), true)
+  // Streamed text is redacted with the provider and model Core resolved for the job.
+  const streamed = calls.filter(c => c.path === "/api/trust/redact")
+  assert.ok(streamed.length > 0)
+  for (const c of streamed) assert.deepEqual(c.route, ["claude", "claude-opus-5-6"])
   await api(chief, { text: "Next" })
   while (busy()) await tick()
   assert.ok(!prompt().includes(secret))

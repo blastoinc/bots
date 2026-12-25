@@ -646,7 +646,7 @@ class Workspace {
     let text = fresh.map(m => m.text).join("\n\n")
     if (turn.redact) {
       try {
-        text = (await redactJob(s, { text })).text
+        text = (await redactJob({ ...s, core_route: turn.route }, { text })).text
       } catch (e) {
         // A refusal ends the turn, so the turn handler marks it and forgets its notes.
         if (trustFailure(e)?.code === "safety_blocked") throw e

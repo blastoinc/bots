@@ -151,6 +151,16 @@ const rules = {
   viewport: [[[1280, 720], "yes"], [[199, 720], "no"], [[800.5, 720], "no"]],
   "help-conversation": [[["user"], "yes"], [["user", "assistant"], "no"], [Array(25).fill("user"), "no"]],
   "help-options": [[["web", ""], "yes"], [["tv", "en"], "no"], [["web", "invalid"], "no"]],
+  "conversation-view": [[[""], "active"], [["archived"], "archived"], [["all"], "all"], [["nope"], ""]],
+  "conversation-route": [[["GET", "conversations", "", ""], "list"], [["GET", "conversations", "chief", ""], "get"],
+    [["POST", "conversations", "chief", "archive"], "archive"], [["POST", "threads", "chief", "unarchive"], "unarchive"],
+    [["DELETE", "threads", "general", ""], "delete"], [["POST", "threads", "chief", "messages"], ""]],
+  "conversation-access": [[{ found: false, owner_ok: true }, "missing"], [{ found: true, owner_ok: false }, "forbidden"],
+    [{ found: true, owner_ok: true }, "allow"]],
+  "conversation-include": [[{ archived: false, view: "active" }, "yes"], [{ archived: true, view: "active" }, "no"],
+    [{ archived: true, view: "archived" }, "yes"], [{ archived: false, view: "all" }, "yes"], [{ archived: true, view: "nope" }, "no"]],
+  "conversation-record": [[{ id: "chief", name: "Chief", kind: "bot", archived: true, archived_at: "t" },
+    { id: "chief", name: "Chief", kind: "bot", archived: true, archived_at: "t" }]],
 }
 
 test("every rule in the shipped module gives its documented answer", () => {

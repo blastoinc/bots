@@ -35,6 +35,7 @@ const glyphs = {
   up: '<path d="M12 19V5.5M6 11.5l6-6 6 6"/>',
   down: '<path d="m7 10 5 5 5-5"/>',
   close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
+  more: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
   settings: '<path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.5"/><circle cx="8.5" cy="16.5" r="2.5"/>',
   signOut: '<path d="M10 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h3M15 8l4 4-4 4M19 12H10"/>',
 }
@@ -74,6 +75,8 @@ const verbs = {
   pause: ["pausing", "paused"],
   restore: ["restoring", "restored"],
   resume: ["resuming", "resumed"],
+  archive: ["archiving", "archivedDone"],
+  unarchive: ["unarchiving", "restored"],
   save: ["saving", "saved"],
   send: ["sending", "sent"],
   signOut: ["signingOut", "signedOut"],
@@ -296,7 +299,7 @@ function markNav(button){
   }
 }
 function navItems(){
-  $('nav').querySelectorAll('button:not([data-pin])').forEach(b=>b.classList.add('nav-item'))
+  $('nav').querySelectorAll('button:not([data-pin]):not([data-chat-menu])').forEach(b=>b.classList.add('nav-item'))
   $('settingsNav').querySelectorAll('button').forEach(b=>b.classList.add('nav-item'))
 }
 function pageTitle(text){

@@ -1347,7 +1347,10 @@ async function bindRepoPicker(box,opts={}){
     setRepoPicker(box,value)
     opts.onPick?.(value)
   }
-  fallback.oninput=()=>{hidden.value=fallback.value}
+  fallback.oninput=()=>{
+    hidden.value=fallback.value
+    opts.onPick?.(fallback.value)
+  }
   const draw=()=>{
     const q=query.value.trim().toLowerCase()
     const rows=repos.filter(item=>!q||item.full_name.toLowerCase().includes(q)).slice(0,50)

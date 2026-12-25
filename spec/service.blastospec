@@ -1744,7 +1744,7 @@
             "project": { "type": "string", "required": false },
             "account_id": { "type": "string", "required": false }
           },
-          "notes": "Implemented. Proxies Core GET /api/github/repos and returns the Core JSON body. GET /api/github/repos is an alias."
+          "notes": "Implemented. Proxies Core GET /api/github/repos and returns the Core JSON body. GET /api/github/repos is an alias. Core 401 or 403 returns 502 with code github_unavailable so the client can keep the manual repository field."
         },
         {
           "method": "POST",
@@ -1759,7 +1759,7 @@
             "project": { "type": "string", "required": false },
             "account_id": { "type": "string", "required": false }
           },
-          "notes": "Implemented. Proxies Core POST /api/github/repos. Success is 201 with repo, full_name, private and html_url. POST /api/github/repos is an alias."
+          "notes": "Implemented. Proxies Core POST /api/github/repos. Omitted private and auto_init default to true. Success is 201 with repo, full_name, private and html_url. POST /api/github/repos is an alias. Core 401 or 403 returns 502 with code github_unavailable."
         },
         {
           "method": "GET",

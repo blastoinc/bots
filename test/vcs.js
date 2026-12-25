@@ -184,6 +184,13 @@ test("GitHub repository list and create proxy Core", async t => {
   assert.equal(calls.at(-1).method, "POST")
   assert.deepEqual(calls.at(-1).body, { name: "new", private: true, auto_init: true, org: "blastoinc" })
   await api("github/repos", { name: "bad name" }, null, 400)
+  await api("github/repos", { name: "app..v2" }, null, 400)
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "no" }, { status: 401 }))
+  const denied = await app.fetch(new Request("https://local/api/vcs/github/repos"))
+  const deniedBody = await denied.json()
+  assert.equal(denied.status, 502)
+  assert.equal(deniedBody.code, "github_unavailable")
+  assert.equal(deniedBody.error, "Connect Blasto Core and GitHub to list repositories.")
   assert.equal((await gate(new Request("https://local/api/github/repos"), db)).status, 401)
 })
 

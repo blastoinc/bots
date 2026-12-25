@@ -8,7 +8,7 @@ export function ownerRepo(repo: string): boolean {
 }
 
 export function githubRepoName(name: string): boolean {
-    return name.length > 0 && name.length <= 100 && name !== "." && name !== ".." && wordy(name, ".-");
+    return name.length > 0 && name.length <= 100 && name !== "." && name !== ".." && !name.includes("..") && wordy(name, ".-");
 }
 
 export function githubOwner(name: string): boolean {
@@ -40,13 +40,15 @@ export function githubCreate(raw: string): string {
     if (description.length > 350) return record(["error", quoted("enterRepoName")]);
     if (project.length > 0 && !wordy(project, ".-_")) return record(["error", quoted("enterRepoName")]);
     if (account.length > 0 && !wordy(account, ".-_")) return record(["error", quoted("enterRepoName")]);
+    const privateRepo = flag(input, "has_private") ? flag(input, "private") : true;
+    const autoInit = flag(input, "has_auto_init") ? flag(input, "auto_init") : true;
     return record([
         "error", quoted(""),
         "name", quoted(name),
         "org", quoted(org),
         "description", quoted(description),
-        "private", bool(flag(input, "private")),
-        "auto_init", bool(flag(input, "auto_init")),
+        "private", bool(privateRepo),
+        "auto_init", bool(autoInit),
         "project", quoted(project),
         "account_id", quoted(account),
     ]);

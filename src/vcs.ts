@@ -159,7 +159,8 @@ async function githubReposRequest(req: Request, settings: Settings, lang: Langua
     }>("github-create", {
       name: text(body.name), org: text(body.org), description: text(body.description),
       project: text(body.project), account_id: text(body.account_id),
-      private: body.private !== false, auto_init: body.auto_init !== false,
+      has_private: typeof body.private === "boolean", private: body.private === true,
+      has_auto_init: typeof body.auto_init === "boolean", auto_init: body.auto_init === true,
     })
     if (checked.error) throw Error(t(checked.error as "enterRepoName" | "enterOrg"))
     const payload = {
@@ -178,8 +179,11 @@ async function githubReposRequest(req: Request, settings: Settings, lang: Langua
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     })
   } catch (error) {
-    if (error instanceof CoreError)
-      return Response.json({ error: error.message }, { status: error.status >= 400 && error.status < 600 ? error.status : 502 })
+    if (error instanceof CoreError) {
+      const upstream = error.status === 401 || error.status === 403
+      return Response.json({ error: upstream ? t("githubDisconnected") : error.message, code: "github_unavailable" },
+        { status: upstream ? 502 : error.status >= 400 && error.status < 600 ? error.status : 502 })
+    }
     throw error
   }
 }

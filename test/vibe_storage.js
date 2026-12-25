@@ -41,7 +41,7 @@ test("version and capabilities are additive for legacy teams", async () => {
       invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
       schedules: true, schedules_api_version: "v1",
       in_app_docs: true, help_assistant: true, attachments: true, context_budget: true,
-      conversation_archive: true,
+      conversation_archive: true, chat_steer_queue: true,
       system_context: true, worksheets: true, structured_questions: true,
       multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
       shared_spaces: true, vibe_bot_activity: true,

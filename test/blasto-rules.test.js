@@ -19,6 +19,7 @@ const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys
   reason: "missing", reason_length: 0, scope: "bot", scope_id: "text", bot_id: "missing", limits_ok: true,
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
 const permit = { method: "POST", path: "/api/chat", personal_key: false, write: false }
+const outgoing = { busy: false, mode: "", queued: 0 }
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
 const upload = { extension: ".png", sent: "image/png", category: "image", size: 10, max_bytes: 100, nested: false,
   accepted: ["image/png"], blocked_extensions: [".exe"], blocked_types: ["text/html"] }
@@ -186,6 +187,19 @@ const rules = {
     [{ archived: true, view: "archived" }, "yes"], [{ archived: false, view: "all" }, "yes"], [{ archived: true, view: "nope" }, "no"]],
   "conversation-record": [[{ id: "chief", name: "Chief", kind: "bot", archived: true, archived_at: "t" },
     { id: "chief", name: "Chief", kind: "bot", archived: true, archived_at: "t" }]],
+  "send-mode": [[["", ""], "queue"], [["", "steer"], "steer"], [["queue", "steer"], "queue"], [["steer", ""], "steer"],
+    [["Steer", "steer"], ""], [["later", "queue"], ""], [["", "corrupt"], "queue"]],
+  "send-action": [[outgoing, "send"], [{ ...outgoing, mode: "steer" }, "send"], [{ ...outgoing, mode: "later" }, "invalid"],
+    [{ ...outgoing, busy: true }, "busy"], [{ ...outgoing, busy: true, mode: "later" }, "invalid"],
+    [{ ...outgoing, busy: true, mode: "steer", queued: 20 }, "steer"], [{ ...outgoing, busy: true, mode: "queue", queued: 19 }, "queue"],
+    [{ ...outgoing, busy: true, mode: "queue", queued: 20 }, "full"]],
+  "schedule-send": [[{ action: "send" }, "create"], [{ action: "queue" }, "turn"], [{ action: "steer" }, "turn"]],
+  "queue-action": [[{ method: "DELETE", mode: "", found: true }, "remove"], [{ method: "DELETE", mode: "", found: false }, "gone"],
+    [{ method: "POST", mode: "steer", found: true }, "steer"], [{ method: "POST", mode: "steer", found: false }, "gone"],
+    [{ method: "POST", mode: "queue", found: true }, "invalid"], [{ method: "POST", mode: "", found: true }, "invalid"],
+    [{ method: "GET", mode: "", found: true }, "missing"], [{ method: "PUT", mode: "steer", found: true }, "missing"]],
+  "stopped-reply": [[{ received: true }, "partial"], [{ received: false }, "note"]],
+  "next-step": [[{ turns: 1, queued: 1 }, "turn"], [{ turns: 0, queued: 1 }, "queued"], [{ turns: 0, queued: 0 }, "done"]],
 }
 
 test("every rule in the shipped module gives its documented answer", () => {

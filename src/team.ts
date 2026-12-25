@@ -54,6 +54,10 @@ export interface Message {
   meta?: ModelInfo
   voice?: ModelInfo
   attachments?: AttachmentRef[]
+  /** The user steered away before this reply finished. The text is what had arrived by then. */
+  interrupted?: true
+  /** This message stopped the reply before it. */
+  steered?: true
 }
 /** A file the Blasto worker can open and search inside the user's own workspace. */
 export interface JobFile {

@@ -88,6 +88,16 @@ export function ssoHome(raw: string): string {
     return "auto";
 }
 
+// Silent misses return to the sign-in card. Other callback errors stay on the error page.
+export function ssoCallback(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const error = text(input, "error");
+    if (flag(input, "silent") && ["login_required", "interaction_required", "consent_required"].includes(error)) return "checked";
+    if (error === "access_denied") return "denied";
+    if (error.length > 0) return "failed";
+    return flag(input, "has_code") ? "continue" : "missing";
+}
+
 // Read-only Core users may still ask for help, choose a theme and manage their own provider key.
 export function ssoPermit(raw: string): string {
     const input: Facts = JSON.parse(raw);

@@ -53,8 +53,6 @@ export const autoName = (origin: string) => secure(origin) ? "__Host-blasto-sso-
 export const signedOutName = (origin: string) => secure(origin) ? "__Host-blasto-sso-out" : "blasto_sso_out"
 const autoCookie = (origin: string, value = "") => cookie(autoName(origin), value, value ? 300 : 0, secure(origin))
 export const signedOutCookie = (origin: string, value = "") => cookie(signedOutName(origin), value, value ? lifetime : 0, secure(origin))
-const silentErrors = new Set(["login_required", "interaction_required", "consent_required"])
-
 function coreUrl(env: SsoConfig) {
   try {
     const url = new URL(env.CORE_SSO_URL!.trim())
@@ -220,12 +218,14 @@ export async function handleCallback(request: Request, db: SyncKvStorage, env: S
     silent = mode === "none"
     if (!state || !nonce || !verifier || !equal(searchParams.get("state") ?? "", state)) throw new SsoError("ssoExpired", 400)
     const error = searchParams.get("error"), code = searchParams.get("code")
-    if (error && silent && silentErrors.has(error)) {
+    const next = decide("sso-callback", { silent, error: error ?? "", has_code: !!code })
+    if (next === "checked") {
       response = new Response(null, { status: 302, headers: { ...noStore, Location: "/?sso=checked" } })
       response.headers.append("Set-Cookie", autoCookie(origin, "1"))
     } else {
-      if (error) throw new SsoError(error === "access_denied" ? "ssoDenied" : "ssoFailed", 403)
-      if (!code) throw new SsoError("ssoFailed", 400)
+      if (next === "denied") throw new SsoError("ssoDenied", 403)
+      if (next === "failed") throw new SsoError("ssoFailed", 403)
+      if (next !== "continue" || !code) throw new SsoError("ssoFailed", 400)
       const tokens = await exchange(env, http, {
         grant_type: "authorization_code", code, redirect_uri: origin + ssoPath + "callback", code_verifier: verifier,
       }, "ssoFailed")

@@ -53,7 +53,7 @@ The commands in this section are for Blasto maintainers who deploy from a checko
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
 3. Restrict access to the deployment during registration. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
-4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password.
+4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password. Security and workspace settings are hidden by default. Add `?legacy_ui=1` to the workspace address to show them.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
 
 ### What the installer sets
@@ -105,7 +105,7 @@ Without the binding, the latest 50 messages live in memory in the current isolat
 
 In a compatible **bots-mobile** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or generate a key under **Security → API key** if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-mobile**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
 
-Mark mobile pairing in **Setup Walkthrough** after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. Dismiss and reopen the walkthrough from the sidebar to recheck configuration.
+Mark mobile pairing in **Setup Walkthrough** after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. To reopen the walkthrough and recheck configuration, add `?legacy_ui=1` to the workspace address and open Settings.
 
 Local sessions expire after 30 days. GitHub and Cloudflare Access can also authenticate the owner as described in the [README](../README.md). If locked out, select **Forgot Password**, enter the verified address, then paste the code into **Reset Password** with a new password. A successful reset invalidates local sessions. Rotate a compromised API key separately and review external identity sessions.
 

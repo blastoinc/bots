@@ -91,3 +91,59 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
     assert.equal(await res.text(), await readFile(new URL("../vendor/blasto-ui/" + name, import.meta.url), "utf8"))
   }
 })
+
+const { light, dark, themeStyle } = await import("../src/theme_ui.ts")
+const contrast = (a, b) => {
+  const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (high + 0.05) / (low + 0.05)
+}
+
+test("Warm Light and Focused Dark use the approved palette with readable contrast", () => {
+  const pick = (tokens, names) => names.map(name => tokens["--blasto-" + name])
+  const names = ["bg", "bg-sunken", "surface-raised", "ink", "accent"]
+  assert.deepEqual(pick(light, names), ["#faf9f5", "#f5f4ee", "#ffffff", "#141413", "#c6613f"])
+  assert.deepEqual(pick(dark, names), ["#1a1a19", "#141413", "#262624", "#efece6", "#d97757"])
+  assert.deepEqual(Object.keys(light), Object.keys(dark))
+  for (const theme of [light, dark]) {
+    for (const surface of ["bg", "bg-sunken", "surface", "surface-raised"])
+      for (const text of ["ink", "muted", "accent-text"])
+        assert.ok(contrast(theme["--blasto-" + text], theme["--blasto-" + surface]) >= 4.5, `${theme["color-scheme"]} ${text} on ${surface}`)
+    assert.ok(contrast(theme["--blasto-on-accent"], theme["--blasto-primary-fill"]) >= 4.5)
+    assert.ok(contrast(theme["--blasto-on-accent"], theme["--blasto-accent"]) >= 3, "The send icon")
+    assert.ok(contrast(theme["--soft"], theme["--blasto-bg"]) >= 4.5)
+  }
+  // Replies are separated by hairlines in dark only.
+  assert.equal(light["--reply-line"], "transparent")
+  assert.equal(dark["--reply-line"], "var(--blasto-line)")
+})
+
+test("System follows the device until someone picks Light or Dark", () => {
+  assert.match(themeStyle, /:root,:root\[data-theme=light\]\{color-scheme:light;--blasto-bg:#faf9f5/)
+  assert.match(themeStyle, /:root\[data-theme=dark\]\{color-scheme:dark;--blasto-bg:#1a1a19/)
+  assert.match(themeStyle, /@media\(prefers-color-scheme:dark\)\{:root:not\(\[data-theme=light\]\)\{color-scheme:dark;--blasto-bg:#1a1a19/)
+  for (const page of [html("en"), loginPage(false, false), ssoPage("es"), billingLocked("en", "https://admin.test/renew")]) {
+    assert.ok(page.includes(themeStyle))
+    assert.match(page, /theme-color" media="\(prefers-color-scheme: dark\)" content="#1a1a19"/)
+  }
+})
+
+test("the layout fits phones and tablets with a drawer, 44px targets and safe areas", () => {
+  const page = html("en"), css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"))
+  assert.match(css, /body\{[^}]*height:100vh;height:100dvh;[^}]*overflow:hidden/)
+  assert.match(css, /@media\(min-width:1024px\)/)
+  const drawer = css.slice(css.indexOf("@media(max-width:1023px){"))
+  assert.match(drawer, /#navSheet\{position:fixed;[^}]*width:min\(304px,84vw\)/)
+  assert.match(drawer, /#navSheet:not\(\[data-blasto-ready\]\)\{display:none\}/)
+  assert.match(css, /prefers-reduced-motion:no-preference\)\{\s*#navSheet\{animation:/)
+  assert.match(css, /\.blasto-nav-backdrop\{background:var\(--scrim\)\}/)
+  assert.match(css, /#composer,#setupChat\{[^}]*env\(safe-area-inset-bottom\)/)
+  assert.match(css, /#send\{[^}]*width:44px;[^}]*height:44px/)
+  assert.match(css, /#navSheet \.nav-item,#account\{[^}]*min-height:44px/)
+  assert.match(css, /#botSwitch\{[^}]*min-height:44px/)
+  assert.match(css, /\.pick select\{[^}]*min-height:44px/)
+  // Smaller targets need a mouse.
+  assert.match(css, /@media\(min-width:1024px\) and \(pointer:fine\)\{\s*#navSheet[^}]*min-height:40px/)
+  assert.match(css, /@media\(pointer:coarse\)\{button,\.button,select,#nav \.side-search input\{min-height:44px\}\}/)
+})

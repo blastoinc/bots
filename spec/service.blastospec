@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 20,
+  "revision": 21,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -140,12 +140,12 @@
     },
     {
       "id": "cross-app-switcher",
-      "rule": "Every Bots web page uses a sticky 56px unified top bar. The top-left control always shows the Blasto Bots icon, name and chevron, and opens a menu of Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto Bots and Blasto Admin in that order. Product actions sit in .blasto-topbar-nav. Sign out stays at the far right while signed in. Switcher URLs prefer the authenticated payload, then configured public origins, then sibling origins on *.dev.blasto.dev or *.blasto.dev. The shared runtime requires installation approval and authentication before serving GET /api/app-switcher. Preserve 402 LICENSE_SUSPENDED. Intersect signed products with Core product_scopes when present. A wildcard grants all tenant products. Only a Core owner, app admin or operator, or holder of admin:read, admin:operate or admin:admin may see Admin in the API payload with a signed tenant URL or ADMIN_PUBLIC_URL. Use signed instance_urls before configured public HTTPS origins. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps from the API. Use deterministic local filtering without AI. The menu supports Escape, outside click, aria-expanded and aria-haspopup=menu, and marks Blasto Bots with aria-current=page. Cmd/Ctrl+K still opens quick jump. On phones the navigation sheet lists the same apps as links. Scope memory to the signed-in user and workspace, clear on logout or suspension and refresh on boot, foreground and revision change.",
+      "rule": "Every Bots web page renders the app switcher. Its button and menu carry data-hidden-feature=\"apps\", so they show only while the legacy UI is on. When shown, the top-left control has the Blasto Bots icon, name and chevron, and opens a menu of Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto Bots and Blasto Admin in that order. Switcher URLs prefer the authenticated payload, then configured public origins, then sibling origins on *.dev.blasto.dev or *.blasto.dev. The shared runtime requires installation approval and authentication before serving GET /api/app-switcher. Preserve 402 LICENSE_SUSPENDED. Intersect signed products with Core product_scopes when present. A wildcard grants all tenant products. Only a Core owner, app admin or operator, or holder of admin:read, admin:operate or admin:admin may see Admin in the API payload with a signed tenant URL or ADMIN_PUBLIC_URL. Use signed instance_urls before configured public HTTPS origins. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps from the API. Use deterministic local filtering without AI. The menu supports Escape, outside click, aria-expanded and aria-haspopup=menu, and marks Blasto Bots with aria-current=page. Cmd/Ctrl+K always opens quick jump, whether or not the button shows. On phones the legacy navigation drawer lists the same apps as links. Scope memory to the signed-in user and workspace, clear on logout or suspension and refresh on boot, foreground and revision change.",
       "severity": "must"
     },
     {
       "id": "theme-preference",
-      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads the versioned /blasto-ui.css. Light follows Clean Studio: crisp light surfaces, subtle borders and a violet accent. Dark follows Midnight IDE: deep charcoal and slate surfaces with crisp contrast. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
+      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads the versioned /blasto-ui.css. src/theme_ui.ts holds the only color tokens. Light is Warm Light: ivory #FAF9F5 and #F5F4EE, white cards, ink #141413 and a coral accent. Dark is Focused Dark: charcoal #1A1A19 and #141413, raised #262624, ink #EFECE6, coral #D97757 and hairlines between replies. System follows prefers-color-scheme. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
       "severity": "must"
     },
     {
@@ -155,12 +155,17 @@
     },
     {
       "id": "mobile-navigation",
-      "rule": "Below 768px the web app has a sticky 56px top bar and one navigation sheet with pages, apps, help, language and theme. Sign out stays at the far right of the top bar while signed in. The sheet locks scrolling, closes on Escape, backdrop or selection and returns focus. No page scrolls sideways at 320px, inputs use at least 16px text, touch targets are 44px and layouts respect safe areas.",
+      "rule": "Below 1024px the top bar holds only the menu, the bot name and New chat. The menu and the bot name open the sidebar as a drawer over a dimmed backdrop. The drawer locks scrolling, closes on Escape, backdrop or selection and returns focus. The app fills 100dvh and the composer keeps clear of the home indicator. No page scrolls sideways at 320px, inputs use at least 16px text, touch targets are 44px and layouts respect safe areas.",
       "severity": "must"
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A left sidebar about 340 to 360px wide lists bots and threads, with search, quick filters and New chat. The conversation pane keeps message bubbles, attachment previews, tool and thinking indicators, and a floating composer. Bot, workspace, channel, schedule, AI provider, member, appearance and license management live in Settings, opened from the top bar gear or the sidebar. The Blasto app switcher pill stays in the top bar. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats and the account. New chat asks which bot or group to talk to, because each bot keeps one conversation. The account menu holds Settings and Sign out. Settings shows appearance, language and account. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "severity": "must"
+    },
+    {
+      "id": "hidden-features",
+      "rule": "The web client hides workspace management and other secondary controls with data-hidden-feature. The markup, handlers, routes and permissions stay in place, so hiding is presentation only and never an access control. LEGACY_UI_ENABLED in src/shell_ui.ts shows them for everyone, and ?legacy_ui=1 shows them for one page load. The Help links #help/docs and #help/assistant open either way.",
       "severity": "must"
     },
     {
@@ -205,7 +210,7 @@
     },
     {
       "id": "visible-resolved-model",
-      "rule": "The resolved model, family and speed are always available, including when selection is auto. In web chat they sit in a Details toggle that is closed by default, with provider names, context usage and original error text. Chat status and failure notes use plain localized words and never hide safety or crisis messages.",
+      "rule": "The resolved model, family and speed are always available, including when selection is auto. In web chat the composer always shows the model picker. Reply and context Details are a hidden feature and stay closed by default when shown. The original error text stays in a closed Details toggle under a failure note. Chat status and failure notes use plain localized words and never hide safety or crisis messages.",
       "severity": "must"
     },
     {

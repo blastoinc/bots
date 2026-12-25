@@ -385,7 +385,7 @@ function auth(http = async () => { throw Error("Unexpected fetch") }, config = e
 
 test("invited setup succeeds once, even for concurrent requests, and immediately signs in", async () => {
   const { request, db } = auth()
-  assert.match(await (await request("/")).text(), /Setup/)
+  assert.match(await (await request("/")).text(), /<h1>Create owner<\/h1>/)
   assert.equal((await request("/api/state")).status, 401)
   assert.equal((await request("/api/setup", "POST", invited, { Origin: "https://other" })).status, 403)
   assert.equal((await request("/api/setup", "POST", { ...invited, password: "short" })).status, 400)

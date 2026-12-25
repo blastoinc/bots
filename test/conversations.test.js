@@ -107,3 +107,12 @@ test("refuses archive and delete for a bot the caller does not own", async () =>
   await api("conversations/foreign", "DELETE", undefined, 403)
   assert.equal(db.get("archive/foreign"), undefined)
 })
+
+test("refuses delete while the root conversation is busy even with a reply query", async () => {
+  const { api, db } = setup()
+  await api("threads/chief/messages", "POST", { text: "Keep me" })
+  const parent = (await api("threads/chief/messages")).messages[0].id
+  db.put("work/chief", { due: Date.now() + 60_000 })
+  await api("threads/chief?parent_id=" + parent, "DELETE", undefined, 400)
+  assert.equal((await api("threads/chief/messages")).messages.some(m => m.text === "Keep me"), true)
+})

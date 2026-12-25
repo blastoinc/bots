@@ -164,9 +164,10 @@ test(conversationRoute("[\"GET\", \"conversations\", \"\", \"\"]") === "list");
 test(conversationRoute("[\"POST\", \"threads\", \"chief\", \"archive\"]") === "archive");
 test(conversationRoute("[\"DELETE\", \"conversations\", \"chief\", \"\"]") === "delete");
 test(conversationRoute("[\"POST\", \"threads\", \"chief\", \"messages\"]") === "");
-test(conversationAccess("{\"flags\":{\"found\":false,\"owner_ok\":true},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "missing");
-test(conversationAccess("{\"flags\":{\"found\":true,\"owner_ok\":false},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "forbidden");
-test(conversationAccess("{\"flags\":{\"found\":true,\"owner_ok\":true},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "allow");
+test(conversationAccess("{\"flags\":{\"found\":false},\"texts\":{\"kind\":\"bot\",\"owner_user_id\":\"\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "missing");
+test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"bot\",\"owner_user_id\":\"bob\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "forbidden");
+test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"bot\",\"owner_user_id\":\"ada\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "allow");
+test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"room\",\"owner_user_id\":\"\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "allow");
 test(conversationInclude("{\"flags\":{\"archived\":true},\"texts\":{\"view\":\"active\"},\"numbers\":{},\"lists\":{}}") === "no");
 test(conversationInclude("{\"flags\":{\"archived\":true},\"texts\":{\"view\":\"archived\"},\"numbers\":{},\"lists\":{}}") === "yes");
 

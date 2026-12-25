@@ -30,8 +30,12 @@ export function conversationRoute(raw: string): string {
 export function conversationAccess(raw: string): string {
     const input: Facts = JSON.parse(raw);
     if (!flag(input, "found")) return "missing";
-    if (!flag(input, "owner_ok")) return "forbidden";
-    return "allow";
+    const kind = text(input, "kind");
+    if (kind === "room") return "allow";
+    if (kind !== "bot") return "missing";
+    const owner = text(input, "owner_user_id");
+    if (owner === "" || owner === text(input, "user")) return "allow";
+    return "forbidden";
 }
 
 export function conversationInclude(raw: string): string {

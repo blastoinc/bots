@@ -81,7 +81,7 @@ small{display:block}
 .item [data-chat-menu]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent}
 #chatMenuBtn{flex:none}
 #chatActions,#archivedToggle{width:auto}
-.chat-menu{position:fixed;z-index:40;min-width:160px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--blasto-surface);box-shadow:var(--blasto-shadow-primary)}
+.chat-menu{position:fixed;z-index:220;min-width:160px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--blasto-surface);box-shadow:var(--blasto-shadow-primary)}
 .chat-menu button{display:flex;width:100%;justify-content:flex-start;min-height:44px;border:0;background:none;box-shadow:none}
 .filters{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
 #navSheet .filters button{width:auto;font-size:13px;color:var(--muted)}
@@ -683,6 +683,14 @@ function closeChatMenu(){
 }
 function nextActiveChat(skip){
   return [...state.bots,...state.rooms].find(x=>!x.archived&&x.id!==skip)?.id||''
+}
+function markConversationActive(id){
+  const x=[...state.bots,...state.rooms].find(item=>item.id===id)
+  if(!x?.archived)return
+  x.archived=false
+  x.archived_at=null
+  if(current?.id===id){current.archived=false;current.archived_at=null}
+  drawNavList()
 }
 async function changeConversation(id,action){
   const path=action==='delete'?'conversations/'+id:'conversations/'+id+'/'+action
@@ -1311,7 +1319,7 @@ async function poll(v){
     questionForms($('log'),messages,async answer=>{
       if($('send').disabled)throw Error(t('threadBusy'))
       await api(thread(),'POST',{answer,...turn()})
-      if(v===version){clearTimeout(timer);poll(v)}
+      if(v===version){markConversationActive(current.id);clearTimeout(timer);poll(v)}
     })
     // A new reply count alone should not move the reader.
     if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
@@ -1346,6 +1354,7 @@ $('composer').onsubmit=e=>{
       }
       await api(path,'POST',body)
       if(v===version){
+        if(!shared)markConversationActive(current.id)
         if($('draft').value===draft)$('draft').value=''
         pending=pending.filter(x=>!files.includes(x))
         drawFiles()

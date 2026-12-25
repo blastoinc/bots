@@ -416,16 +416,14 @@ class Workspace {
     if (rooms.some(r => r.id === id)) return "room" as const
   }
 
-  conversationOwnerOk(id: string, bots: Bot[], rooms: Room[], user: string) {
-    const bot = bots.find(b => b.id === id)
-    if (bot) return !bot.owner_user_id || bot.owner_user_id === user
-    return rooms.some(r => r.id === id)
-  }
-
   conversationAccess(id: string, bots: Bot[], rooms: Room[], user: string) {
+    const kind = this.conversationKind(id, bots, rooms)
+    const bot = bots.find(b => b.id === id)
     return decide("conversation-access", {
-      found: !!this.conversationKind(id, bots, rooms),
-      owner_ok: this.conversationOwnerOk(id, bots, rooms, user),
+      found: !!kind,
+      kind: kind ?? "",
+      owner_user_id: bot?.owner_user_id ?? "",
+      user,
     })
   }
 
@@ -1488,7 +1486,7 @@ class Workspace {
         const kind = this.conversationKind(id, bots, rooms)!
         const name = (kind === "bot" ? bot : room)!.name
         if (conversationAction === "delete") {
-          check(!busy && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length, en.waitThread)
+          check(!this.db.get(workKey(id)) && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length, en.waitThread)
           this.wipeConversation(id)
           return json({ ok: true, deleted: true, id })
         }

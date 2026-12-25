@@ -93,7 +93,7 @@ Protected API requests without valid credentials return JSON with HTTP 401. Brow
 
 The Worker and native server share one Blasto module for their business rules, including routing, sign-in, licensing, guardrails, sharing, models, schedules, setup and uploads. The TypeScript in `src/` handles requests, storage and provider calls. The checked-in `generated/blasto/program.wasm` lets Wrangler, Docker and Node tests run without Rust.
 
-To change `blasto/`, use Node 22, Blasto 0.7.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to your compiler path if needed. Run `npm run test:blasto` for native and WASI tests, then `npm run build:blasto` to rebuild the release module. Run `npm run typecheck` and `npm test` before committing the module with its sources.
+To change `blasto/`, use Node 22, Blasto 0.8.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to your compiler path if needed. Run `npm run test:blasto` for native and WASI tests, then `npm run build:blasto` to rebuild the release module. Run `npm run typecheck` and `npm test` before committing the module with its sources.
 
 For Blasto maintainers. Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm install -g wrangler@4` if needed.
 

@@ -153,11 +153,11 @@ Each turn sends the bot's instructions, relevant memories and file sections, tea
 
 `GET /api/state` and `GET /api/ai/models` list configured models and providers, including their online status. Bots caches Core's catalog for 30 seconds per workspace connection and falls back to `/api/config` for older Core versions. `models` keeps one entry per name with Automatic first. `core_models` keeps each provider's entry. Offline entries remain visible. Bots uses built-in suggestions when no catalog is available. Known older chat IDs migrate on read and persist on the next write. History, custom IDs and voice models stay intact. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
 
-Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time. A message sent during an exchange needs a `send_mode`:
+Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives or the job fails. Timeouts, network errors, HTTP 408, 429 and 5xx are retried with a backoff of 2 to 30 seconds. After `poll_timeout_s` (default 180 seconds) the chat says that the reply is still running or waiting in line, and Bots keeps checking the same job for up to 24 hours. A late reply does not block settings or other bots in a group. A removed or cancelled job ends with a short note. One exchange runs per thread at a time. A message sent during an exchange needs a `send_mode`:
 
 | Bots API | Request |
 | --- | --- |
-| POST `/api/threads/:id/messages` | `send_mode` `queue` or `steer`. Without it, a busy thread returns 400 |
+| POST `/api/threads/:id/messages` | `send_mode` `queue` or `steer`. Without it, a busy thread returns 400, or steers once the reply is past `poll_timeout_s` |
 | POST `/api/threads/:id/queue/:queuedId` | `send_mode` `steer` sends a queued message now |
 | DELETE `/api/threads/:id/queue/:queuedId` | Remove a queued message |
 | PUT `/api/settings` | `chat_send_mode` `queue` (default) or `steer`, saved per user |

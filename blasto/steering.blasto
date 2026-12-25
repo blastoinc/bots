@@ -14,13 +14,14 @@ export function sendMode(raw: string): string {
     return sendModeOk(saved) ? saved : "queue";
 }
 
-// A client that names no mode keeps the original refusal while a bot is replying.
+// A client that names no mode keeps the original refusal while a bot is replying. Once a reply is past its
+// deadline, that client's next message goes out at once, as it always has.
 export function sendAction(raw: string): string {
     const input: Facts = JSON.parse(raw);
     const mode = text(input, "mode");
     if (mode.length > 0 && !sendModeOk(mode)) return "invalid";
     if (!flag(input, "busy")) return "send";
-    if (mode.length === 0) return "busy";
+    if (mode.length === 0) return flag(input, "late") ? "steer" : "busy";
     if (mode === "steer") return "steer";
     return number(input, "queued") >= 20.0 ? "full" : "queue";
 }

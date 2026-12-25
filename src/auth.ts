@@ -4,8 +4,8 @@ import { requestLanguage, type Language } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
 import { api_version } from "./system-context.ts"
 import {
-  handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
-  sessionName as coreSessionName, signInPage, SsoError, ssoPath, startLogin, userAccess, validateSession, type CoreUser, type SsoConfig,
+  autoName, clearSsoVisit, handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
+  sessionName as coreSessionName, signedOutCookie, signedOutName, signInPage, SsoError, ssoPath, startLogin, userAccess, validateSession, type CoreUser, type SsoConfig,
 } from "./core-sso.ts"
 import { principal } from "./sharing.ts"
 import { aiKeyRoute, aiKeySessions } from "./ai-keys.ts"
@@ -177,11 +177,10 @@ function targetsAnotherAccount(req: Request, path: string, db: SyncKvStorage) {
 /** Replaces the local owner account while CORE_SSO_URL is set. Returns the request to serve for other Core users. */
 async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env: SsoConfig, lang: Language,
   read: (name: string) => string, denied: Denied, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
-  const { origin, pathname: path } = new URL(req.url)
+  const { origin, pathname: path, searchParams } = new URL(req.url)
   const t = translator(lang)
   const { method } = req
   const get = method === "GET", post = method === "POST"
-  if (get && path === ssoPath + "login") return startLogin(req, env)
   if (get && path === ssoPath + "callback") return handleCallback(req, db, env, http)
   if (post && path === ssoPath + "backchannel-logout") return handleBackchannelLogout(req, db, env, http)
   if (post && path === "/api/login") {
@@ -189,7 +188,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
     const d = await req.json<Record<string, unknown> | null>().catch(() => null)
     try {
       const token = await passwordLogin(d?.username, d?.password, db, env, http)
-      return ok({ ok: true, token }, sessionCookie(origin, token))
+      return clearSsoVisit(origin, ok({ ok: true, token }, sessionCookie(origin, token)))
     } catch (error) {
       if (error instanceof SsoError && (error.status === 401 || error.status === 403)) recordLoginFailure(db, req)
       throw error
@@ -200,18 +199,34 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
 
   const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
   const token = bearer ?? read(coreSessionName(origin))
-  if (post && path === "/api/logout")
-    return ok(await revokeAndLogout(db, token, env, origin, http), sessionCookie(origin))
+  if (post && path === "/api/logout") {
+    const response = ok(await revokeAndLogout(db, token, env, origin, http), sessionCookie(origin))
+    response.headers.append("Set-Cookie", signedOutCookie(origin, "1"))
+    response.headers.append("Set-Cookie", cookie(autoName(origin), "", 0, origin.startsWith("https:")))
+    return response
+  }
   // Paired apps keep the installation API key.
   const keyHash = db.get<string>("apiKey")
   const apiKey = !!keyHash && !!bearer && equal(await digest(bearer), keyHash)
   const session = apiKey || !token ? null : await validateSession(db, token, env, http)
   const user = session && publicUser(session)
+  if (get && path === ssoPath + "login") {
+    if (apiKey || session) return new Response(null, { status: 302, headers: { ...noStore, Location: origin + "/" } })
+    return startLogin(req, env)
+  }
   if (get && path === "/api/auth/session") return ok({
     authenticated: apiKey || !!user, setup_required: false, sso_enabled: true, sso_login_url: ssoPath + "login",
     ...(user && { user }),
   })
-  if (get && path === "/") return apiKey || session ? page(html(lang, configuredSwitcherUrls(env, undefined, new URL(req.url).hostname), new URL(req.url).hostname), lang, appCsp) : signInPage(req, db, env)
+  if (get && path === "/") {
+    const next = decide("sso-home", {
+      signed_in: !!(apiKey || session), signed_out: !!read(signedOutName(origin)),
+      auto_attempted: !!read(autoName(origin)), checked: searchParams.get("sso") === "checked",
+    })
+    if (next === "app") return page(html(lang, configuredSwitcherUrls(env, undefined, new URL(req.url).hostname), new URL(req.url).hostname), lang, appCsp)
+    if (next === "auto") return startLogin(req, env, true)
+    return signInPage(req, db, env)
+  }
   if (!apiKey && !session) return denied("unauthorized", 401)
 
   if (identity && session) identity.user = session
@@ -286,7 +301,12 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
       return await coreGate(req, db, http, env, lang, read, denied, identity)
     } catch (error) {
       if (!(error instanceof SsoError)) throw error
-      return get && (path === "/" || path === ssoPath + "login") ? signInPage(req, db, env, error) : fail(t(error.key), error.status)
+      if (get && (path === "/" || path === ssoPath + "login")) {
+        const response = signInPage(req, db, env, error)
+        if (path === "/") response.headers.append("Set-Cookie", cookie(autoName(origin), "1", 300, origin.startsWith("https:")))
+        return response
+      }
+      return fail(t(error.key), error.status)
     }
   }
   const owner = db.get<Owner>("owner")

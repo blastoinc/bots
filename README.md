@@ -72,7 +72,7 @@ For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wran
 
 ## Sign in and manage security
 
-With `CORE_SSO_URL` set, people sign in with Blasto Core and their Core role decides what they can do. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core). The rest of this section describes the local owner account.
+With `CORE_SSO_URL` set, people sign in with Blasto Core and their Core role decides what they can do. A valid session opens the app. If Core can confirm the person silently, Bots loads without the sign-in card. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core). The rest of this section describes the local owner account.
 
 Cloudflare Turnstile is optional. Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to disable it. Set both to protect browser login, setup, waitlist and recovery forms. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core).
 

@@ -49,7 +49,10 @@ export const sessionCookie = (origin: string, token = "") =>
   cookie(sessionName(origin), token, token ? lifetime : 0, secure(origin))
 const stateName = (origin: string) => secure(origin) ? "__Host-blasto-sso-state" : "blasto_sso_state"
 const stateCookie = (origin: string, value = "") => cookie(stateName(origin), value, value ? 300 : 0, secure(origin))
-
+export const autoName = (origin: string) => secure(origin) ? "__Host-blasto-sso-auto" : "blasto_sso_auto"
+export const signedOutName = (origin: string) => secure(origin) ? "__Host-blasto-sso-out" : "blasto_sso_out"
+const autoCookie = (origin: string, value = "") => cookie(autoName(origin), value, value ? 300 : 0, secure(origin))
+export const signedOutCookie = (origin: string, value = "") => cookie(signedOutName(origin), value, value ? lifetime : 0, secure(origin))
 function coreUrl(env: SsoConfig) {
   try {
     const url = new URL(env.CORE_SSO_URL!.trim())
@@ -180,7 +183,7 @@ async function signIn(tokens: Data, db: SyncKvStorage, env: SsoConfig, http: typ
   return token
 }
 
-export async function startLogin(request: Request, env: SsoConfig) {
+export async function startLogin(request: Request, env: SsoConfig, silent = false) {
   const { origin } = new URL(request.url)
   const state = random(), nonce = random(), verifier = random()
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
@@ -190,31 +193,51 @@ export async function startLogin(request: Request, env: SsoConfig) {
     code_challenge: btoa(String.fromCharCode(...new Uint8Array(hash)))
       .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""),
   })
-  return new Response(null, { status: 302, headers: {
+  if (silent) params.set("prompt", "none")
+  const response = new Response(null, { status: 302, headers: {
     ...noStore, Location: coreUrl(env) + "/authorize?" + params,
-    "Set-Cookie": stateCookie(origin, [state, nonce, verifier].join(".")),
+    "Set-Cookie": stateCookie(origin, [state, nonce, verifier, silent ? "none" : ""].join(".")),
   } })
+  if (silent) response.headers.append("Set-Cookie", autoCookie(origin, "1"))
+  return response
+}
+
+export function clearSsoVisit(origin: string, response: Response) {
+  response.headers.append("Set-Cookie", autoCookie(origin))
+  response.headers.append("Set-Cookie", signedOutCookie(origin))
+  return response
 }
 
 export async function handleCallback(request: Request, db: SyncKvStorage, env: SsoConfig, http = fetch) {
   const { origin, searchParams } = new URL(request.url)
-  let response: Response
+  let silent = false
+  let response!: Response
   try {
     const saved = request.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(stateName(origin) + "="))
-    const [state, nonce, verifier] = saved?.slice(stateName(origin).length + 1).split(".") ?? []
+    const [state, nonce, verifier, mode] = saved?.slice(stateName(origin).length + 1).split(".") ?? []
+    silent = mode === "none"
     if (!state || !nonce || !verifier || !equal(searchParams.get("state") ?? "", state)) throw new SsoError("ssoExpired", 400)
     const error = searchParams.get("error"), code = searchParams.get("code")
-    if (error) throw new SsoError(error === "access_denied" ? "ssoDenied" : "ssoFailed", 403)
-    if (!code) throw new SsoError("ssoFailed", 400)
-    const tokens = await exchange(env, http, {
-      grant_type: "authorization_code", code, redirect_uri: origin + ssoPath + "callback", code_verifier: verifier,
-    }, "ssoFailed")
-    const token = await signIn(tokens, db, env, http, nonce)
-    response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } })
-    response.headers.append("Set-Cookie", sessionCookie(origin, token))
+    const next = decide("sso-callback", { silent, error: error ?? "", has_code: !!code })
+    if (next === "checked") {
+      response = new Response(null, { status: 302, headers: { ...noStore, Location: "/?sso=checked" } })
+      response.headers.append("Set-Cookie", autoCookie(origin, "1"))
+    } else {
+      if (next === "denied") throw new SsoError("ssoDenied", 403)
+      if (next === "failed") throw new SsoError("ssoFailed", 403)
+      if (next !== "continue" || !code) throw new SsoError("ssoFailed", 400)
+      const tokens = await exchange(env, http, {
+        grant_type: "authorization_code", code, redirect_uri: origin + ssoPath + "callback", code_verifier: verifier,
+      }, "ssoFailed")
+      const token = await signIn(tokens, db, env, http, nonce)
+      response = new Response(null, { status: 302, headers: { ...noStore, Location: "/" } })
+      response.headers.append("Set-Cookie", sessionCookie(origin, token))
+      clearSsoVisit(origin, response)
+    }
   } catch (error) {
     if (!(error instanceof SsoError)) throw error
     response = signInPage(request, db, env, error)
+    response.headers.append("Set-Cookie", autoCookie(origin, "1"))
   }
   response.headers.append("Set-Cookie", stateCookie(origin))
   return response

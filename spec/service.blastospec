@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 23,
+  "revision": 25,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -170,7 +170,7 @@
     },
     {
       "id": "core-sso",
-      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys and saving the caller's own theme. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret.",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys and saving the caller's own theme. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret. A valid local session loads the app on GET / and never shows the Sign in with Blasto Core card. Without a local session, GET / starts one silent Core check with prompt=none unless the browser just signed out, returned from a failed or declined check, or already ran that silent check. Those cases show the sign-in card. Blasto decides the silent callback outcome. Silent login_required, interaction_required or consent_required returns to /?sso=checked.",
       "severity": "must"
     },
     {
@@ -581,7 +581,7 @@
           "path": "/api/auth/sso/login",
           "auth": "none",
           "response_fields": {},
-          "notes": "Requires CORE_SSO_URL. Returns 302 to Blasto Core /authorize with state, nonce and S256 PKCE and sets a five-minute state cookie."
+          "notes": "Requires CORE_SSO_URL. Returns 302 to Blasto Core /authorize with state, nonce and S256 PKCE and sets a five-minute state cookie. A valid local session redirects to /. GET / without a session may start the same flow with prompt=none."
         },
         {
           "method": "GET",
@@ -602,7 +602,7 @@
             }
           },
           "response_fields": {},
-          "notes": "Requires CORE_SSO_URL. Query parameters from Blasto Core. Returns 302 to / with a session cookie, or an HTML page with 400, 401, 403 (no Blasto Bots access) or 503."
+          "notes": "Requires CORE_SSO_URL. Query parameters from Blasto Core. Returns 302 to / with a session cookie, or an HTML page with 400, 401, 403 (no Blasto Bots access) or 503. A silent check that Core answers with login_required, interaction_required or consent_required returns 302 to /?sso=checked and shows the sign-in card."
         },
         {
           "method": "POST",
@@ -2890,7 +2890,7 @@
           "path": "/revoke"
         }
       ],
-      "fallback_behavior": "Used only when CORE_SSO_URL is set. Refuse access with 503 while Blasto Core is unavailable, keep sessions for when it returns and never fall back to local credentials. Without CORE_SSO_URL use the local owner account."
+      "fallback_behavior": "Used only when CORE_SSO_URL is set. Refuse access with 503 while Blasto Core is unavailable, keep sessions for when it returns and never fall back to local credentials. Without CORE_SSO_URL use the local owner account. Apps may send prompt=none on /authorize for a silent check. Core answers a missing session with login_required."
     },
     {
       "service": "core",

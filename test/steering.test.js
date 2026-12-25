@@ -11,7 +11,7 @@ const at = n => new Date(Date.UTC(2026, 11, 25, 12, 0, n)).toISOString()
 const say = (n, summary, type = "message") => ({ type, timestamp: at(n), summary })
 
 /** A workspace with a fake Core. jobs holds what Core reports for each submitted job. */
-function setup(t, { trust = false } = {}) {
+function setup(t, { trust = false, bindings = {} } = {}) {
   let now = Date.UTC(2026, 11, 25)
   t.mock.method(Date, "now", () => now)
   const map = new Map(), jobs = new Map(), prompts = [], stops = [], hooks = {}
@@ -27,9 +27,12 @@ function setup(t, { trust = false } = {}) {
   t.mock.method(globalThis, "fetch", async (input, init = {}) => {
     const { pathname } = new URL(input)
     const body = init.body && JSON.parse(init.body)
-    if (pathname === "/api/capabilities") return Response.json(trust ? { api_version: "2026-12-22", capabilities: {
+    if (pathname === "/api/capabilities") {
+      await hooks.discovered?.()
+      return Response.json(trust ? { api_version: "2026-12-22", capabilities: {
       trust_guardrails: { api_version: "v1", base: "/api/trust", secret_redaction: true },
     } } : { capabilities: {} })
+    }
     if (pathname === "/api/trust/redact") {
       if (hooks.redactFails) return new Response(null, { status: 503 })
       return Response.json({ ok: true, api_version: "v1", value: JSON.parse(JSON.stringify(body.value).replaceAll("hunter2", "[redacted]")) })
@@ -53,7 +56,7 @@ function setup(t, { trust = false } = {}) {
     }
     return new Response(null, { status: 404 })
   })
-  const app = new App(db, env, async () => {})
+  const app = new App(db, { ...env, ...bindings }, async () => {})
   const client = user => async (path, method = "GET", data, status = 200) => {
     const res = await app.fetch(new Request("https://local/api/" + path, {
       method, headers: { "Accept-Language": "en", ...(user && { "X-Blasto-User-Id": user, "X-Blasto-Workspace-Id": "team" }) },
@@ -178,6 +181,37 @@ test("a stopped turn never posts, whether it was being submitted or read", async
   await finish("job3", "Third")
   assert.deepEqual(await texts(), ["one", en.replyStopped, "two", en.replyStopped, "three", "Third"])
   assert.equal((await api(chief)).thinking, false)
+})
+
+test("a turn stopped while Core is discovered or its files load is never sent to an older Core", async t => {
+  const R2_BUCKET = { files: new Map(),
+    async put(key, data) { this.files.set(key, data); return {} },
+    async get(key) {
+      await hooks.loaded?.()
+      return new Response(this.files.get(key))
+    } }
+  const { api, step, hooks, prompts, stops, finish, texts, map } = setup(t, { bindings: { STORAGE_BACKEND: "r2", R2_BUCKET } })
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+  const { attachment } = await api("attachments", "POST", { name: "dot.png", content_type: "image/png", data_base64: png }, 201)
+  for (const [hook, first, second] of [["discovered", "one", "two"], ["loaded", "three", "four"]]) {
+    const sent = prompts.length
+    await api(chief, "POST", { text: first, ...(hook === "loaded" && { attachment_ids: [attachment.id] }) })
+    let ran = false
+    hooks[hook] = async () => {
+      hooks[hook] = undefined
+      ran = true
+      await api(chief, "POST", { text: second, send_mode: "steer" })
+    }
+    await step()
+    assert.equal(ran, true, hook)
+    assert.equal(prompts.length, sent, "The stopped turn never reaches Core: " + hook)
+    assert.equal(map.get("work/chief").turns[0].dispatching, undefined)
+    await step()
+    assert.equal(prompts.length, sent + 1)
+    await finish("job" + prompts.length, "Answer " + second)
+  }
+  assert.deepEqual(stops, [])
+  assert.deepEqual(await texts(), ["one", en.replyStopped, "two", "Answer two", "three", en.replyStopped, "four", "Answer four"])
 })
 
 test("a failure in a stopped turn adds no error", async t => {

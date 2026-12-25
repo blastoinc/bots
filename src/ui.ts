@@ -168,7 +168,8 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 #send[data-label]{width:auto;gap:6px;padding:0 16px 0 12px;border-radius:999px}
 #send[data-label]::after{content:attr(data-label);font:500 14px/1 var(--blasto-font-body)}
 #sendOther{flex:none;min-height:44px;padding:0 14px;border-radius:999px;font-size:14px}
-.queued{padding:10px 8px 0 14px}
+/* A long queue scrolls, so the draft and the send buttons stay on screen. */
+.queued{max-height:min(208px,30dvh);overflow-y:auto;overscroll-behavior:contain;padding:10px 8px 0 14px}
 .queued .row{gap:8px;min-width:0}
 .queued .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
 .queued .badge,.queued button{flex:none}

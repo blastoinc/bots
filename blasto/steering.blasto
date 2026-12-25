@@ -25,6 +25,12 @@ export function sendAction(raw: string): string {
     return number(input, "queued") >= 20.0 ? "full" : "queue";
 }
 
+// A schedule is created at once only when no bot is replying. Otherwise it takes a turn, so it waits or steers like any message.
+export function scheduleSend(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return text(input, "action") === "send" ? "create" : "turn";
+}
+
 // Queued messages can only be removed or used to steer. Nothing else changes them.
 export function queueAction(raw: string): string {
     const input: Facts = JSON.parse(raw);

@@ -193,6 +193,7 @@ const rules = {
     [{ ...outgoing, busy: true }, "busy"], [{ ...outgoing, busy: true, mode: "later" }, "invalid"],
     [{ ...outgoing, busy: true, mode: "steer", queued: 20 }, "steer"], [{ ...outgoing, busy: true, mode: "queue", queued: 19 }, "queue"],
     [{ ...outgoing, busy: true, mode: "queue", queued: 20 }, "full"]],
+  "schedule-send": [[{ action: "send" }, "create"], [{ action: "queue" }, "turn"], [{ action: "steer" }, "turn"]],
   "queue-action": [[{ method: "DELETE", mode: "", found: true }, "remove"], [{ method: "DELETE", mode: "", found: false }, "gone"],
     [{ method: "POST", mode: "steer", found: true }, "steer"], [{ method: "POST", mode: "steer", found: false }, "gone"],
     [{ method: "POST", mode: "queue", found: true }, "invalid"], [{ method: "POST", mode: "", found: true }, "invalid"],

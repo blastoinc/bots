@@ -1,7 +1,9 @@
 import { BlastoRuntimeError, blastoFailure, decide, invoke, recall } from "./blasto-runtime.ts"
 import { actionContext, discover, invokeConnector, previewJob, redactJob, safetyFailure, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
-import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
+import {
+  chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleProblem, scheduleRoute, schedules, type SchedulePoll,
+} from "./schedules.ts"
 import { help } from "./help.ts"
 import { aiKeyRoute, aiKeys, canManageGlobalAiKeys } from "./ai-keys.ts"
 import { profileTheme, themePath } from "./theme.ts"
@@ -32,7 +34,7 @@ import type { SsoConfig } from "./core-sso.ts"
 import type { TurnstileConfig } from "./turnstile.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
 import { contract, core } from "./health.ts"
-import { API_VERSION, ApiError, type Raw, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
+import { API_VERSION, ApiError, type Raw, type Schedule, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
@@ -116,6 +118,13 @@ interface Turn {
 const seenKey = (id: string) => "schedule-runs/" + id
 const pollKey = (id: string) => "work/schedules/" + id
 
+// A schedule asked for in a chat, in the language of the person who asked.
+interface ScheduleRequest {
+  prompt: string
+  trigger: Raw
+  language: Language
+}
+
 interface Work extends TurnOptions {
   guard?: ActionContext
   context?: Context
@@ -126,6 +135,8 @@ interface Work extends TurnOptions {
   revision?: string
   // Core jobs of stopped turns. The next alarm stops them.
   stop?: string[]
+  // This turn creates a schedule instead of asking the bot.
+  schedule?: ScheduleRequest
 }
 
 interface Outgoing extends TurnOptions {
@@ -135,6 +146,7 @@ interface Outgoing extends TurnOptions {
   targets: string[]
   guard: ActionContext
   attachments?: Message["attachments"]
+  schedule?: ScheduleRequest
 }
 
 const json = Response.json.bind(Response)
@@ -538,7 +550,7 @@ class Workspace {
 
   // send, start and interrupt never wait, so a turn changes hands in one step. They only add to the history.
   private send(team: Team, thread: string, item: Outgoing, steered = false) {
-    const { id, text, model, voice, parent, attachments, targets } = item
+    const { id, text, model, voice, parent, attachments, targets, schedule } = item
     const bot = targets.length === 1 ? team.bots.find(b => b.id === targets[0]) : undefined
     const msg = this.add(thread, text, "user", "You", 0, undefined, {
       id,
@@ -548,7 +560,7 @@ class Workspace {
       ...(attachments && { attachments }),
       ...(steered && { steered }),
     })
-    const items = extractAutoLearnedEntries(text, id)
+    const items = schedule ? [] : extractAutoLearnedEntries(text, id)
     if (items.length) {
       try {
         learn(this.db, items)
@@ -674,6 +686,20 @@ class Workspace {
         this.db.put(key, poll)
         await this.schedule(poll.due)
       })
+  }
+
+  private async createSchedule(team: Team, thread: string, bot: string, { prompt, trigger }: ScheduleRequest,
+                               { parent, model, provider, speed_mode }: TurnOptions, surface?: string,
+                               markDispatch?: () => void, active?: () => boolean) {
+    return this.schedules(team).create(bot, {
+      trigger, conversation_id: parent ? thread + "/" + parent.id : thread,
+      task: { prompt, ...(model !== "auto" && { model }), ...(provider && { provider }), ...(speed_mode && { speed_mode }) },
+    }, surface, markDispatch, active)
+  }
+
+  private confirmSchedule(thread: string, { id, name, trigger }: Schedule, language: Language, parent?: string) {
+    const text = translator(language)("scheduleCreated", { name, when: describeTrigger(trigger, language) })
+    this.add(thread, text, "system", "System", 0, undefined, { parent_id: parent, schedule_id: id })
   }
 
   // Only look for results of jobs already submitted by Core. Never compute a trigger or dispatch here.
@@ -1556,18 +1582,15 @@ class Workspace {
           return result({ previews })
         }
         // A schedule cannot carry files, so a message with attachments stays a normal turn.
+        let schedule: ScheduleRequest | undefined
         if (d.answer === undefined && targets.length === 1 && !attachments.length) {
           try {
             const request = chatSchedule(text, d.timezone)
-            if (request) {
-              const conversation_id = parent ? id + "/" + parent.id : id
-              const schedule = await this.schedules(team).create(targets[0].id, {
-                trigger: request.trigger, conversation_id,
-                task: { prompt: request.prompt, ...(model !== "auto" && { model }), ...(provider && { provider }), ...(speed_mode && { speed_mode }) },
-              }, guard.surface)
+            schedule = request && { ...request, language: lang }
+            if (schedule && decide("schedule-send", { action }) === "create") {
+              const created = await this.createSchedule(team, id, targets[0].id, schedule, options, guard.surface)
               const msg = this.add(id, text, "user", "You", 0, undefined, { parent_id: parent?.id })
-              const confirmation = t("scheduleCreated", { name: schedule.name, when: describeTrigger(schedule.trigger, lang) })
-              this.add(id, confirmation, "system", "System", 0, undefined, { parent_id: parent?.id, schedule_id: schedule.id })
+              this.confirmSchedule(id, created!, lang, parent?.id)
               if (this.archiveFields(id).archived) this.setArchived(id, false)
               return json(msg)
             }
@@ -1577,6 +1600,7 @@ class Workspace {
         }
         const item: Outgoing = {
           id: uuid(), created_at: new Date().toISOString(), text, targets: targets.map(b => b.id), guard, ...files, ...options,
+          ...(schedule && { schedule }),
         }
         if (this.archiveFields(id).archived) this.setArchived(id, false)
         if (action === "queue") {
@@ -1598,6 +1622,7 @@ class Workspace {
         this.db.put("team", team)
         await this.record(vibe, partial ? [partial, msg] : [msg])
         if (s.core_url) await this.schedule(Date.now())
+        if (schedule) return json(msg)
         try {
           const context_usage = await this.usage(targets, bots, id, history, options)
           this.db.put(usageKey(id, parent?.id), context_usage)
@@ -1799,7 +1824,20 @@ class Workspace {
     }
     try {
       check(bot, en.removed)
-      if (!turn.job) {
+      const markDispatch = () => {
+        check(active(), en.replyStopped)
+        turn.dispatching = true
+        this.db.put(key, work)
+      }
+      if (work.schedule) {
+        // Creating it again after an unclear answer could leave two schedules.
+        check(!turn.dispatching, en.scheduleFailed)
+        const schedule = await this.createSchedule(team, thread, bot.id, work.schedule, work, work.guard?.surface, markDispatch, active)
+          .catch(e => { throw scheduleProblem(e) })
+        if (!schedule || !active()) return steered
+        turns.shift()
+        this.confirmSchedule(thread, schedule, work.schedule.language, parent?.id)
+      } else if (!turn.job) {
         let body = turn.pending?.body
         if (!body) {
           const built = await this.turn(bot, team.bots, thread, this.messages(thread, HISTORY_LIMIT, parent?.id), work)
@@ -1809,11 +1847,7 @@ class Workspace {
         }
         // An alarm can be redelivered after Core accepted the job but before we saved its ID.
         check(!turn.dispatching, en.trust_uncertain)
-        const submission = await submitJob(s, bot.id, await withImages(body, this.shared, this.store), () => {
-          check(active(), en.replyStopped)
-          turn.dispatching = true
-          this.db.put(key, work)
-        }, turn.pending, work.guard)
+        const submission = await submitJob(s, bot.id, await withImages(body, this.shared, this.store), markDispatch, turn.pending, work.guard)
         if (!active()) {
           const job = submission.result?.task_ids?.[0]
           if (typeof job === "string" && job) await stop(job)

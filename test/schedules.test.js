@@ -30,7 +30,7 @@ function setup(t) {
       return structuredClone((reverse ? all.reverse() : all).slice(0, limit))
     },
   }
-  const calls = [], runs = [], jobs = new Map()
+  const calls = [], runs = [], jobs = new Map(), hooks = {}
   const capabilities = { schedules: true, schedules_api_version: "v1" }
   const schedule = { id: "s1", project: "default", owner_user_id: "alice", status: "active", last_run: null }
   function fire(fields = {}) {
@@ -48,12 +48,18 @@ function setup(t) {
     const body = init.body && JSON.parse(init.body)
     calls.push({ path, method, body, query: Object.fromEntries(url.searchParams), headers: init.headers, redirect: init.redirect })
     const reply = (result, status = 200) => Response.json({ ok: true, api_version: "v1", ...result }, { status })
-    if (path === "/api/capabilities") return reply({ api_version: "2026-12-22", capabilities })
+    if (path === "/api/capabilities") {
+      await hooks.discovered?.()
+      return reply({ api_version: "2026-12-22", capabilities })
+    }
+    if (path === "/api/tasks/submit") return reply({ task_ids: ["chat"] })
+    if (path === "/api/jobs/chat/stop") return reply({})
     if (path === "/api/trust/redact") return reply({ value: { ...body.value, report: "[redacted]" } })
     if (path.startsWith("/api/jobs/")) return reply(jobs.get(path.split("/").at(-1)))
     if (path === base && method === "GET") return reply({ schedules: [schedule] })
     if (path === base && method === "POST") {
       Object.assign(schedule, body, { name: body.name || body.task.prompt })
+      await hooks.created?.()
       return reply({ schedule }, 201)
     }
     if (path === base + "/s1/runs") return reply({ runs })
@@ -79,7 +85,7 @@ function setup(t) {
     now += 65000
     await start().alarm() // Force a cold start between polls.
   }
-  return { api, app, calls, schedule, fire, poll, capabilities, db }
+  return { api, app, calls, schedule, fire, poll, capabilities, db, jobs, hooks }
 }
 
 test("Core schedule calls use scoped delegation, project and query parameters with manual redirects", async t => {
@@ -266,4 +272,122 @@ test("scheduled replies honor discovered Core redaction and preserve questions",
   assert.equal(reads.length, 2)
   assert.ok(reads.every(c => c.headers["X-Blasto-User-Id"] === "alice"))
   assert.ok(calls.filter(c => c.path === "/api/trust/redact").every(c => !c.headers["X-Blasto-User-Id"]))
+})
+
+/** A chat where the bot is replying to "Hi". */
+async function replying(t) {
+  const context = setup(t), { api, calls, jobs, poll } = context
+  jobs.set("chat", { status: "running" })
+  await api(chat, "POST", { text: "Hi" })
+  await poll()
+  return { ...context,
+    writes: () => calls.filter(c => c.path.startsWith(base) && c.method !== "GET").map(c => c.method),
+    prompts: () => calls.filter(c => c.path === "/api/tasks/submit").length,
+    texts: async () => (await api(chat)).messages.map(m => m.text) }
+}
+const command = "/schedule every 5 minutes check email"
+const confirmed = /^Scheduled “check email”\. Every 5 minutes\./
+
+test("a queued schedule waits its turn, then creates the schedule instead of asking the bot", async t => {
+  const { api, calls, jobs, poll, writes, prompts, texts, db } = await replying(t)
+  const queued = await api(chat, "POST", { text: command, send_mode: "queue", model: "gpt-5", provider: "openai" })
+  assert.deepEqual([queued.queued, queued.text], [true, command])
+  assert.deepEqual(Object.keys((await api(chat)).queued[0]).sort(), ["created_at", "id", "text"])
+  await api(chat, "POST", { text: "/schedule cada día a las 13:30 revisar correo", timezone: "America/Bogota", send_mode: "queue" },
+    200, { "Accept-Language": "es" })
+  await poll()
+  assert.deepEqual(writes(), [], "Nothing is created while the bot replies")
+  assert.deepEqual(await texts(), ["Hi"])
+
+  jobs.set("chat", { status: "completed", report: "Hello" })
+  for (let i = 0; i < 6; i++) await poll()
+  assert.deepEqual(writes(), ["POST", "POST"])
+  const [first, second] = calls.filter(c => c.path === base && c.method === "POST")
+  assert.deepEqual(first.body, { task: { prompt: "check email", kind: "research", provider: "openai", model: "gpt-6.2-sol" }, trigger, source })
+  assert.deepEqual(second.body.trigger, { kind: "daily", time: "13:30", timezone: "America/Bogota" })
+  assert.equal(prompts(), 1, "The bot is never asked")
+  const { messages, thinking, queued: left } = await api(chat)
+  assert.deepEqual(messages.slice(0, 3).map(m => m.text), ["Hi", "Hello", command])
+  assert.equal(messages[2].id, queued.id)
+  assert.match(messages[3].text, confirmed)
+  assert.equal(messages[3].schedule_id, "s1")
+  assert.match(messages[5].text, /^Se programó/)
+  assert.deepEqual([messages.length, thinking, left, db.get("work/chief")], [6, false, undefined, undefined])
+})
+
+test("a schedule sent with steer stops the reply first, also from the queue", async t => {
+  for (const fromQueue of [false, true]) await t.test(fromQueue ? "queued" : "direct", async t => {
+    const { api, calls, poll, writes, prompts, texts } = await replying(t)
+    let sent
+    if (fromQueue) {
+      const { id } = await api(chat, "POST", { text: command, send_mode: "queue" })
+      sent = await api("threads/chief/queue/" + id, "POST", { send_mode: "steer" })
+    } else sent = await api(chat, "POST", { text: command, send_mode: "steer" })
+    assert.deepEqual([sent.text, sent.steered], [command, true])
+    assert.deepEqual(await texts(), ["Hi", en.replyStopped, command])
+    await poll()
+    const order = calls.map(c => c.method + " " + c.path)
+    assert.ok(order.indexOf("POST /api/jobs/chat/stop") > 0)
+    assert.ok(order.indexOf("POST /api/jobs/chat/stop") < order.indexOf("POST " + base), "Core stops the reply first")
+    assert.deepEqual(writes(), ["POST"])
+    assert.equal(prompts(), 1)
+    const { messages, thinking } = await api(chat)
+    assert.match(messages[3].text, confirmed)
+    assert.equal(thinking, false)
+  })
+})
+
+test("a queued schedule that cannot be created says why and lets the queue go on", async t => {
+  const { api, jobs, poll, capabilities, writes, prompts, texts } = await replying(t)
+  capabilities.schedules = false
+  await api(chat, "POST", { text: command, send_mode: "queue" })
+  await api(chat, "POST", { text: "next", send_mode: "queue" })
+  assert.equal((await api(chat, "POST", { text: "/schedule", send_mode: "queue" }, 400)).error, en.scheduleInvalid)
+  assert.equal((await api(chat, "POST", { text: command }, 400)).error, en.threadBusy)
+  jobs.set("chat", { status: "completed", report: "Hello" })
+  for (let i = 0; i < 4; i++) await poll()
+  assert.deepEqual(writes(), [])
+  assert.deepEqual(await texts(), ["Hi", "Hello", command, en.scheduleUnavailable, "next", "Hello"])
+  assert.equal(prompts(), 2)
+})
+
+test("a schedule stopped before or while Core creates it leaves nothing behind", async t => {
+  for (const [hook, expected] of [["discovered", []], ["created", ["POST", "DELETE"]]]) await t.test(hook, async t => {
+    const { api, hooks, poll, writes, texts, db } = await replying(t)
+    await api(chat, "POST", { text: command, send_mode: "steer" })
+    hooks[hook] = async () => {
+      hooks[hook] = undefined
+      await api(chat, "POST", { text: "Never mind", send_mode: "steer" })
+    }
+    await poll()
+    assert.deepEqual(writes(), expected)
+    assert.deepEqual(await texts(), ["Hi", en.replyStopped, command, en.replyStopped, "Never mind"])
+    assert.equal(db.get("work/schedules/s1"), undefined)
+    assert.equal(db.get("work/chief").schedule, undefined)
+  })
+})
+
+test("a schedule with an unclear answer is not created again", async t => {
+  const { api, poll, writes, texts, db } = await replying(t)
+  await api(chat, "POST", { text: command, send_mode: "steer" })
+  const work = db.get("work/chief")
+  work.turns[0].dispatching = true
+  db.put("work/chief", work)
+  await poll()
+  assert.deepEqual(writes(), [])
+  assert.equal((await texts()).at(-1), en.scheduleFailed)
+})
+
+test("a dry run never creates or queues a schedule, busy or not", async t => {
+  const { api, writes, db, jobs, poll } = await replying(t)
+  for (const send_mode of ["queue", "steer"]) {
+    const before = db.get("work/chief")
+    await api(chat, "POST", { text: command, send_mode, dry_run: true }, 404)
+    assert.deepEqual(db.get("work/chief"), before)
+    assert.equal((await api(chat)).queued, undefined)
+  }
+  jobs.set("chat", { status: "completed", report: "Hello" })
+  await poll()
+  await api(chat, "POST", { text: command, dry_run: true }, 404)
+  assert.deepEqual(writes(), [])
 })

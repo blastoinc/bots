@@ -140,6 +140,11 @@ test("the layout fits phones and tablets with a drawer, 44px targets and safe ar
   assert.match(css, /\.blasto-nav-backdrop\{background:var\(--scrim\)\}/)
   assert.match(css, /#composer,#setupChat\{[^}]*env\(safe-area-inset-bottom\)/)
   assert.match(css, /#send\{[^}]*width:44px;[^}]*height:44px/)
+  // A full queue scrolls inside the composer instead of pushing the send buttons off the screen.
+  assert.match(css, /\.queued\{max-height:min\(\d+px,\d+dvh\);overflow-y:auto;/)
+  assert.match(css, /\.queued button\{min-height:44px/)
+  assert.match(page, /id="queued" class="queued"/)
+  assert.match(page, /<form><div class="queued"/)
   assert.match(css, /#navSheet \.nav-item,#account\{[^}]*min-height:44px/)
   assert.match(css, /#botSwitch\{[^}]*min-height:44px/)
   assert.match(css, /\.pick select\{[^}]*min-height:44px/)

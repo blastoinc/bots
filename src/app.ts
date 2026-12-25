@@ -642,7 +642,9 @@ class Workspace {
 
   // A failed check is a value here, so the polling rule can tell a slow Core from a refusal.
   private async readJob(s: Settings, turn: Turn, job: string): Promise<{ result: Result, failure?: unknown, moved?: boolean }> {
-    if (turn.core !== undefined && turn.core !== connectionOf(s)) return { result: {}, moved: true }
+    const current = connectionOf(s)
+    if (turn.core === undefined) turn.core = current
+    else if (turn.core !== current) return { result: {}, moved: true }
     check(s.core_url, en.offline)
     try {
       const raw = await callCore(s, "/api/jobs/" + encodeURIComponent(job))
@@ -1034,7 +1036,7 @@ class Workspace {
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
       for (const [key] of this.works()) this.db.delete(key)
-      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/"])
+      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/", "queue/msg/", "queue/reply/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
       for (const [key, msg] of data.messages) this.db.put(key, msg)
       for (const [key, icon] of data.icons ?? []) this.db.put(key, icon)
@@ -1984,7 +1986,7 @@ class Workspace {
       if (turns[0] === turn) {
         turn.due = work.due + wait
         // The other bots in a group do not wait for a late one.
-        if (turn.late) turns.push(turns.shift()!)
+        if (decide("turn-rotate", { late: !!turn.late }) === "rotate") turns.push(turns.shift()!)
       }
       work.due = Math.max(work.due, turns[0].due ?? 0)
       this.db.put(key, work)

@@ -281,3 +281,32 @@ test("status notes are short, plain, matched in both languages and free of em da
   }
   for (const key of notes) assert.notEqual(en[key], es[key])
 })
+
+test("a safety attestation refusal during job redaction ends the turn instead of retrying", async t => {
+  const { api, core, pass, texts, start } = setup(t, {
+    redact: () => Response.json({ api_version: "v1", code: "safety_attestation_required" }, { status: 503 }),
+  })
+  await start("Check redaction refusal")
+  core.job = job("completed", { report: "Done" })
+  await pass(2000)
+  assert.equal((await api(chief)).thinking, false)
+  assert.ok((await texts()).some(text => text.includes(en.trust_safety_attestation_required)))
+})
+
+test("a legacy persisted job without turn.core backfills its connection before settings can change", async t => {
+  const { api, core, map, pass, checks, texts, start } = setup(t, { bindings: {} })
+  await api("settings", "PUT", { core_url: "https://one.test", core_token: "token-one-123" })
+  await start("Legacy job")
+  const work = map.get("work/chief")
+  delete work.turns[0].core
+  map.set("work/chief", work)
+  await pass(2000)
+  assert.equal(map.get("work/chief").turns[0].core, "https://one.test\n")
+  await pass(200_000)
+  await api("settings", "PUT", { core_url: "https://two.test", core_token: "token-two-123" })
+  const before = checks.length
+  core.job = job("completed", { report: "From wrong Core" })
+  await pass(60_000)
+  assert.equal(checks.length, before)
+  assert.ok((await texts()).includes(en.replyExpired))
+})

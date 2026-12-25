@@ -61,3 +61,9 @@ export function workBusy(raw: string): string {
     const input: Facts = JSON.parse(raw);
     return flag(input, "late") ? "no" : "yes";
 }
+
+// The other bots in a group do not wait for a reply that is past its deadline.
+export function turnRotate(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "late") ? "rotate" : "keep";
+}

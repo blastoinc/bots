@@ -240,6 +240,10 @@ test(dispatch("loopback", "[\"localhost.evil.test\"]") === "no");
 test(dispatch("schedule-interval", "[60]") === "{\"key\":\"scheduleMinute\",\"count\":1}");
 test(dispatch("worksheet-status", "[\"\",\"draft\"]") === "in_progress");
 test(dispatch("memory-categories", "[\"i prefer tea\",\"hello\"]") === "[\"preference\",\"\"]");
+// "I prefer tea. I prefer tea." is one note at version 1. Version 2 means the note existed before the message.
+test(dispatch("memory-categories", "[\"i prefer tea.\",\"i prefer tea.\"]") === "[\"preference\",\"preference\"]");
+test(dispatch("memory-refused", "{\"flags\":{\"same_source\":true,\"active\":true},\"numbers\":{\"version\":1},\"texts\":{},\"lists\":{}}") === "yes");
+test(dispatch("memory-refused", "{\"flags\":{\"same_source\":true,\"active\":true},\"numbers\":{\"version\":2},\"texts\":{},\"lists\":{}}") === "no");
 test(dispatch("remote-route", "[\"DELETE\",\"/remote-sessions\"]") === "no");
 test(dispatch("remote-route", "[\"GET\",\"/secrets/match\"]") === "yes");
 test(dispatch("remote-controller", "[\"takeover\"]") === "human");

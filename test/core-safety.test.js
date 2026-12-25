@@ -160,6 +160,21 @@ test("a refused message stays in the chat but never reaches a later prompt", asy
   assert.ok(prompt().includes("What is the weather?"))
 })
 
+test("a refused message that repeats itself leaves no note, and an earlier note survives a refused repeat", async t => {
+  const { say, prompt, db } = setup(t, { providers: [provider("ollama")], submit: blockSecret })
+  const notes = () => db.get("system_context").entries.map(e => [e.content, e.active])
+  await say("I prefer tea. I prefer tea.\nRemember that i prefer  TEA. " + secret)
+  assert.deepEqual(notes(), [["I prefer tea.", false]])
+  await say("What is the weather?")
+  assert.doesNotMatch(prompt(), /prefer tea/i)
+
+  await say("I prefer coffee.")
+  await say("I prefer coffee. I prefer coffee. " + secret)
+  assert.deepEqual(notes(), [["I prefer tea.", false], ["I prefer coffee.", true]])
+  await say("Anything else?")
+  assert.ok(prompt().includes("I prefer coffee."))
+})
+
 test("a refused job read, a crisis reply and notices saved by older versions also leave history", async t => {
   let blocked = true
   const { api, say, prompt, db } = setup(t, { providers: [claude],

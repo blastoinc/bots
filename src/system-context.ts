@@ -102,22 +102,25 @@ export function formatSystemContextPrompt(entries: Entry[], query = "", maxToken
   return selectMemories(entries, query, maxTokens).text
 }
 
+/** Lists each statement once, so a note that only this message taught stays at version 1 for forgetRefused. */
 export function extractAutoLearnedEntries(userMessage: string, sourceRef: string): Partial<Entry>[] {
   const lines = userMessage.split(/\n+|(?<=[.!?])\s+/).map(line => {
     const raw = line.trim().replace(/^@[^:]+:\s*/, "")
     const content = raw.replace(/^remember (?:that )?/i, "").trim()
     return { content, asked: raw !== content }
   }).filter(line => line.content)
-  const items: Partial<Entry>[] = []
+  const items = new Map<string, Partial<Entry>>()
   for (let i = 0; i < lines.length; i += 500) {
     const batch = lines.slice(i, i + 500)
     const found = rule<string[]>("memory-categories", batch.map(({ content }) => content.slice(0, 40).replace(/\s/g, " ").toLowerCase()))
     batch.forEach(({ content, asked }, n) => {
-      if (found[n] || asked)
-        items.push({ content, category: (found[n] || "project_learning") as Entry["category"], source_service: "bots", source_ref: sourceRef })
+      if (!found[n] && !asked) return
+      const category = (found[n] || "project_learning") as Entry["category"]
+      const key = category + " " + normalize(content)
+      if (!items.has(key)) items.set(key, { content, category, source_service: "bots", source_ref: sourceRef })
     })
   }
-  return items
+  return [...items.values()]
 }
 
 // A peer revision belongs to that peer. Exchange complete snapshots, including tombstones.

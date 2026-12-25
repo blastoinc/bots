@@ -1,10 +1,57 @@
 // Repository names, provider detection, pull request operations and merge rules.
-import { Facts, flag, listSize, listed, quoted, record, text } from "./facts.blasto";
-import { after, allDigits, before, charOf, trimEndOf, wordChar, wordy, yesNo } from "./text.blasto";
+import { Facts, bool, flag, listSize, listed, quoted, record, text } from "./facts.blasto";
+import { after, allDigits, before, charOf, digit, letter, trimEndOf, wordChar, wordy, yesNo } from "./text.blasto";
 
 export function ownerRepo(repo: string): boolean {
     const parts: string[] = repo.split("/");
     return parts.length === 2 && parts.every(part => wordy(part, ".-") && part !== ".") && !repo.includes("..");
+}
+
+export function githubRepoName(name: string): boolean {
+    return name.length > 0 && name.length <= 100 && name !== "." && name !== ".." && !name.includes("..") && wordy(name, ".-");
+}
+
+export function githubOwner(name: string): boolean {
+    if (name.length === 0 || name.length > 39 || name.startsWith("-") || name.endsWith("-")) return false;
+    let i: u32 = 0;
+    while (i < name.length) {
+        const ch = charOf(name, i);
+        if (!letter(ch) && !digit(ch) && ch !== "-") return false;
+        i = i + 1;
+    }
+    return true;
+}
+
+export function githubMethod(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const method = input[0] ?? "";
+    return method === "GET" || method === "POST" ? method : "";
+}
+
+export function githubCreate(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const name = text(input, "name").trim();
+    const org = text(input, "org").trim();
+    const description = text(input, "description").trim();
+    const project = text(input, "project").trim();
+    const account = text(input, "account_id").trim();
+    if (!githubRepoName(name)) return record(["error", quoted("enterRepoName")]);
+    if (org.length > 0 && !githubOwner(org)) return record(["error", quoted("enterOrg")]);
+    if (description.length > 350) return record(["error", quoted("enterRepoName")]);
+    if (project.length > 0 && !wordy(project, ".-_")) return record(["error", quoted("enterRepoName")]);
+    if (account.length > 0 && !wordy(account, ".-_")) return record(["error", quoted("enterRepoName")]);
+    const privateRepo = flag(input, "has_private") ? flag(input, "private") : true;
+    const autoInit = flag(input, "has_auto_init") ? flag(input, "auto_init") : true;
+    return record([
+        "error", quoted(""),
+        "name", quoted(name),
+        "org", quoted(org),
+        "description", quoted(description),
+        "private", bool(privateRepo),
+        "auto_init", bool(autoInit),
+        "project", quoted(project),
+        "account_id", quoted(account),
+    ]);
 }
 
 // Text after https://, ssh:// or git@, or empty when the value is not a remote URL.

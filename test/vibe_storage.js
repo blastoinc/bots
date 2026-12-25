@@ -73,7 +73,8 @@ test("project actions and updates reach linked prompts and messages sync both wa
   let now = 1000
   t.mock.method(Date, "now", () => now)
   const { api, db, app } = setup({ FOREMAN_URL: "https://control.test" })
-  const { project } = await api("vibe/projects", "POST", { name: "Launch" })
+  const { project } = await api("vibe/projects", "POST", { name: "Launch", repo: "blastoinc/bots" })
+  assert.equal(project.repo, "blastoinc/bots")
   const project_id = project.id
   const actions = "vibe/projects/" + project_id + "/actions"
   const child = await api(actions, "POST", { action: "create_subproject", name: "Marketing" })

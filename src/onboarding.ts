@@ -108,6 +108,7 @@ export function view(x: Setup, lang: Language = "en") {
     question: localize(question, lang), input_type: replies.length ? "select" : "text",
     options: replies.map((value, i) => ({ value, label: replyLabels[i] })),
     allow_custom: ["repo", "endpoint", "model"].includes(x.step),
+    ...(x.step === "repo" && { repo_picker: true }),
     replyLabels, complete: x.step === "done",
   }
 }

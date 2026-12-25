@@ -11,7 +11,7 @@ import { en, localize, translator } from "./i18n/messages.ts"
 import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
 import { approveWaitlist, approveWaitlistBulk, listWaitlist } from "./signup.ts"
-import { metadata as vcsMetadata, vcsRequest, type VcsConfig } from "./vcs.ts"
+import { metadata as vcsMetadata, repository, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
@@ -1011,7 +1011,7 @@ class Workspace {
           check((team?.bots ?? starters().bots).some(b => b.id === d?.bot_id), en.invalid)
           return json(await invokeConnector(settings, connector[1], d, actionContext(req, d)), { headers: { "Cache-Control": "no-store" } })
         }
-        if (family === "vcs") return await vcsRequest(req, this.env, this.db, settings, team?.bots ?? starters().bots)
+        if (family === "vcs") return await vcsRequest(req, this.env, this.db, settings, team?.bots ?? starters().bots, lang)
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
@@ -1098,6 +1098,7 @@ class Workspace {
             name: field(d.name, true),
             description: field(d.description ?? ""),
             parent_id: d.parent_id == null ? undefined : field(d.parent_id, true),
+            ...(d.repo == null || d.repo === "" ? {} : { repo: repository(field(d.repo, true)).repo }),
           })
           return result({ project })
         }

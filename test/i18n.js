@@ -129,6 +129,8 @@ test("localized templates render valid inline scripts", () => {
       assert.doesNotMatch(page, /Agent Foreman|Foreman Team|blasto333/i)
       new Function(page.split("<script>").at(-1).split("</script>")[0])
     }
+    assert.match(html(lang), /bindRepoPicker/)
+    assert.match(html(lang), /vcs\/github\/repos/)
   }
 })
 

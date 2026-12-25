@@ -12,7 +12,7 @@ import { identifierOp, identity, roleOk, spaceAccess } from "./sharing.blasto";
 import { adminResponse, emailAddress, inviteAccepted, waitlistPage } from "./signup.blasto";
 import { workerSummary } from "./workers.blasto";
 import { coreFailure, keyAccess, keyFailure, keyProvider, themePreference, turnstileMode, turnstileResult } from "./guards.blasto";
-import { mergeStrategy, mergeable, repository, reviewEvent, vcsAction, vcsOperation, workflowOk } from "./vcs.blasto";
+import { githubCreate, githubMethod, mergeStrategy, mergeable, repository, reviewEvent, vcsAction, vcsOperation, workflowOk } from "./vcs.blasto";
 import { loopbackHost, storageFields } from "./storage.blasto";
 import { connectStep, setupStep } from "./setup.blasto";
 import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } from "./schedules.blasto";
@@ -97,6 +97,8 @@ function dispatch(op: string, input: string): string {
     if (op === "vcs-mergeable") return mergeable(input);
     if (op === "vcs-workflow") return workflowOk(input);
     if (op === "vcs-review") return reviewEvent(input);
+    if (op === "github-method") return githubMethod(input);
+    if (op === "github-create") return githubCreate(input);
     if (op === "storage-fields") return storageFields(input);
     if (op === "loopback") return loopbackHost(input);
     if (op === "setup-start") return connectStep(input);
@@ -223,6 +225,10 @@ test(dispatch("vcs-operation", "[\"POST\",\"prs/7/merge\"]") === "{\"name\":\"me
 test(dispatch("vcs-operation", "[\"POST\",\"prs/07/merge\"]") === "{\"name\":\"\",\"id\":\"\"}");
 test(dispatch("vcs-action", "[\"PUT\",\"prs/7/merge\"]") === "github.merge");
 test(dispatch("vcs-workflow", "[\"..\"]") === "no");
+test(dispatch("github-method", "[\"GET\"]") === "GET");
+test(dispatch("github-method", "[\"PUT\"]") === "");
+test(dispatch("workspace", "/api/github/repos") === "vcs");
+test(dispatch("workspace", "/api/vcs/github/repos") === "vcs");
 test(dispatch("loopback", "[\"app.localhost\"]") === "yes");
 test(dispatch("loopback", "[\"localhost.evil.test\"]") === "no");
 test(dispatch("schedule-interval", "[60]") === "{\"key\":\"scheduleMinute\",\"count\":1}");

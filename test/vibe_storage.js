@@ -41,6 +41,7 @@ test("version and capabilities are additive for legacy teams", async () => {
       invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
       schedules: true, schedules_api_version: "v1",
       in_app_docs: true, help_assistant: true, attachments: true, context_budget: true,
+      conversation_archive: true,
       system_context: true, worksheets: true, structured_questions: true,
       multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
       shared_spaces: true, vibe_bot_activity: true,
@@ -63,8 +64,8 @@ test("version and capabilities are additive for legacy teams", async () => {
   assert.deepEqual(state.capabilities, (await api("capabilities")).capabilities)
   assert.equal(state.api_version, API_VERSION)
   assert.equal(state.settings.vibe_url, "")
-  assert.deepEqual(state.rooms, team.rooms)
-  assert.deepEqual(state.bots.map(({ icon, active_model, ...bot }) => bot), team.bots)
+  assert.deepEqual(state.rooms.map(({ archived, archived_at, ...room }) => room), team.rooms)
+  assert.deepEqual(state.bots.map(({ icon, active_model, archived, archived_at, ...bot }) => bot), team.bots)
   assert.ok(state.onboarding)
 })
 

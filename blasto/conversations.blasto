@@ -1,0 +1,59 @@
+// Conversation archive, restore and delete decisions. The host supplies tenant facts.
+import { Facts, bool, flag, quoted, record, text } from "./facts.blasto";
+import { yesNo } from "./text.blasto";
+
+export function conversationView(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const value = input[0] ?? "";
+    if (value === "" || value === "0" || value === "false" || value === "active") return "active";
+    if (value === "1" || value === "true" || value === "archived") return "archived";
+    if (value === "all") return "all";
+    return "";
+}
+
+export function conversationRoute(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const method = input[0] ?? "";
+    const route = input[1] ?? "";
+    const id = input[2] ?? "";
+    const sub = input[3] ?? "";
+    if (route !== "conversations" && route !== "threads") return "";
+    if (method === "GET" && route === "conversations" && id === "" && sub === "") return "list";
+    if (method === "GET" && route === "conversations" && id !== "" && sub === "") return "get";
+    if (id === "") return "";
+    if (method === "POST" && sub === "archive") return "archive";
+    if (method === "POST" && sub === "unarchive") return "unarchive";
+    if (method === "DELETE" && sub === "") return "delete";
+    return "";
+}
+
+export function conversationAccess(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "found")) return "missing";
+    const kind = text(input, "kind");
+    if (kind === "room") return "allow";
+    if (kind !== "bot") return "missing";
+    const owner = text(input, "owner_user_id");
+    if (owner === "" || owner === text(input, "user")) return "allow";
+    return "forbidden";
+}
+
+export function conversationInclude(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const view = text(input, "view");
+    if (view === "all") return "yes";
+    if (view === "archived") return yesNo(flag(input, "archived"));
+    if (view === "active") return yesNo(!flag(input, "archived"));
+    return "no";
+}
+
+export function conversationRecord(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return record([
+        "id", quoted(text(input, "id")),
+        "name", quoted(text(input, "name")),
+        "kind", quoted(text(input, "kind")),
+        "archived", bool(flag(input, "archived")),
+        "archived_at", quoted(text(input, "archived_at"))
+    ]);
+}

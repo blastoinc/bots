@@ -229,7 +229,7 @@ test("bot and file CRUD, room membership cleanup and no reseeding", async () => 
   for (const b of (await api()).bots) await api("bots/" + b.id, "DELETE")
   await api("settings", "PUT", {})
   assert.deepEqual((await api()).bots, [])
-  assert.deepEqual((await api()).rooms.at(-1), { ...room, name: "Renamed", members: [] })
+  assert.deepEqual((await api()).rooms.at(-1), { ...room, name: "Renamed", members: [], archived: false, archived_at: null })
   await api("rooms/" + room.id, "DELETE")
 })
 test("parses both directive forms, keeps malformed blocks visible", () => {

@@ -522,6 +522,54 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
   assert.deepEqual(errors, [])
 })
 
+test("archives, restores and deletes a conversation from the sidebar and header", async t => {
+  for (const phone of [false, true]) {
+    const page = await workspace(t, { phone })
+    const { $, document, window } = page
+    await createBot(page, "Ada")
+    await until(() => $("nav").querySelector("[data-chat-menu]") && !$("chatMenuBtn").hidden, "chat actions")
+    assert.equal($("chatMenuBtn").hidden, false)
+    const id = $("nav").querySelector("[data-chat-menu]").dataset.chatMenu
+    $("nav").querySelector("[data-chat-menu]").click()
+    await until(() => $("chatMenu"), "menu")
+    assert.equal($("chatMenu").querySelector("[data-chat-action=archive]").textContent, en.archive)
+    $("chatMenu").querySelector("[data-chat-action=archive]").click()
+    await until(() => !$("nav").querySelector("[data-open='" + id + "']"), "archived hidden")
+    $("archivedToggle").click()
+    await until(() => $("nav").querySelector("[data-open='" + id + "']"), "archived list")
+    $("nav").querySelector("[data-chat-menu='" + id + "']").click()
+    await until(() => $("chatMenu")?.querySelector("[data-chat-action=unarchive]"), "unarchive")
+    $("chatMenu").querySelector("[data-chat-action=unarchive]").click()
+    await until(() => $("archivedToggle").getAttribute("aria-pressed") === "true" && $("nav").textContent.includes(en.noArchived), "restored")
+    $("archivedToggle").click()
+    await until(() => $("nav").querySelector("[data-open='" + id + "']"), "active again")
+    $("nav").querySelector("[data-chat-menu='" + id + "']").click()
+    await until(() => $("chatMenu")?.querySelector("[data-chat-action=archive]"), "archive again")
+    $("chatMenu").querySelector("[data-chat-action=archive]").click()
+    await until(() => !$("nav").querySelector("[data-open='" + id + "']"), "archived again")
+    $("archivedToggle").click()
+    await until(() => $("nav").querySelector("[data-open='" + id + "']"), "open archived")
+    $("nav").querySelector("[data-open='" + id + "']").click()
+    await until(() => !$("composer").hidden && !$("send").disabled, "archived composer")
+    $("draft").value = "Back in the list"
+    $("composer").requestSubmit()
+    await until(() => $("draft").value === "", "sent from archived")
+    $("archivedToggle").click()
+    await until(() => $("nav").querySelector("[data-open='" + id + "']"), "unarchived after send")
+    $("chatMenuBtn").click()
+    await until(() => $("chatMenu")?.querySelector("[data-chat-action=delete]"), "header menu")
+    window.answer = false
+    $("chatMenu").querySelector("[data-chat-action=delete]").click()
+    await until(() => !$("chatMenu") && $("nav").querySelector("[data-open='" + id + "']"), "delete cancelled")
+    window.answer = true
+    $("chatMenuBtn").click()
+    await until(() => $("chatMenu")?.querySelector("[data-chat-action=delete]"), "header menu again")
+    $("chatMenu").querySelector("[data-chat-action=delete]").click()
+    await until(() => !$("composer").hidden || $("log").textContent.includes(en.chooseBot) || $("nav").querySelector("[data-open]"), "after delete")
+    assert.equal(document.querySelector("[data-chat-menu='" + id + "']") !== null, true)
+  }
+})
+
 test("chat status copy is plain in both languages", () => {
   const keys = Object.keys(en).filter(key => /^note[A-Z]/.test(key))
   assert.equal(keys.length, 7)

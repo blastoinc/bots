@@ -22,6 +22,7 @@ import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attac
 import { entryMerge, entryOk, learnCategories } from "./memory.blasto";
 import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
+import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
 
 function dispatch(op: string, input: string): string {
     if (op === "request") return requestRoute(input);
@@ -123,6 +124,11 @@ function dispatch(op: string, input: string): string {
     if (op === "help-conversation") return helpConversation(input);
     if (op === "help-options") return helpOptions(input);
     if (op === "window") return windowFor(input);
+    if (op === "conversation-view") return conversationView(input);
+    if (op === "conversation-route") return conversationRoute(input);
+    if (op === "conversation-access") return conversationAccess(input);
+    if (op === "conversation-include") return conversationInclude(input);
+    if (op === "conversation-record") return conversationRecord(input);
     return "!unknown";
 }
 
@@ -153,6 +159,19 @@ test(workspaceRoute("/api/vcs/repos") === "vcs");
 test(workspaceRoute("/api/trust") === "other");
 test(workspaceRoute("/api/attachments/policy") === "attachments");
 test(workspaceRoute("/api/attachments%2Fpolicy") === "other");
+test(conversationView("[\"\"]") === "active");
+test(conversationView("[\"archived\"]") === "archived");
+test(conversationView("[\"nope\"]") === "");
+test(conversationRoute("[\"GET\", \"conversations\", \"\", \"\"]") === "list");
+test(conversationRoute("[\"POST\", \"threads\", \"chief\", \"archive\"]") === "archive");
+test(conversationRoute("[\"DELETE\", \"conversations\", \"chief\", \"\"]") === "delete");
+test(conversationRoute("[\"POST\", \"threads\", \"chief\", \"messages\"]") === "");
+test(conversationAccess("{\"flags\":{\"found\":false},\"texts\":{\"kind\":\"bot\",\"owner_user_id\":\"\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "missing");
+test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"bot\",\"owner_user_id\":\"bob\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "forbidden");
+test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"bot\",\"owner_user_id\":\"ada\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "allow");
+test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"room\",\"owner_user_id\":\"\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "allow");
+test(conversationInclude("{\"flags\":{\"archived\":true},\"texts\":{\"view\":\"active\"},\"numbers\":{},\"lists\":{}}") === "no");
+test(conversationInclude("{\"flags\":{\"archived\":true},\"texts\":{\"view\":\"archived\"},\"numbers\":{},\"lists\":{}}") === "yes");
 
 test(replyBudget(1) === 0);
 test(replyBudget(8191) === 4095);

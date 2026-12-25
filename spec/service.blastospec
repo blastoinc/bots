@@ -160,7 +160,7 @@
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats and the account. New chat asks which bot or group to talk to, because each bot keeps one conversation. The account menu holds Settings and Sign out. Settings shows appearance, language and account. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. The account menu holds Settings and Sign out. Settings shows appearance, language and account. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {
@@ -502,7 +502,8 @@
         "speed_modes",
         "ai_keys",
         "attachments",
-        "context_budget"
+        "context_budget",
+        "conversation_archive"
       ],
       "envelope": {
         "success_fields": [
@@ -901,7 +902,7 @@
             "speed_modes": { "type": "array", "description": "Available modes from standard, fast and speed." },
             "model_aliases": { "type": "object", "description": "Legacy model IDs mapped to canonical IDs." },
             "can_manage_global_ai_keys": { "type": "boolean", "description": "The caller has the local role required to request global key access. Core may still deny it." },
-            "bots": { "type": "array", "description": "Each bot's active_model describes the effective model, family and speed after applying profile defaults. It may include provider and speed_mode." },
+            "bots": { "type": "array", "description": "Each bot's active_model describes the effective model, family and speed after applying profile defaults. It may include provider and speed_mode. Each bot and room includes archived (boolean, default false) and archived_at (ISO time or null)." },
             "settings": { "type": "object", "description": "Workspace settings include default_model (auto by default), default_provider (empty by default) and optional speed_mode." },
             "onboarding": { "type": "object", "description": "The model step includes speed_modes alongside the provider's model suggestions." }
           },
@@ -1095,7 +1096,44 @@
               "type": "array"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6. Response is flat JSON; never wrap it in the envelope."
+          "notes": "Flat JSON. Optional archived query: omitted, false or active returns active conversations; true or archived returns archived ones; all returns both. Each item has id, name, kind (bot or room), archived and archived_at. Un-updated clients can keep using GET /api/state."
+        },
+        {
+          "method": "GET",
+          "path": "/api/conversations/{id}",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "conversation": { "type": "object", "description": "id, name, kind, archived and archived_at." }
+          },
+          "notes": "Returns one conversation in the caller workspace. Unknown IDs return 404. A conversation the caller cannot manage returns 403."
+        },
+        {
+          "method": "POST",
+          "path": "/api/conversations/{id}/archive",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "conversation": { "type": "object", "description": "id, name, kind, archived true and archived_at." }
+          },
+          "notes": "Idempotent. Empty body is allowed. POST /api/threads/{id}/archive is an alias. Sending a new message unarchives the conversation."
+        },
+        {
+          "method": "POST",
+          "path": "/api/conversations/{id}/unarchive",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "conversation": { "type": "object", "description": "id, name, kind, archived false and archived_at null." }
+          },
+          "notes": "Idempotent. Empty body is allowed. POST /api/threads/{id}/unarchive is an alias."
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/conversations/{id}",
+          "auth": "bearer_or_session",
+          "response_fields": {
+            "deleted": { "type": "boolean" },
+            "id": { "type": "string" }
+          },
+          "notes": "Deletes messages, replies, unread counts, usage, Vibe links and archive state for the conversation. The bot or group remains. DELETE /api/threads/{id} is an alias. Busy threads return 400. Unknown IDs return 404."
         },
         {
           "method": "POST",

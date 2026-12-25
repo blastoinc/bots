@@ -87,6 +87,11 @@ small{display:block}
 .item{display:flex;align-items:center}
 .item [data-open]{flex:1 1 0}
 .item [data-pin]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent}
+.item [data-chat-menu]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent}
+#chatMenuBtn{flex:none}
+#chatActions,#archivedToggle{width:auto}
+.chat-menu{position:fixed;z-index:220;min-width:160px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--blasto-surface);box-shadow:var(--blasto-shadow-primary)}
+.chat-menu button{display:flex;width:100%;justify-content:flex-start;min-height:44px;border:0;background:none;box-shadow:none}
 .filters{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
 #navSheet .filters button{width:auto;font-size:13px;color:var(--muted)}
 #navSheet .filters button[aria-pressed=true]{background:var(--blasto-surface-on);color:var(--ink)}
@@ -296,6 +301,7 @@ ${navSheet(t)}
 <button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}">${glyph("menu")}</button>
 <h1 class="topbar-title"><button type="button" id="botSwitch" aria-controls="navSheet"><span class="t" id="topTitle">Blasto Bots</span>${glyph("down")}</button></h1>
 <button type="button" class="icon-btn" id="newChatTop" aria-label="${t("newChat")}" title="${t("newChat")}">${glyph("compose")}</button>
+<button type="button" class="icon-btn" id="chatMenuBtn" hidden aria-haspopup="menu" aria-expanded="false" aria-label="${t("chatActions")}" title="${t("chatActions")}">${glyph("more")}</button>
 ${switcherHeader(lang, urls, hostname)}
 <nav class="blasto-topbar-nav" data-hidden-feature="header"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button type="button" class="icon-btn" id="settingsGear" aria-label="${t("settings")}" title="${t("settings")}">${glyph("settings")}</button></div></nav>
 <button id="logout" data-hidden-feature="header">${t("logout")}</button></header>
@@ -409,7 +415,7 @@ const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 // Technical detail stays reachable, but closed until someone asks for it.
 const tech=(text,feature)=>text?'<details class="tech"'+(feature?' data-hidden-feature="'+feature+'"':'')+'><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
-let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom='',recents=[]
+let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom='',recents=[],showArchived=false,chatMenuId=''
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
 let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
@@ -643,7 +649,8 @@ async function load(id=current?.id){
   badges(state.unread)
   $('model').innerHTML=options(modelOptions(),$('model').value||'auto',shortInfo)
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto',shortInfo)
-  select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
+  const first=state.bots.find(b=>!b.archived)?.id||state.rooms.find(r=>!r.archived)?.id
+  select(id||(!state.onboarding.complete?'setup':first))
 }
 // Only an opaque sign-in ID may be known, so show a name only when it reads like one.
 function identifyAccount(){
@@ -669,12 +676,68 @@ function recentChats(shown){
   const place=x=>recents.includes(x.id)?recents.indexOf(x.id):recents.length
   return shown.filter(x=>x.members||recents.includes(x.id)).sort((a,b)=>place(a)-place(b))
 }
+function chatMenuButton(x){
+  return '<button type="button" data-chat-menu="'+x.id+'" aria-haspopup="menu" aria-expanded="false" aria-label="'+esc(t('chatActionsFor',{name:x.name}))+'" title="'+esc(t('chatActions'))+'">${glyph("more")}</button>'
+}
 function recentItem(x){
-  return '<div class="item recent"><button data-open="'+x.id+'"><span class="t">'+esc(x.name)+'</span>'+(x.members?pill(x.id):'')+'</button></div>'
+  return '<div class="item recent"><button data-open="'+x.id+'"><span class="t">'+esc(x.name)+'</span>'+(x.members?pill(x.id):'')+'</button>'+chatMenuButton(x)+'</div>'
 }
 function chatItem(x){
   return '<div class="item"><button data-open="'+x.id+'" title="'+esc(x.name)+'">'+icons(x)+'<span class="t">'+esc(x.name)+(x.members?'':' '+badge(x))+'<small data-hidden-feature="roles">'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
-    '<button data-pin="'+x.id+'" data-hidden-feature="pins" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
+    '<button data-pin="'+x.id+'" data-hidden-feature="pins" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button>'+chatMenuButton(x)+'</div>'
+}
+function closeChatMenu(){
+  $('chatMenu')?.remove()
+  document.querySelectorAll('[data-chat-menu],[id=chatMenuBtn]').forEach(b=>b.setAttribute('aria-expanded','false'))
+  chatMenuId=''
+}
+function nextActiveChat(skip){
+  return [...state.bots,...state.rooms].find(x=>!x.archived&&x.id!==skip)?.id||''
+}
+function markConversationActive(id){
+  const x=[...state.bots,...state.rooms].find(item=>item.id===id)
+  if(!x?.archived)return
+  x.archived=false
+  x.archived_at=null
+  if(current?.id===id){current.archived=false;current.archived_at=null}
+  drawNavList()
+}
+async function changeConversation(id,action){
+  const path=action==='delete'?'conversations/'+id:'conversations/'+id+'/'+action
+  await api(path,action==='delete'?'DELETE':'POST',action==='delete'?undefined:{})
+  recents=recents.filter(x=>x!==id||action==='unarchive')
+  try{localStorage.setItem(recentsKey(),JSON.stringify(recents))}catch{}
+  const stay=current?.id===id&&action==='unarchive'
+  const next=stay?id:current?.id===id?nextActiveChat(id):current?.id
+  await load(next||undefined)
+  if(!next)newChat()
+}
+function openChatMenu(button,id){
+  const x=[...state.bots,...state.rooms].find(item=>item.id===id)
+  if(!x)return
+  const open=chatMenuId===id
+  closeChatMenu()
+  if(open)return
+  chatMenuId=id
+  button.setAttribute('aria-expanded','true')
+  const menu=document.createElement('div')
+  menu.id='chatMenu'
+  menu.className='chat-menu'
+  menu.setAttribute('role','menu')
+  const archive=x.archived?'unarchive':'archive'
+  menu.innerHTML='<button type="button" role="menuitem" data-chat-action="'+archive+'">'+t(archive)+'</button>'+
+    '<button type="button" role="menuitem" data-chat-action="delete">'+t('delete')+'</button>'
+  document.body.append(menu)
+  const box=button.getBoundingClientRect()
+  menu.style.top=Math.min(box.bottom+4,innerHeight-menu.offsetHeight-8)+'px'
+  menu.style.left=Math.min(box.left,innerWidth-menu.offsetWidth-8)+'px'
+  menu.querySelector('[data-chat-action=archive], [data-chat-action=unarchive]')?.focus()
+  menu.querySelectorAll('[data-chat-action]').forEach(item=>onAction(item,item.dataset.chatAction==='delete'?'delete':item.dataset.chatAction,async()=>{
+    const action=item.dataset.chatAction
+    if(action==='delete'&&!confirm(t('confirmDeleteConversation'))){closeChatMenu();return CANCELLED}
+    closeChatMenu()
+    await changeConversation(id,action)
+  },{toast:()=>t(item.dataset.chatAction==='delete'?'deleted':item.dataset.chatAction==='unarchive'?'restored':'archivedDone')}))
 }
 function matchesNav(x){
   const q=navQuery.trim().toLowerCase()
@@ -687,14 +750,17 @@ function matchesNav(x){
 }
 function drawNavList(){
   const all=[...state.bots,...state.rooms]
-  const shown=all.filter(matchesNav)
+  const pool=all.filter(x=>showArchived?!!x.archived:!x.archived)
+  const shown=pool.filter(matchesNav)
   const group=(title,rows,item=chatItem)=>rows.length?'<p class="nav-group">'+t(title)+'</p>'+rows.map(item).join(''):''
   const bots=x=>!x.members,rest=shown.filter(x=>!x.pinned)
-  $('navList').innerHTML=(legacyUi?group('pinned',shown.filter(x=>x.pinned))+group('bots',rest.filter(bots))+group('rooms',rest.filter(x=>x.members)):
-    group('bots',shown.filter(bots))+group('recents',recentChats(shown),recentItem))+(shown.length?'':'<p>'+t('noMatches')+'</p>')
+  $('navList').innerHTML=(showArchived?group('archived',shown):
+    legacyUi?group('pinned',shown.filter(x=>x.pinned))+group('bots',rest.filter(bots))+group('rooms',rest.filter(x=>x.members)):
+    group('bots',shown.filter(bots))+group('recents',recentChats(shown),recentItem))+(shown.length?'':'<p>'+t(showArchived?'noArchived':'noMatches')+'</p>')
   navItems()
   markNav(navButton(current?.id))
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
+  $('nav').querySelectorAll('[data-chat-menu]').forEach(b=>b.onclick=e=>{e.stopPropagation();openChatMenu(b,b.dataset.chatMenu)})
   $('nav').querySelectorAll('[data-pin]').forEach(b=>onAction(b,'save',async()=>{
     if(!leaveForms())return CANCELLED
     const x=all.find(x=>x.id===b.dataset.pin)
@@ -797,6 +863,7 @@ function sidebar(){
     '<div class="filters" data-hidden-feature="filters" role="group" aria-label="'+esc(t('chatFilters'))+'">'+
     [['all','filterAll'],['bots','bots'],['rooms','rooms'],['unread','filterUnread'],['pinned','filterPinned']].map(([id,key])=>
       '<button type="button" data-filter="'+id+'" aria-pressed="'+(navFilter===id)+'">'+t(key)+'</button>').join('')+'</div>'+
+    '<button type="button" id="archivedToggle" aria-pressed="'+showArchived+'">'+t(showArchived?'activeChats':'archived')+'</button>'+
     '<div id="navList"></div>'
   drawSettingsNav()
   bindSwitcher()
@@ -804,10 +871,14 @@ function sidebar(){
   $('navSearch').oninput=e=>{navQuery=e.target.value;drawNavList()}
   $('nav').querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{navFilter=b.dataset.filter;sidebar()})
   $('newChat').onclick=newChat
+  $('archivedToggle').onclick=()=>{showArchived=!showArchived;sidebar()}
   if(inSettings)showSettingsChrome(true)
 }
 $('settings').onclick=$('settingsGear').onclick=()=>openSettings()
 $('newChatTop').onclick=newChat
+$('chatMenuBtn').onclick=e=>{e.stopPropagation();if(current)openChatMenu($('chatMenuBtn'),current.id)}
+document.addEventListener('click',e=>{if(!e.target.closest('#chatMenu,[data-chat-menu],#chatMenuBtn'))closeChatMenu()})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeChatMenu()})
 // A chat belongs to a bot or a group, so a new one starts by choosing who to talk to.
 function newChat(){
   if(!leaveForms())return
@@ -864,6 +935,8 @@ function select(id){
   $('log').textContent=''
   $('thinking').hidden=true
   pageTitle(current?.name||t('build'))
+  if($('chatMenuBtn'))$('chatMenuBtn').hidden=!current||id==='setup'
+  closeChatMenu()
   $('vibe').hidden=true
   $('setupChat').hidden=true
   $('reply').value=''
@@ -1263,7 +1336,7 @@ async function poll(v){
     questionForms($('log'),messages,async answer=>{
       if($('send').disabled)throw Error(t('threadBusy'))
       await api(thread(),'POST',{answer,...turn()})
-      if(v===version){clearTimeout(timer);poll(v)}
+      if(v===version){markConversationActive(current.id);clearTimeout(timer);poll(v)}
     })
     // A new reply count alone should not move the reader.
     if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
@@ -1298,6 +1371,7 @@ $('composer').onsubmit=e=>{
       }
       await api(path,'POST',body)
       if(v===version){
+        if(!shared)markConversationActive(current.id)
         if($('draft').value===draft)$('draft').value=''
         pending=pending.filter(x=>!files.includes(x))
         drawFiles()

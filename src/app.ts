@@ -1,4 +1,4 @@
-import { BlastoRuntimeError, blastoFailure, invoke } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, decide, invoke } from "./blasto-runtime.ts"
 import { actionContext, discover, invokeConnector, previewJob, redactJob, safetyFailure, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import { chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleRoute, schedules, type SchedulePoll } from "./schedules.ts"
@@ -53,6 +53,7 @@ const capabilities = {
   help_assistant: true,
   attachments: true,
   context_budget: true,
+  conversation_archive: true,
   ...contract.capabilities,
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
@@ -384,7 +385,7 @@ class Workspace {
     const active = withDefaults(bot, settings)
     const { provider, speed_mode } = active.routing
     const active_model = { ...botModel(active), ...(provider && provider !== "auto" && { provider }), ...(speed_mode && { speed_mode }) }
-    return { ...bot, icon: bot.icon ?? withBubble(this.icon(bot)), active_model }
+    return { ...bot, icon: bot.icon ?? withBubble(this.icon(bot)), active_model, ...this.archiveFields(bot.id) }
   }
 
   messages(thread: string, limit?: number, parent?: string) {
@@ -401,6 +402,60 @@ class Workspace {
   // Keyed by thread, or thread/parent for replies.
   unreadCounts() {
     return this.db.get<Record<string, number>>("unread") ?? {}
+  }
+
+  archiveFields(id: string) {
+    const saved = this.db.get<{ archived?: boolean, archived_at?: string, created_at?: string }>("archive/" + id)
+    return saved?.archived
+      ? { archived: true as const, archived_at: saved.archived_at ?? saved.created_at ?? null }
+      : { archived: false as const, archived_at: null }
+  }
+
+  conversationKind(id: string, bots: Bot[], rooms: Room[]) {
+    if (bots.some(b => b.id === id)) return "bot" as const
+    if (rooms.some(r => r.id === id)) return "room" as const
+  }
+
+  conversationAccess(id: string, bots: Bot[], rooms: Room[], user: string) {
+    const kind = this.conversationKind(id, bots, rooms)
+    const bot = bots.find(b => b.id === id)
+    return decide("conversation-access", {
+      found: !!kind,
+      kind: kind ?? "",
+      owner_user_id: bot?.owner_user_id ?? "",
+      user,
+    })
+  }
+
+  conversationView(id: string, name: string, kind: "bot" | "room") {
+    const { archived, archived_at } = this.archiveFields(id)
+    return { id, name, kind, archived, archived_at }
+  }
+
+  listConversations(bots: Bot[], rooms: Room[], view: string) {
+    const rows = [
+      ...bots.map(b => this.conversationView(b.id, b.name, "bot")),
+      ...rooms.map(r => this.conversationView(r.id, r.name, "room")),
+    ]
+    return rows.filter(row => decide("conversation-include", { archived: row.archived, view }) === "yes")
+  }
+
+  setArchived(id: string, archived: boolean) {
+    const now = new Date().toISOString()
+    const previous = this.db.get<{ created_at?: string }>("archive/" + id)
+    if (archived) this.db.put("archive/" + id, { archived: true, archived_at: now, created_at: previous?.created_at ?? now })
+    else this.db.delete("archive/" + id)
+  }
+
+  wipeConversation(id: string) {
+    this.db.delete("vibe/link/" + id)
+    for (const prefix of ["msg/", "reply/"])
+      for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
+    this.db.delete("replies/" + id)
+    this.db.delete(usageKey(id))
+    for (const [key] of this.db.list({ prefix: usageKey(id) + "/" })) this.db.delete(key)
+    this.db.delete("archive/" + id)
+    this.clearUnread((k) => k === id || k.startsWith(id + "/"))
   }
 
   unread() {
@@ -960,7 +1015,7 @@ class Workspace {
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
-        /^\/api\/(ai|storage|vibe|state|settings|license|bots|rooms|threads|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(ai|storage|vibe|state|settings|license|bots|rooms|threads|conversations|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
       if (family === "attachments") return await this.attachments(req, url) ?? missing()
@@ -975,7 +1030,7 @@ class Workspace {
       const readBody = async () => {
         const raw = await req.text()
         const emptyTest = route === "storage" && id === "test" && method === "POST"
-        if (!raw && (sub === "read" || emptyTest)) return {}
+        if (!raw && (sub === "read" || sub === "archive" || sub === "unarchive" || emptyTest)) return {}
         return JSON.parse(raw)
       }
       const d: Record<string, any> | null =
@@ -1118,7 +1173,7 @@ class Workspace {
             onboarding: view(onboarding, lang),
             walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b), s))),
-            rooms: pinnedFirst(rooms),
+            rooms: pinnedFirst(rooms).map((r) => ({ ...r, ...this.archiveFields(r.id) })),
             ...catalog,
             voice_models: voiceCatalog(s.voice_model),
             unread: this.unread(),
@@ -1141,6 +1196,17 @@ class Workspace {
         }
         // A light poll for badges, since the full state carries every icon.
         if (route === "state" && id === "unread" && !sub) return json(this.unread())
+        if (route === "conversations" && !sub) {
+          const view = decide("conversation-view", [searchParams.get("archived") ?? ""])
+          check(view, "Invalid archived filter")
+          if (!id) return json({ conversations: this.listConversations(bots, rooms, view) })
+          const access = this.conversationAccess(id, bots, rooms, user)
+          if (access === "missing") return missing()
+          if (access !== "allow") return json({ ok: false, api_version: API_VERSION, error: t("forbidden") }, { status: 403 })
+          const kind = this.conversationKind(id, bots, rooms)!
+          const name = (kind === "bot" ? bot : room)!.name
+          return json({ conversation: this.conversationView(id, name, kind) })
+        }
         if ((route === "core" || route === "foreman") && id === "test" && !sub) {
           try {
             await callCore(s, "/api/state")
@@ -1361,6 +1427,7 @@ class Workspace {
               const msg = this.add(id, text, "user", "You", 0, undefined, { parent_id: parent?.id })
               const confirmation = t("scheduleCreated", { name: schedule.name, when: describeTrigger(schedule.trigger, lang) })
               this.add(id, confirmation, "system", "System", 0, undefined, { parent_id: parent?.id, schedule_id: schedule.id })
+              if (this.archiveFields(id).archived) this.setArchived(id, false)
               return json(msg)
             }
           } catch (e) {
@@ -1399,6 +1466,7 @@ class Workspace {
         this.db.put("team", team)
         const warning = await vibe.record(msg)
         if (warning) this.add(id, warning, "system", "System", 0, undefined, { parent_id: parent?.id })
+        if (this.archiveFields(id).archived) this.setArchived(id, false)
         if (s.core_url) await this.schedule(work.due)
         try {
           const context_usage = await this.usage(targets, bots, id, history, options)
@@ -1408,6 +1476,23 @@ class Workspace {
           // The turn is already queued, so a usage report must never turn it into an error.
           return json(msg)
         }
+      }
+
+      const conversationAction = decide("conversation-route", [method, route, id ?? "", sub ?? ""])
+      if (conversationAction === "archive" || conversationAction === "unarchive" || conversationAction === "delete") {
+        if (fileId) return missing()
+        const access = this.conversationAccess(id, bots, rooms, user)
+        if (access === "missing") return missing()
+        if (access !== "allow") return json({ ok: false, api_version: API_VERSION, error: t("forbidden") }, { status: 403 })
+        const kind = this.conversationKind(id, bots, rooms)!
+        const name = (kind === "bot" ? bot : room)!.name
+        if (conversationAction === "delete") {
+          check(!this.db.get(workKey(id)) && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length, en.waitThread)
+          this.wipeConversation(id)
+          return json({ ok: true, deleted: true, id })
+        }
+        this.setArchived(id, conversationAction === "archive")
+        return json({ ok: true, conversation: this.conversationView(id, name, kind) })
       }
 
       if (method === "PATCH") {
@@ -1523,14 +1608,8 @@ class Workspace {
         en.waitThread,
       )
       if (bot) syncParticipant(this.shared, this.context, bot, true)
-      this.db.delete("vibe/link/" + id)
-      for (const prefix of ["msg/", "reply/"])
-        for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
-      this.db.delete("replies/" + id)
+      this.wipeConversation(id)
       this.db.delete("icon/" + id)
-      this.db.delete(usageKey(id))
-      for (const [key] of this.db.list({ prefix: usageKey(id) + "/" })) this.db.delete(key)
-      this.clearUnread((k) => k === id || k.startsWith(id + "/"))
       return save({ ok: true })
     } catch (e) {
       const failure = trustFailure(e)

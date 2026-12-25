@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 22,
+  "revision": 23,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -1355,6 +1355,7 @@
         "remote_webauthn_bridge",
         "worker_telemetry",
         "vcs_github",
+        "github_repos",
         "vcs_bitbucket",
         "vcs_origin",
         "vibe_bridge",
@@ -1734,7 +1735,44 @@
         {"method": "GET", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Returns email notification preferences."},
         {"method": "PUT", "path": "/api/notifications/email/preferences", "auth": "bearer_or_session", "notes": "Implemented. Saves email notification preferences."},
         {"method": "POST", "path": "/api/auth/verify-email/confirm", "auth": "bearer_or_session", "notes": "Implemented. Confirms an email verification code. When Turnstile is enforced, unauthenticated browser requests require cf-turnstile-response for action verify-email. Bearer and session callers stay unchanged."},
-        {"method": "PUT", "path": "/api/security/owner", "auth": "bearer_or_session", "notes": "Implemented. Updates the owner security settings."}
+        {"method": "PUT", "path": "/api/security/owner", "auth": "bearer_or_session", "notes": "Implemented. Updates the owner security settings."},
+        {
+          "method": "GET",
+          "path": "/api/vcs/github/repos",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "project": { "type": "string", "required": false },
+            "account_id": { "type": "string", "required": false }
+          },
+          "notes": "Implemented. Proxies Core GET /api/github/repos and returns the Core JSON body. GET /api/github/repos is an alias. Core 401 or 403 returns 502 with code github_unavailable so the client can keep the manual repository field."
+        },
+        {
+          "method": "POST",
+          "path": "/api/vcs/github/repos",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "name": { "type": "string", "required": true },
+            "org": { "type": "string", "required": false },
+            "description": { "type": "string", "required": false },
+            "private": { "type": "boolean", "required": false, "description": "Defaults to true." },
+            "auto_init": { "type": "boolean", "required": false, "description": "Defaults to true." },
+            "project": { "type": "string", "required": false },
+            "account_id": { "type": "string", "required": false }
+          },
+          "notes": "Implemented. Proxies Core POST /api/github/repos. Omitted private and auto_init default to true. Success is 201 with repo, full_name, private and html_url. POST /api/github/repos is an alias. Core 401 or 403 returns 502 with code github_unavailable."
+        },
+        {
+          "method": "GET",
+          "path": "/api/github/repos",
+          "auth": "bearer_or_session",
+          "notes": "Implemented alias of GET /api/vcs/github/repos."
+        },
+        {
+          "method": "POST",
+          "path": "/api/github/repos",
+          "auth": "bearer_or_session",
+          "notes": "Implemented alias of POST /api/vcs/github/repos."
+        }
       ]
     },
     {
@@ -2901,9 +2939,13 @@
             "task_id",
             "status"
           ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/github/repos"
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",

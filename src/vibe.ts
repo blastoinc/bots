@@ -5,6 +5,7 @@ interface ProjectInput {
   name: string
   description?: string
   parent_id?: string
+  repo?: string
 }
 interface Project extends ProjectInput {
   id: string

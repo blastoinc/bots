@@ -31,7 +31,7 @@ function setup(t, config = env) {
     assert.equal(response.status, status, JSON.stringify(value))
     return value
   }
-  return { api, calls, db }
+  return { api, calls, db, app }
 }
 
 test("repository URL detection, explicit provider and unsafe input", () => {
@@ -152,6 +152,46 @@ test("server configuration controls credentials and Origin destination", async t
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, "https://gateway.example/repos/a/b/pulls")
   assert.doesNotMatch(error.error, /secret/)
+})
+
+test("GitHub repository list and create proxy Core", async t => {
+  const { api, calls, db, app } = setup(t, { CORE_URL: "https://core.test", CORE_API_TOKEN: "core-secret" })
+  const listed = [{ full_name: "blastoinc/bots", private: true, html_url: "https://github.com/blastoinc/bots" }]
+  assert.deepEqual(await api("vcs/github/repos", undefined, listed), listed)
+  assert.match(String(calls.at(-1).url), /^https:\/\/core\.test\/api\/github\/repos/)
+  assert.equal(calls.at(-1).method, "GET")
+  assert.equal(calls.at(-1).token, "Bearer core-secret")
+  assert.deepEqual(await api("github/repos?account_id=acct", undefined, listed), listed)
+  assert.match(String(calls.at(-1).url), /account_id=acct/)
+  const created = {
+    repo: { full_name: "blastoinc/new", name: "new", owner: "blastoinc", private: true,
+      html_url: "https://github.com/blastoinc/new", default_branch: "main" },
+    full_name: "blastoinc/new", private: true, html_url: "https://github.com/blastoinc/new",
+  }
+  let reply = created
+  const original = globalThis.fetch
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, method: init.method, token: init.headers.Authorization,
+      body: init.body && JSON.parse(init.body), redirect: init.redirect })
+    return Response.json(reply, { status: 201 })
+  })
+  const response = await app.fetch(new Request("https://local/api/vcs/github/repos", {
+    method: "POST", body: JSON.stringify({ name: "new", org: "blastoinc" }),
+  }))
+  const value = await response.json()
+  assert.equal(response.status, 201, JSON.stringify(value))
+  assert.deepEqual(value, created)
+  assert.equal(calls.at(-1).method, "POST")
+  assert.deepEqual(calls.at(-1).body, { name: "new", private: true, auto_init: true, org: "blastoinc" })
+  await api("github/repos", { name: "bad name" }, null, 400)
+  await api("github/repos", { name: "app..v2" }, null, 400)
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "no" }, { status: 401 }))
+  const denied = await app.fetch(new Request("https://local/api/vcs/github/repos"))
+  const deniedBody = await denied.json()
+  assert.equal(denied.status, 502)
+  assert.equal(deniedBody.code, "github_unavailable")
+  assert.equal(deniedBody.error, "Connect Blasto Core and GitHub to list repositories.")
+  assert.equal((await gate(new Request("https://local/api/github/repos"), db)).status, 401)
 })
 
 test("hosted Origin never substitutes another merge method or dispatches unsupported workflows", async t => {

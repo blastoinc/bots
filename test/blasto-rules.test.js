@@ -202,6 +202,7 @@ const rules = {
     [{ method: "POST", mode: "queue", found: true }, "invalid"], [{ method: "POST", mode: "", found: true }, "invalid"],
     [{ method: "GET", mode: "", found: true }, "missing"], [{ method: "PUT", mode: "steer", found: true }, "missing"]],
   "stopped-reply": [[{ received: true }, "partial"], [{ received: false }, "note"]],
+  "work-busy": [[{ late: false }, "yes"], [{ late: true }, "no"]],
   "job-check": [
     [poll, { action: "wait", late: false, note: "", seen: "running", failures: 0, delay: 2000 }],
     ...["waiting", "queued"].map(status => [{ ...poll, status }, { action: "wait", seen: status }]),

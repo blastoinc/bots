@@ -391,7 +391,7 @@ class Workspace {
 
   // A reply past its deadline does not hold up settings, edits or removals.
   private busy(works = this.works()) {
-    return works.some(([, work]) => !work.turns[0]?.late)
+    return works.some(([, work]) => decide("work-busy", { late: !!work.turns[0]?.late }) === "yes")
   }
 
   private threadWorks(id: string) {

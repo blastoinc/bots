@@ -55,3 +55,9 @@ export function jobCheck(raw: string): string {
         "delay", JSON.stringify(delay)
     ]);
 }
+
+// A reply past its deadline does not hold up settings, edits or removals.
+export function workBusy(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "late") ? "no" : "yes";
+}

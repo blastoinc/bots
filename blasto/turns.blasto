@@ -125,10 +125,39 @@ export function coreRoute(raw: string): string {
 
 // A turn is a user message and everything until the next one. When Core Safety refuses any part of a turn,
 // later prompts leave the whole turn out. The turn still running keeps its messages for the other bots.
+// Input lists describe each message in order: sender is its sender_type, blocked is "yes" when the
+// notice is marked safety_blocked, legacy is "yes" when an older notice has only the refusal text,
+// and scheduled is "yes" for a scheduled message. The result lists the indexes to keep.
 export function promptHistory(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    if (flag(input, "refusal")) return "no";
-    return yesNo(!flag(input, "refused") || flag(input, "current") || flag(input, "scheduled"));
+    const count = listSize(input, "sender");
+    const turns: u32[] = [];
+    const refused: u32[] = [];
+    let turn: u32 = 0;
+    let i: u32 = 0;
+    while (i < count) {
+        if (itemAt(input, "sender", i) === "user") turn = turn + 1;
+        turns.push(turn);
+        const notice = itemAt(input, "sender", i) === "system"
+            && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
+        if (notice) refused.push(turn);
+        i = i + 1;
+    }
+    const answering = flag(input, "answering");
+    const kept: string[] = [];
+    i = 0;
+    while (i < count) {
+        const notice = itemAt(input, "sender", i) === "system"
+            && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
+        const hidden = refused.includes(turns[i]) && !(answering && turns[i] === turn) && itemAt(input, "scheduled", i) !== "yes";
+        if (!notice && !hidden) kept.push(indexText(i));
+        i = i + 1;
+    }
+    return kept.join(",");
+}
+
+export function indexText(i: u32): string {
+    return JSON.stringify(i);
 }
 
 export function handoffRule(raw: string): string {

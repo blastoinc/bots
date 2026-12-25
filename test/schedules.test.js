@@ -206,7 +206,7 @@ test("chat schedules keep the picked model's provider and leave messages with fi
   assert.equal(calls.filter(c => c.path === base && c.method === "POST").length, 1)
 })
 
-test("schedule requests and job reads name only the provider and model that the task states", async t => {
+test("schedule requests name only the provider and model that the task states, and job reads name none", async t => {
   const { api, calls, fire, poll } = setup(t)
   const names = () => calls.map(c => [c.headers["X-Blasto-Provider"], c.headers["X-Blasto-Model"]])
   await api(route, "POST", input, 201)
@@ -219,10 +219,22 @@ test("schedule requests and job reads name only the provider and model that the 
   await api("schedules/s1/run", "POST")
   fire()
   await poll()
-  const named = calls.filter(c => c.path.startsWith("/api/jobs/") || c.method === "PATCH" || c.path.endsWith("/run"))
-  assert.ok(named.length >= 4)
+  const named = calls.filter(c => c.method === "PATCH" || c.path.endsWith("/run"))
+  assert.ok(named.length >= 2)
   for (const { headers } of named)
     assert.deepEqual([headers["X-Blasto-Provider"], headers["X-Blasto-Model"]], ["claude", "claude-opus-5-6"])
+  // A run does not record its route, so polling its job names nothing even when the task now states names.
+  const reads = calls.filter(c => c.path.startsWith("/api/jobs/"))
+  assert.ok(reads.length >= 1)
+  for (const { headers } of reads)
+    assert.deepEqual([headers["X-Blasto-Provider"], headers["X-Blasto-Model"]], [undefined, undefined])
+
+  // Editing the schedule after a run was submitted never labels that older job with the new selection.
+  calls.length = 0
+  await api("schedules/s1", "PATCH", { task: { provider: "ollama", model: "qwen3" } })
+  await poll()
+  for (const { headers } of calls.filter(c => c.path.startsWith("/api/jobs/")))
+    assert.deepEqual([headers["X-Blasto-Provider"], headers["X-Blasto-Model"]], [undefined, undefined])
 })
 
 test("daily and explicit commands use the local zone and preserve reply threads", async t => {

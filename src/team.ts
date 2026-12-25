@@ -183,14 +183,13 @@ function resolveTurn(routing: ReturnType<typeof routeTurn>, voice = "", live?: C
 
 /** Leaves out every turn that Core Safety refused. Set answering while the last turn is still running. */
 export function promptHistory(messages: Message[], answering = false) {
-  // Notices saved before safety_blocked existed only have their text.
-  const refusal = (m: Message) => m.sender_type === "system" && (!!m.safety_blocked || m.text === en.trust_safety_blocked)
-  let last = 0
-  const turns = messages.map(m => m.sender_type === "user" ? ++last : last)
-  const refused = new Set(turns.filter((_, i) => refusal(messages[i])))
-  return messages.filter((m, i) => recall("prompt-history", {
-    refusal: refusal(m), refused: refused.has(turns[i]), current: answering && turns[i] === last, scheduled: !!m.schedule_id,
-  }) === "yes")
+  // blasto/turns.blasto decides turns, refusals and what stays. Older notices only have their text.
+  const yes = (value: unknown) => value ? "yes" : "no"
+  const kept = decide("prompt-history", {
+    answering, sender: messages.map(m => m.sender_type), blocked: messages.map(m => yes(m.safety_blocked)),
+    legacy: messages.map(m => yes(m.text === en.trust_safety_blocked)), scheduled: messages.map(m => yes(m.schedule_id)),
+  })
+  return kept === "" ? [] : kept.split(",").map(i => messages[Number(i)])
 }
 
 const byteLength = (text: string) => new TextEncoder().encode(text).length

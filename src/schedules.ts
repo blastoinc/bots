@@ -219,7 +219,9 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
   for (const run of page) {
     if (delivered.has(run.run_id)) continue
     try {
-      const job = await client.job(run.job_id!, schedule.task)
+      // The schedule may have been edited since this run, and the run does not record its own route,
+      // so the read names no provider or model and Core Safety screens it in full.
+      const job = await client.job(run.job_id!, {})
       const source = job.source_context
       const delivery = decide("schedule-job", {
         same_schedule: job.schedule_id === scheduleId, same_run: job.schedule_run_id === run.run_id,

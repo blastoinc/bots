@@ -29,12 +29,19 @@ function missing(): never {
   throw new ApiError(404, "not_found", en.scheduleMissing)
 }
 
+function failure(e: unknown) {
+  const source = e instanceof ApiError ? "api" : e instanceof CoreError ? "core" : e instanceof SyntaxError ? "syntax" : ""
+  return rule<{ status: number; key: Key }>("schedule-failure",
+    { source, status: e instanceof ApiError || e instanceof CoreError ? e.status : 0 })
+}
+
+// The same failure as a chat message, for a schedule that waited its turn.
+export const scheduleProblem = (e: unknown) => safetyFailure(e) ?? new Error(en[failure(e).key])
+
 export function scheduleError(e: unknown, lang: Language, token: string) {
   const safety = safetyFailure(e)
   if (safety) return trustResponse(safety, lang, token)
-  const source = e instanceof ApiError ? "api" : e instanceof CoreError ? "core" : e instanceof SyntaxError ? "syntax" : ""
-  const { status, key } = rule<{ status: number; key: Key }>("schedule-failure",
-    { source, status: e instanceof ApiError || e instanceof CoreError ? e.status : 0 })
+  const { status, key } = failure(e)
   return Response.json({ ok: false, api_version: "v1", code: key, error: translator(lang)(key) },
     { status, headers: { "Cache-Control": "no-store" } })
 }
@@ -91,14 +98,18 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
     if (value.source.conversation_id && !valid(value.source.conversation_id, bot)) invalid()
     return value
   }
-  async function create(botId: string, data: Raw, surface?: string) {
+  // markDispatch runs right before Core gets the request. Returns nothing when the turn was stopped before Core answered.
+  async function create(botId: string, data: Raw, surface?: string, markDispatch?: () => void, active = () => true) {
     const bot = mine(botId) ?? missing()
     const value = body(data, bot)
     const client = await scheduleClient(settings, context.user, surface)
+    markDispatch?.()
     const { schedule } = await client.create(value)
     if (!matches(schedule, botId)) missing()
     await track(schedule)
-    return schedule
+    if (active()) return schedule
+    await client.remove(schedule.id)
+    await track(schedule, true)
   }
   async function route(req: Request, lang: Language, [, botId, id, action]: RegExpMatchArray) {
     const method = req.method

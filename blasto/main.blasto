@@ -23,6 +23,7 @@ import { entryMerge, entryOk, entryRefused, learnCategories } from "./memory.bla
 import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
+import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
 
 function dispatch(op: string, input: string): string {
     if (op === "request") return requestRoute(input);
@@ -135,6 +136,12 @@ function dispatch(op: string, input: string): string {
     if (op === "conversation-access") return conversationAccess(input);
     if (op === "conversation-include") return conversationInclude(input);
     if (op === "conversation-record") return conversationRecord(input);
+    if (op === "send-mode") return sendMode(input);
+    if (op === "send-action") return sendAction(input);
+    if (op === "schedule-send") return scheduleSend(input);
+    if (op === "queue-action") return queueAction(input);
+    if (op === "stopped-reply") return stoppedReply(input);
+    if (op === "next-step") return nextStep(input);
     return "!unknown";
 }
 
@@ -178,6 +185,19 @@ test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"bot\"
 test(conversationAccess("{\"flags\":{\"found\":true},\"texts\":{\"kind\":\"room\",\"owner_user_id\":\"\",\"user\":\"ada\"},\"numbers\":{},\"lists\":{}}") === "allow");
 test(conversationInclude("{\"flags\":{\"archived\":true},\"texts\":{\"view\":\"active\"},\"numbers\":{},\"lists\":{}}") === "no");
 test(conversationInclude("{\"flags\":{\"archived\":true},\"texts\":{\"view\":\"archived\"},\"numbers\":{},\"lists\":{}}") === "yes");
+
+test(dispatch("send-mode", "[\"\",\"\"]") === "queue");
+test(dispatch("send-mode", "[\"\",\"steer\"]") === "steer");
+test(dispatch("send-mode", "[\"queue\",\"steer\"]") === "queue");
+test(dispatch("send-mode", "[\"later\",\"steer\"]") === "");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "busy");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"steer\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "steer");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":19},\"lists\":{}}") === "queue");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "full");
+test(dispatch("schedule-send", "{\"flags\":{},\"texts\":{\"action\":\"send\"},\"numbers\":{},\"lists\":{}}") === "create");
+test(dispatch("schedule-send", "{\"flags\":{},\"texts\":{\"action\":\"queue\"},\"numbers\":{},\"lists\":{}}") === "turn");
+test(dispatch("next-step", "{\"flags\":{},\"texts\":{},\"numbers\":{\"turns\":1,\"queued\":2},\"lists\":{}}") === "turn");
+test(dispatch("next-step", "{\"flags\":{},\"texts\":{},\"numbers\":{\"turns\":0,\"queued\":2},\"lists\":{}}") === "queued");
 
 test(replyBudget(1) === 0);
 test(replyBudget(8191) === 4095);

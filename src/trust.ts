@@ -255,7 +255,10 @@ export async function submitJob(s: Settings, bot_id: string, body: Raw, markDisp
     if (status === "pending") return { pending }
     if (status !== "approved") throw new TrustError(409, "approval_invalid")
   }
-  if (!features) return { result: await callCore(s, s.core_submit_path, body) }
+  if (!features) {
+    markDispatch()
+    return { result: await callCore(s, s.core_submit_path, body) }
+  }
   const task = { ...context, bot_id, task_id: pending?.task_id ?? crypto.randomUUID() }
   const send = (lease_token?: string) => {
     markDispatch()

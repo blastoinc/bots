@@ -114,6 +114,7 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 - **Model** defaults to `auto`. Choose a default in Settings or pin a model or provider in the bot inspector. Bot choices take priority over your default. A composer override applies to that message, including handoffs. Replies show the model reported by Blasto Core when available, its family and speed.
 - **Speed mode** can be Standard, Fast or Speed. A message overrides the bot preference, followed by your workspace preference and then Core's default. Changing only the speed leaves automatic routing in place.
 - **Voice mode** uses the browser for speech recognition and playback, and sends the transcript to Blasto Core with the chosen `voice_model`. No audio is streamed to that model. Browsers without speech recognition fall back to typing.
+- **Queue or Steer** a message while a bot is replying. Queue sends it when the reply ends, in the order you wrote it. Steer stops the reply and sends it now. Text the bot already wrote stays in the chat, marked Stopped. Choose the default in Settings, or use the second button for one message. You can remove a queued message or steer with it. A `/schedule` message follows the same choice, and its schedule is created when the message is sent.
 - **Reply in thread** opens a side conversation. Bots see only the parent message and its replies.
 - **Pin** bots and groups to keep them at the top of the sidebar.
 - **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
@@ -152,7 +153,16 @@ Each turn sends the bot's instructions, relevant memories and file sections, tea
 
 `GET /api/state` and `GET /api/ai/models` list configured models and providers, including their online status. Bots caches Core's catalog for 30 seconds per workspace connection and falls back to `/api/config` for older Core versions. `models` keeps one entry per name with Automatic first. `core_models` keeps each provider's entry. Offline entries remain visible. Bots uses built-in suggestions when no catalog is available. Known older chat IDs migrate on read and persist on the next write. History, custom IDs and voice models stay intact. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
 
-Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time.
+Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time. A message sent during an exchange needs a `send_mode`:
+
+| Bots API | Request |
+| --- | --- |
+| POST `/api/threads/:id/messages` | `send_mode` `queue` or `steer`. Without it, a busy thread returns 400 |
+| POST `/api/threads/:id/queue/:queuedId` | `send_mode` `steer` sends a queued message now |
+| DELETE `/api/threads/:id/queue/:queuedId` | Remove a queued message |
+| PUT `/api/settings` | `chat_send_mode` `queue` (default) or `steer`, saved per user |
+
+`GET /api/threads/:id/messages` lists waiting messages in `queued`, up to 20 per conversation or reply thread. Steering asks Core to stop the old job with `POST /api/jobs/<id>/stop` and never removes messages.
 
 Every request of a turn names its provider and model in `X-Blasto-Provider` and `X-Blasto-Model`, so Core Safety can recognize frontier models. The headers always match the job body. When the provider is unknown, Bots sends neither header and Core Safety screens the job in full. If Core Safety refuses a turn, its messages stay in the chat but are left out of every later prompt.
 

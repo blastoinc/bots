@@ -164,6 +164,16 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 #send{flex:none;width:44px;min-width:44px;height:44px;min-height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--blasto-on-accent)}
 #send:hover:not(:disabled){background:var(--blasto-accent-hover)}
 #send .i{stroke-width:2}
+/* While a bot replies, both buttons name what they do. */
+#send[data-label]{width:auto;gap:6px;padding:0 16px 0 12px;border-radius:999px}
+#send[data-label]::after{content:attr(data-label);font:500 14px/1 var(--blasto-font-body)}
+#sendOther{flex:none;min-height:44px;padding:0 14px;border-radius:999px;font-size:14px}
+/* A long queue scrolls, so the draft and the send buttons stay on screen. */
+.queued{max-height:min(208px,30dvh);overflow-y:auto;overscroll-behavior:contain;padding:10px 8px 0 14px}
+.queued .row{gap:8px;min-width:0}
+.queued .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.queued .badge,.queued button{flex:none}
+.queued button{min-height:44px;border:0;background:none;color:var(--blasto-accent-text);font-size:14px}
 /* Busy and sent labels are for screen readers. The button shows a spinner or a check mark. */
 #send .btn-label:not(:has(svg)){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #composer>.action-error,#setupChat>.action-error{width:auto;margin:0 12px 12px}
@@ -323,6 +333,7 @@ ${switcherHeader(lang, urls, hostname)}
 <div id="voiceBar" class="row bar" data-hidden-feature="voice" hidden><button type="button" id="mic">${t("speak")}</button>
 <select id="voiceModel" aria-label="${t("voiceModel")}"></select>
 <label id="aloudLabel"><input type="checkbox" id="aloud" checked> ${t("readAloud")}</label></div>
+<div id="queued" class="queued" role="list" aria-label="${t("queued")}" hidden></div>
 <div id="attachments" class="row wrap" hidden></div><small id="uploadStatus" role="status"></small>
 <textarea rows="1" id="draft" aria-label="${t("message")}" placeholder="${t("message")}"></textarea>
 <div class="tools"><input type="file" id="fileInput" multiple hidden accept="${accept}">
@@ -332,7 +343,7 @@ ${switcherHeader(lang, urls, hostname)}
 <details id="contextMeter" data-hidden-feature="context"><summary id="contextLabel">${t("details")}</summary><div id="contextDetails"><small id="modelInfo"></small><small id="voiceInfo" hidden></small><div id="contextUsage"></div></div></details>
 <button type="button" id="dryDraft" data-hidden-feature="trust" hidden></button><button type="button" id="voice" data-hidden-feature="voice" aria-pressed="false">${t("voiceMode")}</button>
 <label class="pick"><select id="model" aria-label="${t("modelLabel")}"></select>${glyph("down")}</label></div>
-<button id="send" class="primary" aria-label="${t("send")}" title="${t("send")}">${glyph("up")}</button></div>
+<button type="button" id="sendOther" hidden></button><button id="send" class="primary" aria-label="${t("send")}" title="${t("send")}">${glyph("up")}</button></div>
 </form>
 </section>
 <aside hidden id="panel"></aside>
@@ -407,6 +418,7 @@ function applyLanguage(lang){
   $('draft').ariaLabel=$('draft').placeholder=t('message')
   $('attach').ariaLabel=$('attach').title=t('attachFiles')
   drawFiles()
+  $('queued').ariaLabel=t('queued')
   $('send').ariaLabel=$('send').title=$('setupChat').querySelector('button.primary').textContent=t('send')
 }
 const $=id=>document.getElementById(id)
@@ -570,6 +582,8 @@ async function spaces(id,botId=$('viewAs')?.value){
   $('edit').hidden=$('composer').hidden=!current
   $('draft').value=''
   clearFiles()
+  drawQueue($('queued'))
+  sendButtons($('send'),$('sendOther'),false)
   $('log').textContent=current?.description||''
   if(!current){
     if(botId){$('log').textContent='No spaces visible to this bot.';return}
@@ -815,6 +829,7 @@ function showSettingsChrome(on){
 function preferences(){
   workspace(t('settings'),'<div id="settingsHome"><div class="pref"><span id="themeLabel">'+t('appearance')+'</span><div data-blasto-theme-control aria-labelledby="themeLabel"></div></div>'+
     '<div class="pref"><label for="prefLanguage">'+t('language')+'</label><select id="prefLanguage">'+$('language').innerHTML+'</select></div>'+
+    '<div class="pref"><label for="prefSendMode">'+t('sendModeLabel')+'<small>'+t('sendModeHelp')+'</small></label>'+sendModeSelect()+'</div>'+
     '<div class="pref"><span>'+t('accountName')+'<small>'+esc(state.user_id)+'</small></span><button type="button" id="settingsSignOut">'+t('logout')+'</button></div></div>')
   $('modal').classList.remove('wide')
   BlastoUI.syncThemeControls()
@@ -823,7 +838,24 @@ function preferences(){
     await changeLanguage(e)
     if($('modal').open&&$('prefLanguage')){preferences();$('prefLanguage').focus()}
   }
+  bindSendMode()
   signOutWith($('settingsSignOut'))
+}
+const sendModeSelect=()=>'<select id="prefSendMode">'+['queue','steer'].map(mode=>
+  '<option value="'+mode+'"'+(mode===state.settings.chat_send_mode?' selected':'')+'>'+t(mode)+'</option>').join('')+'</select>'
+function bindSendMode(){
+  $('prefSendMode').onchange=async e=>{
+    const select=e.target
+    select.disabled=true
+    try{
+      const {chat_send_mode}=await api('settings','PUT',{chat_send_mode:select.value})
+      state.settings.chat_send_mode=chat_send_mode
+      notify(t('saved'))
+    }catch(error){
+      select.value=state.settings.chat_send_mode
+      throw error
+    }finally{select.disabled=false}
+  }
 }
 function openSettings(section='appearance'){
   if(!legacyUi)return preferences()
@@ -848,9 +880,11 @@ function openSettings(section='appearance'){
   $('log').innerHTML='<div id="settingsHome"><div class="shead"><h2>'+t('appearance')+'</h2><p>'+t('themeHelp')+'</p></div>'+
     '<div class="sect"><h3 id="appearanceTitle">'+t('appearance')+'</h3><div class="pad appearance"><span id="themeLabel">'+t('theme')+'</span>'+
     '<div data-blasto-theme-control aria-labelledby="appearanceTitle themeLabel"></div></div><small class="pad">'+t('themeHelp')+'</small></div>'+
+    '<div class="sect"><h3><label for="prefSendMode">'+t('sendModeLabel')+'</label></h3><div class="pad">'+sendModeSelect()+'</div><small class="pad">'+t('sendModeHelp')+'</small></div>'+
     '<div class="sect"><h3>'+t('workspaceSettings')+'</h3><div class="pad"><button type="button" id="openWorkspace">'+t('workspaceSettings')+'</button></div></div>'+
     '<div class="sect"><h3>'+t('licenseTitle')+'</h3><div class="pad"><button type="button" id="openLicense">'+t('licenseTitle')+'</button></div></div></div>'
   BlastoUI.syncThemeControls()
+  bindSendMode()
   $('openWorkspace').onclick=settings
   $('openLicense').onclick=()=>openSettings('license')
   markNav($('appearanceNav'))
@@ -927,6 +961,8 @@ function select(id){
     if(id)parkedFrom=''
   }
   usageSeen=''
+  drawQueue($('queued'))
+  sendButtons($('send'),$('sendOther'),false)
   $('contextMeter').open=false
   drawUsage()
   $('modelBar').hidden=false
@@ -1199,10 +1235,39 @@ function working(el,thinking,messages){
     el.dataset.since=Date.now()
   }
   const text=Date.now()-el.dataset.since>20000?t('stillWorking'):tail?.to?t('askingBot',{name:tail.to}):
-    tail?.sender_type==='user'&&tail.attachments?.length?t('readingFiles'):t('thinking')
+    tail?.steered?t('steering'):tail?.sender_type==='user'&&tail.attachments?.length?t('readingFiles'):t('thinking')
   const label=el.querySelector('.step').lastChild
   if(label.textContent!==text)label.textContent=text
   el.hidden=false
+}
+// While a bot replies, the main button follows the saved default. The other one is a choice for this message only.
+function sendButtons(send,other,busy){
+  const mode=state.settings.chat_send_mode,label=t(busy?mode:'send')
+  // A button that is still showing its result gets its new name on the next poll.
+  const name=(button,text)=>{if(!button.dataset.state)(button.querySelector('.btn-label')||button).textContent=text}
+  other.hidden=!busy
+  other.dataset.mode=mode==='steer'?'queue':'steer'
+  name(other,t(other.dataset.mode))
+  if(send.id!=='send')return name(send,busy?label:t('respondThread'))
+  if(busy)send.dataset.label=label
+  else delete send.dataset.label
+  send.ariaLabel=send.title=label
+}
+// Messages waiting for the reply to end, oldest first. refresh runs after a change.
+function drawQueue(host,items=[],path,parent,refresh){
+  const key=document.documentElement.lang+JSON.stringify(items)
+  if(host.dataset.key===key)return
+  host.dataset.key=key
+  host.hidden=!items.length
+  host.innerHTML=items.map((m,i)=>'<div class="row" role="listitem"><span class="badge">'+t(i?'queued':'nextUp')+'</span><span class="t">'+
+    esc(m.text||m.attachments.map(a=>a.name).join(', '))+'</span><button type="button" data-steer="'+m.id+'">'+t('steer')+'</button>'+
+    '<button type="button" class="icon-btn" data-unqueue="'+m.id+'" aria-label="'+t('removeQueued')+'" title="'+t('removeQueued')+'">✕</button></div>').join('')
+  const change=async(id,method,body)=>{
+    try{await api(path.replace(/messages$/,'queue/')+id+(parent?'?parent_id='+parent:''),method,body)}
+    finally{refresh()}
+  }
+  host.querySelectorAll('[data-steer]').forEach(b=>onAction(b,'steer',()=>change(b.dataset.steer,'POST',{send_mode:'steer'}),{toast:false,once:true}))
+  host.querySelectorAll('[data-unqueue]').forEach(b=>onAction(b,'delete',()=>change(b.dataset.unqueue,'DELETE'),{pendingLabel:'…',successLabel:'✓',toast:false}))
 }
 const plainNotes={offline:'noteOffline',badToken:'noteAccess',timedOut:'noteSlow',noReport:'noteNoReply',maxHops:'noteHandoffs',noTask:'noteFailed',http:'noteFailed'}
 const rawError=/^(Blasto Core (failed|error|cancelled|canceled|expired|timeout|timed_out|needs_human|Invalid job)\b|Blasto runtime failed|[{[<]|\w*Error:)|is not valid JSON|^(fetch failed|Failed to fetch|Load failed|NetworkError|Network connection lost)/
@@ -1232,7 +1297,7 @@ function bubble(m,replies=true){
   // In a group or a handoff the layout alone does not say which bot is speaking.
   const named=m.to||room&&m.sender_type==='bot'
   return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'><div class="who'+(named?' shown':'')+'">'+icon(bot)+'<b>'+label+'</b></div><div>'+esc(m.text)+'</div>'+
-    attached(m)+stamp+(m.schedule_name?'<small>'+esc(m.schedule_name)+'</small>':'')+tech(details,'reply-details')+
+    (m.interrupted?'<span class="badge">'+t('stopped')+'</span>':'')+attached(m)+stamp+(m.schedule_name?'<small>'+esc(m.schedule_name)+'</small>':'')+tech(details,'reply-details')+
     // A message that already has replies keeps its link, so nobody loses a thread.
     (replies?'<button class="reply" data-reply="'+m.id+'"'+(n?'':' data-hidden-feature="threads"')+'>'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
 }
@@ -1245,32 +1310,33 @@ function openThread(id){
   closeBrowser()
   const panel=$('panel'),path=thread()
   panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button class="icon-btn" aria-label="'+t('close')+'">✕</button></div><div></div>'+
-    '<div class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span></span></div></div><form><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
-    '<button class="primary">'+t('respondThread')+'</button></form></div>'
+    '<div class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span></span></div></div><form><div class="queued" role="list" aria-label="'+t('queued')+'" hidden></div><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
+    '<div class="row"><button class="primary">'+t('respondThread')+'</button><button hidden></button></div></form></div>'
   panel.hidden=false
   const root=panel.firstChild
   const [,log,busy,form]=root.children
   showLoading(log)
-  const [text,send]=form.children
+  const text=form.querySelector('textarea'),waiting=form.firstChild
+  const [send,other]=form.lastChild.children
   const open=()=>panel.firstChild===root&&!panel.hidden
   let wait,seen
   root.querySelector('button').onclick=()=>panel.hidden=true
   async function refresh(){
     if(!open())return
     try{
-      const [{parent,messages,thinking},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
+      const [{parent,messages,thinking,queued},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
       if(!open())return
       connection()
       viewed(unread,id)
       working(busy,thinking,[parent,...messages])
-      send.disabled=thinking
+      drawQueue(waiting,queued,path,id,refresh)
+      sendButtons(send,other,thinking)
       const key=messages.at(-1)?.id||'empty'
       if(key===seen)return
       seen=key
       log.innerHTML=[parent,...messages].map(m=>bubble(m,false)).join('')
       questionForms(log,messages,async answer=>{
-        if(send.disabled)throw Error(t('threadBusy'))
-        await api(path,'POST',{answer,parent_id:id,...turn()})
+        await api(path,'POST',{answer,parent_id:id,...turn(),send_mode:state.settings.chat_send_mode})
         await refresh()
       },1)
       form.scrollIntoView({block:'nearest'})
@@ -1289,12 +1355,13 @@ function openThread(id){
   }
   form.onsubmit=e=>{
     e.preventDefault()
-    if(!text.value.trim()||send.disabled)return
-    run(send,'send',async()=>{
+    if(!text.value.trim()||send.disabled||other.disabled)return
+    const button=e.submitter===other?other:send,mode=button===other?other.dataset.mode:state.settings.chat_send_mode
+    run(button,other.hidden?'send':mode,async()=>{
       const value=text.value.trim()
       if(!value)return CANCELLED
       try{
-        await api(path,'POST',{text:value,parent_id:id,...turn()})
+        await api(path,'POST',{text:value,parent_id:id,...turn(),send_mode:mode})
         if(text.value.trim()===value)text.value=''
       }finally{refresh()}
     },{toast:false,once:true})
@@ -1303,7 +1370,7 @@ function openThread(id){
 }
 async function poll(v){
   try{
-    const [{messages,thinking,vibe,context_usage},unread]=await Promise.all([api(thread()),api('state/unread')])
+    const [{messages,thinking,queued,vibe,context_usage},unread]=await Promise.all([api(thread()),api('state/unread')])
     if(v!==version)return
     connection()
     if(current.kind==='shared_space'){
@@ -1325,7 +1392,10 @@ async function poll(v){
       $('createVibe').onclick=()=>createInVibe(current.id,vibe?.project)
     }
     working($('thinking'),thinking,messages)
-    $('send').disabled=current.kind==='shared_space'?!current.can_post:thinking
+    $('send').disabled=current.kind==='shared_space'&&!current.can_post
+    sendButtons($('send'),$('sendOther'),!!thinking)
+    const id=current.id
+    drawQueue($('queued'),queued,thread(),'',()=>{if(current?.id===id)poll(version)})
     const tail=messages.at(-1)?.id||'empty'
     const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
     if(last===key)return
@@ -1335,7 +1405,7 @@ async function poll(v){
       '<div class="empty"><h2>'+t('greeting')+'</h2></div>'
     questionForms($('log'),messages,async answer=>{
       if($('send').disabled)throw Error(t('threadBusy'))
-      await api(thread(),'POST',{answer,...turn()})
+      await api(thread(),'POST',{answer,...turn(),send_mode:state.settings.chat_send_mode})
       if(v===version){markConversationActive(current.id);clearTimeout(timer);poll(v)}
     })
     // A new reply count alone should not move the reader.
@@ -1344,7 +1414,10 @@ async function poll(v){
   }catch(error){
     if(v===version)connection(error)
   }finally{
-    if(v===version)timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
+    if(v===version){
+      clearTimeout(timer)
+      timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
+    }
   }
 }
 $('draft').onkeydown=e=>{
@@ -1355,15 +1428,21 @@ $('draft').onkeydown=e=>{
 }
 $('composer').onsubmit=e=>{
   e.preventDefault()
-  if((!$('draft').value.trim()&&!pending.length)||$('send').disabled)return
-  run($('send'),'send',async()=>{
+  sendDraft($('send'))
+}
+$('sendOther').onclick=()=>sendDraft($('sendOther'))
+function sendDraft(button){
+  const other=$('sendOther')
+  if((!$('draft').value.trim()&&!pending.length)||$('send').disabled||other.disabled)return
+  const send_mode=button===other?other.dataset.mode:state.settings.chat_send_mode
+  run(button,other.hidden?'send':send_mode,async()=>{
     const draft=$('draft').value,text=draft.trim(),files=pending
     if(!text&&!files.length)return CANCELLED
     const v=++version
     clearTimeout(timer)
     try{
       const path=thread(),shared=current.kind==='shared_space',asBot=shared&&botQuery()
-      const body=shared?{content:text}:{text,...turn()}
+      const body=shared?{content:text}:{text,...turn(),send_mode}
       Object.assign(body,await uploadFiles(files,shared?{space_id:current.id}:{thread_id:current.id}))
       if(asBot){
         body.task_id=crypto.randomUUID()

@@ -29,7 +29,7 @@
   "aliases": "Item routes also accept /api/schedules/{scheduleId} with the same suffix, method and ownership checks.",
   "chat": {
     "endpoint": "POST /api/threads/{id}/messages",
-    "creation": "Address one bot. Use an interval or daily cadence before or after the task, optionally prefixed with /schedule. English and Spanish are supported. Web chat supplies the device timezone. Dry runs never create schedules. Return the usual user message and append a localized system confirmation.",
+    "creation": "Address one bot. Use an interval or daily cadence before or after the task, optionally prefixed with /schedule. English and Spanish are supported. Web chat supplies the device timezone. Dry runs never create schedules. Return the usual user message and append a localized system confirmation. While a bot is replying, follow send_mode: queue holds the request and creates the schedule when the message is sent, steer stops the reply first. A failure then appears in the chat. Remove a schedule that Core creates after its turn was stopped.",
     "delivery": "Use Core run history and GET /api/jobs/{id}. Verify job schedule_id, schedule_run_id and source_context against the schedule, user, bot, workspace and conversation. Post a bot message with model, unread counts and optional structured question to the original chat. Messages may include schedule_id, schedule_name and schedule_run_id."
   },
   "dependencies": ["core.schedules.v1", "core.jobs.v1"],

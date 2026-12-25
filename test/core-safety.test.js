@@ -177,7 +177,7 @@ test("a refused message that repeats itself leaves no note, and an earlier note 
 
 test("a refused job read, a crisis reply and notices saved by older versions also leave history", async t => {
   let blocked = true
-  const { api, say, prompt, db } = setup(t, { providers: [claude],
+  const { api, say, prompt, db, tasks } = setup(t, { providers: [claude],
     job: () => blocked ? refusal({ category: "S4", safe_response: "Call the helpline" }) : undefined })
   await say(secret)
   const notice = (await api(chief)).messages.at(-1)
@@ -218,6 +218,35 @@ test("the other bots in a group still answer the current message after one bot i
   assert.ok(!prompt().includes(catalogs.en.trust_safety_blocked))
   await say("Next", path)
   assert.ok(tasks().slice(2).every(c => !c.body.prompt.includes(secret) && c.body.prompt.includes("Next")))
+})
+
+test("a refused turn stays out of later prompts after its notice leaves the latest 200 messages", async t => {
+  const answer = "OTHER-BOT-ANSWER"
+  const { api, say, prompt, db, tasks } = setup(t, { providers: [claude],
+    submit: (_, n) => n === 1 ? refusal() : undefined,
+    job: n => Response.json({ status: "completed", report: n === 1 ? answer : "Fine" }) })
+  const room = await api("rooms", { name: "Team", members: ["chief", "engineer"] })
+  const path = "threads/" + room.id + "/messages"
+  await say(secret, path)
+  const before = (await api(path)).messages
+  const notice = before.findIndex(m => m.safety_blocked)
+  assert.ok(notice > 0 && before.slice(notice + 1).some(m => m.text === answer))
+  // Fill the chat so the refusal notice falls outside the latest 200 messages while the other bot's answer stays inside.
+  let seq = db.get("seq")
+  for (let i = 0; i < 199; i++) {
+    seq += 1
+    db.put("msg/" + room.id + "/" + String(seq).padStart(16, "0"),
+      { id: "filler" + i, thread: room.id, sender_type: "bot", sender: "Chief", hop: 0, text: "Filler " + i, created_at: "2026-12-01T00:00:00Z" })
+  }
+  db.put("seq", seq)
+  const all = (await api(path)).messages
+  assert.ok(!all.slice(-200).some(m => m.safety_blocked))
+  assert.ok(all.slice(-200).some(m => m.text === answer))
+  const start = tasks().length
+  await say("Next", path)
+  // The other bot's answer and the later messages of the same refused turn stay hidden.
+  assert.equal(tasks().length > start, true)
+  for (const c of tasks().slice(start)) assert.ok(!c.body.prompt.includes(answer) && !c.body.prompt.includes("Filler"))
 })
 
 test("reply threads and linked Vibe entries leave refused messages out", async t => {

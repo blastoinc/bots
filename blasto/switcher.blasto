@@ -1,4 +1,4 @@
-// Canonical six-app catalog, URL policy and entitlement decisions for the top bar.
+// Canonical six-app API catalog, five-app web menu, URL policy and entitlement decisions.
 export function switcherId(index: u32): string {
     if (index === 0) return "command-center";
     if (index === 1) return "core";
@@ -22,6 +22,25 @@ export function switcherName(id: string): string {
 export function switcherHost(id: string): string {
     if (id === "command-center") return "command";
     return id;
+}
+
+export function webSwitcherId(index: u32): string {
+    if (index === 0) return "bots";
+    if (index === 1) return "vibe";
+    if (index === 2) return "pulse";
+    if (index === 3) return "command-center";
+    if (index === 4) return "admin";
+    return "";
+}
+
+export function switcherIndex(id: string): u32 {
+    if (id === "command-center") return 0;
+    if (id === "core") return 1;
+    if (id === "vibe") return 2;
+    if (id === "pulse") return 3;
+    if (id === "bots") return 4;
+    if (id === "admin") return 5;
+    return 6;
 }
 
 export function switcherScheme(id: string): string {
@@ -145,8 +164,7 @@ export function switcherSibling(hostname: string, id: string): string {
     const sub = switcherHost(id);
     if (sub.length === 0) return "";
     if (name.endsWith(".dev.blasto.dev") || name === "dev.blasto.dev") return "https://" + sub + ".dev.blasto.dev";
-    if (name.endsWith(".blasto.dev") || name === "blasto.dev") return "https://" + sub + ".blasto.dev";
-    return "";
+    return "https://" + sub + ".blasto.dev";
 }
 
 export function pick(values: string[], index: u32): string {
@@ -203,8 +221,7 @@ export function switcherUrls(raw: string): string {
     while (i < 6) {
         const id = switcherId(i);
         const chosen = firstUrl([pick(signed, i), configuredAt(input.env, i)]);
-        let origin = switcherOrigin(chosen, input.local);
-        if (origin.length === 0) origin = switcherSibling(input.hostname, id);
+        const origin = switcherOrigin(chosen, input.local);
         if (origin.length > 0) {
             if (written > 0) json = json + ",";
             json = json + JSON.stringify(id) + ":" + JSON.stringify(origin);
@@ -232,8 +249,8 @@ export function switcherMenu(raw: string): string {
     const input: MenuInput = JSON.parse(raw);
     let json = "[";
     let i: u32 = 0;
-    while (i < 6) {
-        const id = switcherId(i);
+    while (i < 5) {
+        const id = webSwitcherId(i);
         let name = switcherName(id);
         let icon = id;
         let web = "";
@@ -244,7 +261,7 @@ export function switcherMenu(raw: string): string {
                 web = app.web_url;
             }
         }
-        if (web.length === 0) web = pick(input.urls, i);
+        if (web.length === 0) web = pick(input.urls, switcherIndex(id));
         if (web.length === 0) web = switcherSibling(input.hostname, id);
         if (i > 0) json = json + ",";
         json = json + "{\"id\":" + JSON.stringify(id) + ",\"name\":" + JSON.stringify(name)

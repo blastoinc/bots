@@ -1,5 +1,5 @@
 import { ApiError, scheduleClient, type Raw, type Schedule, type ScheduledJob } from "./core-client.ts"
-import { CoreError, type Settings } from "./core-connection.ts"
+import { CoreError, coreRoute, type Settings } from "./core-connection.ts"
 import { en, translator, type Key } from "./i18n/messages.ts"
 import { formatTime } from "./i18n/datetime.ts"
 import { localeFor } from "./i18n/locale-format.ts"
@@ -134,10 +134,11 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
       await track(schedule, true)
       return { deleted: result.deleted, id }
     }
-    const result = method === "PATCH" && !action
-      ? await client.patch(id, body(data, mine(schedule.source.bot_id)!, schedule))
+    const changes = method === "PATCH" && !action ? body(data, mine(schedule.source.bot_id)!, schedule) : undefined
+    const result = changes
+      ? await client.patch(id, changes, changes.task ?? schedule.task)
       : method === "POST" && (action === "pause" || action === "resume" || action === "run")
-        ? await client.action(id, action) : missing()
+        ? await client.action(id, action, schedule.task) : missing()
     if (!matches(result.schedule, schedule.source.bot_id) || result.schedule.id !== id) missing()
     await track(result.schedule)
     return { schedule: result.schedule, run: result.run }
@@ -207,7 +208,7 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
   for (const run of page) {
     if (delivered.has(run.run_id)) continue
     try {
-      const job = await client.job(run.job_id!)
+      const job = await client.job(run.job_id!, schedule.task)
       const source = job.source_context
       const delivery = decide("schedule-job", {
         same_schedule: job.schedule_id === scheduleId, same_run: job.schedule_run_id === run.run_id,
@@ -217,7 +218,8 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
         kind: String(source?.kind ?? ""), status: String(job.status ?? ""),
       })
       if (delivery === "wait") continue
-      if (delivery === "deliver") results.push(guardrails?.secret_redaction ? await redactJob(settings, job) : job)
+      const core_route = coreRoute(schedule.task, job)
+      if (delivery === "deliver") results.push(guardrails?.secret_redaction ? await redactJob({ ...settings, core_route }, job) : job)
       delivered.add(run.run_id)
     } catch {
       // A failed read or redaction must not acknowledge this job.

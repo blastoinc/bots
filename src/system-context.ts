@@ -87,6 +87,16 @@ export function learn(db: SyncKvStorage, items: Partial<Entry>[], explicit = fal
   return { learned, entries: s.entries, revision: s.revision }
 }
 
+/** Forgets what a refused message taught, so its text cannot reach a later prompt as a note. */
+export function forgetRefused(db: SyncKvStorage, messageId: string) {
+  const s = context(db)
+  const refused = s.entries.filter(e => recall("memory-refused", {
+    same_source: e.source_service === "bots" && e.source_ref === messageId, active: e.active, version: e.version,
+  }) === "yes")
+  for (const entry of refused) update(s, { active: false, pinned: false }, entry)
+  if (refused.length) db.put("system_context", s)
+}
+
 /** Picks the notes that matter for a question within a token budget. selectMemories also reports the counts. */
 export function formatSystemContextPrompt(entries: Entry[], query = "", maxTokens = MEMORY_TOKENS) {
   return selectMemories(entries, query, maxTokens).text

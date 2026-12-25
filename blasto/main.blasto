@@ -2,7 +2,7 @@ import { requestRoute, workspaceRoute } from "./routes.blasto";
 import { fleetStatus } from "./health.blasto";
 import { replyBudget, usageLevel, windowFor } from "./context.blasto";
 import { catalogJson, defaultGroup, describeModel, migrateModel, nameCheck } from "./models.blasto";
-import { handoffRule, turnDefaults, turnRoute } from "./turns.blasto";
+import { coreRoute, handoffRule, promptHistory, turnDefaults, turnResolve, turnRoute } from "./turns.blasto";
 import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit, trustRoute, trustSurface } from "./trust.blasto";
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 import { acceptedLanguage, languageOf } from "./language.blasto";
@@ -19,7 +19,7 @@ import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } 
 import { subscriptionError } from "./push.blasto";
 import { worksheetAnswer, worksheetQuestion, worksheetStatus } from "./worksheets.blasto";
 import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attachments.blasto";
-import { entryMerge, entryOk, learnCategories } from "./memory.blasto";
+import { entryMerge, entryOk, entryRefused, learnCategories } from "./memory.blasto";
 import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
@@ -49,6 +49,9 @@ function dispatch(op: string, input: string): string {
     if (op === "model-group") return defaultGroup(input);
     if (op === "turn-defaults") return turnDefaults(input);
     if (op === "turn-route") return turnRoute(input);
+    if (op === "turn-resolve") return turnResolve(input);
+    if (op === "core-route") return coreRoute(input);
+    if (op === "prompt-history") return promptHistory(input);
     if (op === "handoff") return handoffRule(input);
     if (op === "trust-risk") return riskOp(input);
     if (op === "trust-surface") return trustSurface(input);
@@ -119,6 +122,7 @@ function dispatch(op: string, input: string): string {
     if (op === "attachment-disposition") return attachmentDisposition(input);
     if (op === "memory-entry") return entryOk(input);
     if (op === "memory-merge") return entryMerge(input);
+    if (op === "memory-refused") return entryRefused(input);
     if (op === "memory-categories") return learnCategories(input);
     if (op === "remote-route") return remoteRoute(input);
     if (op === "remote-controller") return controllerFor(input);

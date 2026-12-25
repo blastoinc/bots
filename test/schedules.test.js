@@ -175,6 +175,8 @@ test("schedule overrides respect model compatibility and inherit speed from the 
   await api("bots/chief", "PUT", { routing: { model: "claude-opus-4-6", provider: "claude", speed_mode: "fast" } })
   await api(route, "POST", { trigger, task: { prompt: "Check mail", model: "gpt-5" } }, 201)
   assert.deepEqual(calls.at(-1).body.task, { prompt: "Check mail", kind: "research", model: "gpt-6.2-sol", speed_mode: "fast" })
+  assert.equal(calls.at(-1).headers["X-Blasto-Provider"], undefined)
+  assert.equal(calls.at(-1).headers["X-Blasto-Model"], "gpt-6.2-sol")
   await api(route, "POST", { trigger, task: { prompt: "Check mail", provider: "codex", speed_mode: "speed" } }, 201)
   assert.deepEqual(calls.at(-1).body.task, { prompt: "Check mail", kind: "research", provider: "codex", speed_mode: "speed" })
   await api(route, "POST", { trigger, task: { prompt: "Check mail", speed_mode: "deep" } }, 400)
@@ -196,6 +198,25 @@ test("chat schedules keep the picked model's provider and leave messages with fi
   assert.equal(message.attachments[0].id, attachment.id)
   assert.ok(db.get("work/chief"))
   assert.equal(calls.filter(c => c.path === base && c.method === "POST").length, 1)
+})
+
+test("schedule requests and job reads name only the provider and model that the task states", async t => {
+  const { api, calls, fire, poll } = setup(t)
+  const names = () => calls.map(c => [c.headers["X-Blasto-Provider"], c.headers["X-Blasto-Model"]])
+  await api(route, "POST", input, 201)
+  await api("schedules/s1/run", "POST")
+  await poll()
+  assert.ok(calls.some(c => c.path === "/api/jobs/j0"))
+  assert.ok(names().every(([provider, model]) => !provider && !model))
+  calls.length = 0
+  await api("schedules/s1", "PATCH", { task: { provider: "claude", model: "claude-opus-5-6" } })
+  await api("schedules/s1/run", "POST")
+  fire()
+  await poll()
+  const named = calls.filter(c => c.path.startsWith("/api/jobs/") || c.method === "PATCH" || c.path.endsWith("/run"))
+  assert.ok(named.length >= 4)
+  for (const { headers } of named)
+    assert.deepEqual([headers["X-Blasto-Provider"], headers["X-Blasto-Model"]], ["claude", "claude-opus-5-6"])
 })
 
 test("daily and explicit commands use the local zone and preserve reply threads", async t => {

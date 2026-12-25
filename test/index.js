@@ -1233,10 +1233,11 @@ test("messages and bots accept provider and smart_routing while older requests s
     return rest
   }
   const auto = { difficulty: "auto" }
-  assert.deepEqual(await send({}), { ...auto, auto_model_selection: true })
+  // Automatic turns name the connected Claude provider, and Core still picks its model.
+  assert.deepEqual(await send({}), { ...auto, provider: "claude", auto_model_selection: true })
   assert.equal(tasks()[0].headers["X-Blasto-Surface"], "bots")
   assert.deepEqual(await send({ model_override: "gpt-5" }), { ...auto, model: "gpt-6.2-sol" })
-  assert.deepEqual(await send({ smart_routing: false }), { ...auto, auto_model_selection: false })
+  assert.deepEqual(await send({ smart_routing: false }), { ...auto, provider: "claude", auto_model_selection: false })
   assert.deepEqual(await send({ provider: "router", model: "shared/opus" }), { ...auto, provider: "router", model: "shared/opus" })
 
   // Once the catalog is known, a bare model gets a provider that serves it, preferring the bot's own.

@@ -20,6 +20,9 @@ const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
 const permit = { method: "POST", path: "/api/chat", personal_key: false, write: false }
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
+const pick = { provider: "", model: "", voice: "", smart: "true", catalog_smart: true, providers: ["gemini", "main"],
+  types: ["gemini", "claude"], usable: ["yes", "yes"], defaults: ["", "claude-opus-5-6"], serving: [] }
+const asked = { provider: "", model: "", resolved_provider: "", resolved_model: "", result_provider: "", result_model: "" }
 const upload = { extension: ".png", sent: "image/png", category: "image", size: 10, max_bytes: 100, nested: false,
   accepted: ["image/png"], blocked_extensions: [".exe"], blocked_types: ["text/html"] }
 const merge = { provider: "github", mergeable: "true", more: false, blocking: [], verdict: "", draft: false, merged: false,
@@ -47,6 +50,30 @@ const rules = {
   "turn-route": [[turn, { model: "gpt-6.2-sol", provider: "openai" }],
     [{ ...turn, model: "claude-opus-5-6" }, { model: "claude-opus-5-6", provider: "" }],
     [{ ...turn, provider: "grok" }, { model: "", provider: "grok" }]],
+  "turn-resolve": [[pick, { provider: "main", model: "" }], [{ ...pick, smart: "false" }, { provider: "main", model: "claude-opus-5-6" }],
+    [{ ...pick, smart: "", catalog_smart: false }, { provider: "main", model: "claude-opus-5-6" }],
+    // Claude must be usable. Several other providers leave the choice to Core.
+    [{ ...pick, usable: ["yes", "no"] }, { provider: "gemini", model: "" }],
+    [{ ...pick, types: ["gemini", "ollama"] }, { provider: "", model: "" }], [{ ...pick, usable: ["no", "no"] }, { provider: "", model: "" }],
+    [{ ...pick, providers: ["gemini"], types: ["gemini"], usable: ["no"], defaults: [""] }, { provider: "gemini" }],
+    [{ ...pick, voice: "grok-voice" }, { provider: "", model: "" }], [{ ...pick, voice: "auto" }, { provider: "main" }],
+    [{ ...pick, provider: "gemini" }, { provider: "gemini", model: "" }],
+    [{ ...pick, model: "x", serving: ["gemini"] }, { provider: "gemini", model: "x" }],
+    [{ ...pick, model: "x", serving: ["gemini", "main"] }, { provider: "", model: "x" }]],
+  "core-route": [[{ ...asked, provider: "claude", model: "auto" }, { provider: "claude", model: undefined }],
+    [{ ...asked, provider: "claude", resolved_provider: "claude", resolved_model: "opus" }, { provider: "claude", model: "claude-opus" }],
+    [{ ...asked, provider: "claude", model: "m", resolved_provider: "claude", resolved_model: "default" }, { provider: "claude", model: "m" }],
+    // A fallback replaces both names. A job that named nothing stays unnamed.
+    [{ ...asked, provider: "claude", model: "m", resolved_provider: "gemini" }, { provider: "gemini", model: undefined }],
+    [{ ...asked, provider: "claude", result_provider: "xai", result_model: "grok-4.7" }, { provider: "xai", model: "grok-4.7" }],
+    [{ ...asked, resolved_provider: "claude", resolved_model: "claude-opus-5-6" }, { provider: undefined, model: undefined }],
+    [{ ...asked, model: "claude-opus-5-6[1m]" }, { provider: undefined, model: "claude-opus-5-6[1m]" }],
+    [{ ...asked, provider: "claude", model: "a\r\nb" }, { provider: undefined, model: undefined }]],
+  "prompt-history": [[{ refusal: false, refused: false, current: false, scheduled: false }, "yes"],
+    [{ refusal: false, refused: true, current: false, scheduled: false }, "no"],
+    [{ refusal: false, refused: true, current: true, scheduled: false }, "yes"],
+    [{ refusal: false, refused: true, current: false, scheduled: true }, "yes"],
+    [{ refusal: true, refused: true, current: true, scheduled: false }, "no"]],
   handoff: [[{ found: true, own: false, hop: 0, limit: 4 }, "allow"], [{ found: true, own: true, hop: 0, limit: 4 }, "self"]],
   "trust-risk": [[["model.infer", ""], "read"], [["github.merge", "read"], "high_risk"], [["model.infer", "high_risk"], "high_risk"]],
   "trust-surface": [[{ header: "carplay", has_surface: true, surface: "web", fallback: "web" }, "carplay"],
@@ -167,6 +194,8 @@ const rules = {
   "attachment-disposition": [[{ inline: true, content_type: "image/png", inline_types: ["image/png"] }, "inline"], [{ inline: true, content_type: "text/plain", inline_types: ["image/png"] }, "attachment"]],
   "memory-entry": [[entry, "yes"], [{ ...entry, confidence: 1.1 }, "no"], [{ ...entry, source_service: "x" }, "no"]],
   "memory-merge": [[{ ...newer, time: 1 }, "replace"], [newer, "keep"], [{ ...newer, time: 9, versions: -1, old_active: false }, "keep"], [{ ...newer, time: -9, versions: 1, active: false }, "replace"]],
+  "memory-refused": [[{ same_source: true, active: true, version: 1 }, "yes"], [{ same_source: true, active: true, version: 2 }, "no"],
+    [{ same_source: false, active: true, version: 1 }, "no"], [{ same_source: true, active: false, version: 1 }, "no"]],
   "memory-categories": [[["i prefer tea", "i prefer", "we use tabs", "hello"], ["preference", "", "convention", ""]]],
   "remote-route": [[["PATCH", "/remote-sessions/a"], "yes"], [["POST", "/remote-sessions/a/webauthn/challenges/b/respond"], "yes"], [["DELETE", "/remote-sessions"], "no"], [["GET", "/secrets/a"], "no"]],
   "remote-controller": [[["takeover"], "human"], [["pause_ai"], "paused"], [["other"], ""]],

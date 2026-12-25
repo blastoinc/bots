@@ -29,6 +29,12 @@ export function entryMerge(raw: string): string {
     return order > 0.0 ? "replace" : "keep";
 }
 
+// A refused message must not return as a saved note. Keep notes that existed before it or that the user changed.
+export function entryRefused(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(flag(input, "same_source") && flag(input, "active") && number(input, "version") === 1.0);
+}
+
 export function saysMore(content: string, phrases: string[]): boolean {
     return phrases.some(phrase => content.startsWith(phrase + " ") && content.length > phrase.length + 1);
 }

@@ -16,15 +16,15 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
-  chatTurn, handoff, parseDirectives, pinnedFirst, recipients, withDefaults,
+  chatTurn, handoff, parseDirectives, pinnedFirst, promptHistory, recipients, withDefaults,
 } from "./team.ts"
 import { HISTORY_LIMIT, type ContextUsage } from "./context-budget.ts"
 import {
   ATTACHMENT_POLICY, attachmentRecord, attachmentResponse, blank, conversationFiles, inspection, ownsAttachment,
   readUpload, resolveAttachments, saveAttachment, withImages,
 } from "./attachments.ts"
-import { defaults, type Settings, type Result, callCore, answer, acknowledgeWalkthrough } from "./core-connection.ts"
-import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, learn, object } from "./system-context.ts"
+import { defaults, type Settings, type Result, type CoreRoute, callCore, coreRoute, answer, acknowledgeWalkthrough } from "./core-connection.ts"
+import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, forgetRefused, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
@@ -104,6 +104,8 @@ interface Turn {
   bot: string
   hop: number
   job?: string
+  /** The provider and model running the job. */
+  route?: CoreRoute
   deadline?: number
   dispatching?: boolean
   pending?: PendingJob
@@ -393,6 +395,27 @@ class Workspace {
       this.db.list<Message>({ prefix: messagePrefix(thread, parent), reverse: true, limit }),
       (x) => x[1],
     ).reverse()
+  }
+
+  /** What a bot may read. The chat itself still shows every message. */
+  history(thread: string, parent?: string, limit = HISTORY_LIMIT, answering = false) {
+    return promptHistory(this.messages(thread, limit, parent), answering)
+  }
+
+  // Vibe entries copy chat messages, so leave out the copies of a refused turn too.
+  private linkedContext(vibe: VibeBridgeClient, thread: string) {
+    const link = vibe.linked(thread)
+    if (!link) return
+    const hidden = new Set<unknown>()
+    for (const id of new Set([thread, ...link.entries.map(e => e.thread_id)])) {
+      if (typeof id !== "string") continue
+      for (const parent of [undefined, ...Object.keys(this.replyCounts(id))]) {
+        const messages = this.messages(id, undefined, parent)
+        const kept = new Set(promptHistory(messages))
+        for (const m of messages) if (!kept.has(m)) hidden.add(m.id)
+      }
+    }
+    return { ...link, entries: link.entries.filter(e => !hidden.has(e.event_id)) }
   }
 
   replyCounts(thread: string) {
@@ -741,12 +764,14 @@ class Workspace {
 
   // Every chat path builds its job here, so prompts, previews and reported usage always agree.
   private async turn(bot: Bot, bots: Bot[], thread: string, history: Message[], options: TurnOptions) {
-    const { parent } = options
+    // A reply can discuss a message that was refused in the main chat.
+    const parent = options.parent && promptHistory(this.messages(thread)).find(m => m.id === options.parent!.id)
     const settings = this.connection()
     const vibe = new VibeBridgeClient(this.db, settings)
-    return chatTurn(withDefaults(await this.hydrate(bot), settings), bots, history, options, vibe.linked(thread), {
+    return chatTurn(withDefaults(await this.hydrate(bot), settings), bots, history, { ...options, parent }, this.linkedContext(vibe, thread), {
       workspace_id: this.context.workspace,
       entries: context(this.db).entries,
+      catalog: this.catalog.peek(settings),
       attachments: conversationFiles(this.shared, parent ? [parent, ...history] : history),
     })
   }
@@ -1233,7 +1258,7 @@ class Workspace {
           const targets = bot ? [bot] : bots.filter(b => room!.members.includes(b.id))
           check(targets.length, en.addMembers)
           const model = modelName(searchParams.get("model") ?? undefined, aliases)
-          const history = this.messages(id, HISTORY_LIMIT, parent?.id)
+          const history = this.history(id, parent?.id)
           return result({ context_usage: await this.usage(targets, bots, id, history, { model, parent }) })
         }
         // Workers open a bot file here when the prompt holds only part of it.
@@ -1406,7 +1431,8 @@ class Workspace {
         const options = { model, provider, smart_routing, speed_mode, voice, parent }
         const guard = actionContext(req, d, "worker")
         if (d.dry_run === true) {
-          const history = this.messages(id, HISTORY_LIMIT - 1, parent?.id)
+          await this.catalog.read(s)
+          const history = this.history(id, parent?.id, HISTORY_LIMIT - 1)
           history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString(), ...files })
           const previews = await Promise.all(targets.map(async target => {
             const { body, context_usage } = await this.turn(target, bots, id, history, options)
@@ -1440,7 +1466,7 @@ class Workspace {
           voice: voice ? describe(voice) : undefined,
           ...files,
         })
-        const history = this.messages(id, HISTORY_LIMIT, parent?.id)
+        const history = this.history(id, parent?.id)
         const items = extractAutoLearnedEntries(text, msg.id)
         if (items.length) {
           try {
@@ -1641,7 +1667,9 @@ class Workspace {
       if (!turn.job) {
         let body = turn.pending?.body
         if (!body) {
-          const built = await this.turn(bot, team.bots, thread, this.messages(thread, HISTORY_LIMIT, parent?.id), work)
+          // An alarm can wake an evicted worker, so load the catalog before "auto" is resolved.
+          await this.catalog.read(s)
+          const built = await this.turn(bot, team.bots, thread, this.history(thread, parent?.id, HISTORY_LIMIT, true), work)
           this.db.put(usageKey(thread, parent?.id), built.context_usage)
           body = built.body
         }
@@ -1665,13 +1693,16 @@ class Workspace {
           delete turn.pending
           turn.redact = submission.redact
           turn.job = job
+          turn.route = coreRoute(body)
           turn.deadline = Date.now() + s.poll_timeout_s * 1000
         }
       } else {
         const remaining = turn.deadline! - Date.now()
         check(remaining > 0, en.timedOut)
-        const raw = await callCore(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
-        const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob(s, raw) : raw
+        const raw = await callCore({ ...s, core_route: turn.route }, "/api/jobs/" + encodeURIComponent(turn.job), undefined,
+          Math.min(remaining, 15000))
+        turn.route = coreRoute(turn.route, raw)
+        const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob({ ...s, core_route: turn.route }, raw) : raw
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         const question = jobQuestion(result, s.core_token)
         const report = question ? null : answer(result)
@@ -1713,7 +1744,14 @@ class Workspace {
     } catch (e) {
       notice ??= "worker_health"
       turns.shift()
-      this.add(thread, errorText(trustFailure(e) ?? e, s.core_token), "system", "System", turn.hop, undefined, scope)
+      const failure = trustFailure(e)
+      const safety_blocked = failure?.code === "safety_blocked"
+      if (safety_blocked) {
+        const refused = this.messages(thread, undefined, parent?.id).filter(m => m.sender_type === "user").at(-1)
+        if (refused) forgetRefused(this.db, refused.id)
+      }
+      this.add(thread, errorText(failure ?? e, s.core_token), "system", "System", turn.hop, undefined,
+        { ...scope, ...(safety_blocked && { safety_blocked }) })
     }
     if (turns.length) {
       work.due = Date.now()

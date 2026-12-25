@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 25,
+  "revision": 26,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -121,6 +121,16 @@
     {
       "id": "core-safety",
       "rule": "Open-source core-safety (https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP 403 envelope includes the code safety_blocked, a category and a plain-language reason. For an S4 crisis, show the caring safe_response with crisis resources.",
+      "severity": "must"
+    },
+    {
+      "id": "core-job-model",
+      "rule": "Every Core request of a chat turn names the resolved provider and model in X-Blasto-Provider and X-Blasto-Model: the dry run, leases, approvals, POST /api/tasks/submit, GET /api/jobs/{id} and redaction. Follow-ups, handoffs, voice turns and approved retries do the same. The submit headers come from the provider and model of the job body, so they never disagree. Never send auto or default. blasto/turns.blasto resolves them. A turn without a provider or model uses the connected Claude provider, else the only provider that can run it. Otherwise it names none, so Core chooses. A concrete voice_model also leaves the provider to Core. A stated model adds its provider when exactly one online provider serves it. The configured default model is added only when smart routing is off. A job read starts with the names of the submitted job and then uses resolved, or result_provider and result_model, from Core. A job that named nothing stays unnamed. Schedule requests and scheduled job reads name only what the saved task states, because Core picks a provider for each run. Never forward these headers from a caller. Without names Core Safety screens in full.",
+      "severity": "must"
+    },
+    {
+      "id": "refused-turn-history",
+      "rule": "A turn is a user message and everything until the next user message. When Core Safety refuses any request of a turn with safety_blocked, keep its messages in the chat and mark the system notice with safety_blocked true. Leave the whole turn, including the notice, out of every later prompt, dry run and context_usage. This covers summaries, attachments, a refused parent of a reply thread and copies in linked Vibe entries. Forget System Context entries that were learned only from the refused message. Scheduled results stay. Other bots in the same turn still receive the current message. Notices saved before the field existed are recognized by their stored text. Other errors, including safety_attestation_required, never remove a message.",
       "severity": "must"
     },
     {
@@ -1201,7 +1211,7 @@
         },
         {
           "method": "GET", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
-          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments."}, "thinking": {"type": "boolean"}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments. safety_blocked is true on the system notice of a turn that Core Safety refused."}, "thinking": {"type": "boolean"}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
           "notes": "Flat JSON. Optional parent_id query. context_usage is the usage of the last turn and is omitted before the first one."
         },
         {
@@ -1210,7 +1220,7 @@
             "text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."},
             "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."},
             "parent_id": {"type": "string", "required": false},
-            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing."},
+            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing, then connected Claude or the only provider."},
             "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."},
             "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."},
             "speed_mode": {"type": "string", "required": false, "description": "Override the bot's mode for this turn with standard, fast or speed."},
@@ -2983,7 +2993,7 @@
           "path": "/api/github/repos"
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots, X-Blasto-Provider and X-Blasto-Model. Older Core versions ignore the last two. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
     },
     {
       "service": "core",

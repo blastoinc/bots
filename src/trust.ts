@@ -1,5 +1,5 @@
 import { API_VERSION, type CoreCapabilities, type Raw } from "./core-client.ts"
-import { coreRequest, callCore, CoreError, type Settings } from "./core-connection.ts"
+import { coreRequest, callCore, coreRoute, CoreError, type Settings } from "./core-connection.ts"
 import { catalogs, en, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { object } from "./system-context.ts"
@@ -239,12 +239,14 @@ export async function previewRoute(s: Settings, action: string, path: string, bo
 
 export function previewJob(s: Settings, bot_id: string, input: Raw, context: ActionContext) {
   const task_id = crypto.randomUUID()
-  return previewRoute(s, "jobs.submit", s.core_submit_path, { ...input, id: task_id }, { ...context, bot_id, task_id })
+  return previewRoute({ ...s, core_route: coreRoute(input) }, "jobs.submit", s.core_submit_path, { ...input, id: task_id }, { ...context, bot_id, task_id })
 }
 
 export interface PendingJob { id: string, body: Raw, task_id: string }
 export async function submitJob(s: Settings, bot_id: string, body: Raw, markDispatch: () => void,
                                 pending?: PendingJob, context: ActionContext = { surface: "worker" }) {
+  // Read the names from the job itself, so its headers and body always agree.
+  s = { ...s, core_route: coreRoute(body) }
   const features = await discover(s)
   if (pending) {
     if (!features?.approvals) throw new TrustError(409, "approval_invalid")

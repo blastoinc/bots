@@ -85,6 +85,8 @@ test("configured URLs win, then sibling origins from the page hostname", async t
   local.$("appSwitch").querySelector("button").click()
   local.$("appRows").children[2].click()
   assert.deepEqual(local.visits, ["https://pulse.blasto.dev"])
+  assert.equal(local.document.getElementById("blastoSwitcherHosts"), null)
+  assert.doesNotMatch(switcherScript("en"), /endsWith\('\.dev\.blasto\.dev'\)/)
 })
 
 test("menu follows web order, wraps, restores focus and activates same or new tabs", async t => {

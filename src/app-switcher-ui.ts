@@ -73,8 +73,7 @@ const gridIcon = `<svg class="appGrid" viewBox="0 0 24 24" aria-hidden="true"><c
 export function switcherHeader(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
   const t = catalogs[lang]
   const apps = switcherMenu(hostname, urls)
-  const hosts = { configured: urls, prod: switcherMenu("bots.blasto.dev"), dev: switcherMenu("bots.dev.blasto.dev") }
-  return `<div id="appSwitch"><button type="button" class="icon-btn appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}">${gridIcon}</button><div id="appMenu" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small class="menuLabel" aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script><script type="application/json" id="blastoSwitcherHosts">${JSON.stringify(hosts).replaceAll("<", "\\u003c")}</script>`
+  return `<div id="appSwitch"><button type="button" class="icon-btn appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}">${gridIcon}</button><div id="appMenu" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small class="menuLabel" aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script>`
 }
 
 export function switcherScript(lang: Language = "en") {
@@ -109,22 +108,12 @@ const appSwitch=(()=>{
   function parse(id,fallback){
     try{return JSON.parse((live()?doc.getElementById(id):null)?.textContent||fallback)}catch{return JSON.parse(fallback)}
   }
-  function hostName(){
-    return String((typeof location!=='undefined'&&location.hostname)||doc.defaultView?.location?.hostname||'')
-  }
-  function siblingApps(){
-    const hosts=parse('blastoSwitcherHosts','{}')
-    const name=hostName().toLowerCase()
-    const pack=(name.endsWith('.dev.blasto.dev')||name==='dev.blasto.dev')?hosts.dev:hosts.prod
-    return Array.isArray(pack)?pack:parse('blastoSwitcherApps','[]')
-  }
   function apps(){
     const payload=Object.fromEntries((cache?.entitled_apps||[]).map(app=>[app.id,app]))
-    const configured=parse('blastoSwitcherHosts','{}').configured||{}
-    return siblingApps().map(app=>{
+    return parse('blastoSwitcherApps','[]').map(app=>{
       const item=payload[app.id]
       return {id:app.id,name:item?.name||app.name,icon_key:item?.icon_key||app.icon_key,
-        web_url:item?.web_url||configured[app.id]||app.web_url||''}
+        web_url:item?.web_url||app.web_url||''}
     })
   }
   function render(){

@@ -151,7 +151,7 @@ interface Work extends TurnOptions {
   // Changes when the user steers, so an alarm that is still waiting on Core cannot act for a stopped turn.
   revision?: string
   // Core jobs of stopped turns. The next alarm stops them.
-  stop?: string[]
+  stop?: (string | { job: string, core?: string })[]
   // This turn creates a schedule instead of asking the bot.
   schedule?: ScheduleRequest
 }
@@ -607,7 +607,7 @@ class Workspace {
     }
   }
 
-  private start(thread: string, item: Outgoing, stop: string[] = []) {
+  private start(thread: string, item: Outgoing, stop: (string | { job: string, core?: string })[] = []) {
     const { id, created_at, text, targets, attachments, ...options } = item
     const work: Work = {
       context: this.context,
@@ -637,7 +637,12 @@ class Workspace {
       })]
     })
     if (!partial.length) this.add(thread, en.replyStopped, "system", "System", work.turns[0].hop, undefined, { parent_id: parent })
-    return { partial, stop: [...work.stop ?? [], ...work.turns.flatMap(turn => turn.job ? [turn.job] : [])] }
+    const current = connectionOf(this.settings(team.settings))
+    const stops = [
+      ...(work.stop ?? []).map(entry => typeof entry === "string" ? { job: entry, core: current } : entry),
+      ...work.turns.flatMap(turn => turn.job ? [{ job: turn.job, core: turn.core ?? current }] : []),
+    ].filter(entry => entry.core === current)
+    return { partial, stop: stops }
   }
 
   // A failed check is a value here, so the polling rule can tell a slow Core from a refusal.
@@ -1863,7 +1868,12 @@ class Workspace {
     // Best effort. An older or unreachable Core finishes the job, and its result is ignored.
     const stop = (job: string) => callCore(s, "/api/jobs/" + encodeURIComponent(job) + "/stop", {}, 5000).catch(() => {})
     if (work.stop) {
-      await Promise.all(work.stop.map(stop))
+      const current = connectionOf(s)
+      const jobs = work.stop
+        .map(entry => typeof entry === "string" ? { job: entry, core: undefined } : entry)
+        .filter(entry => entry.core === undefined || entry.core === current)
+        .map(entry => entry.job)
+      await Promise.all(jobs.map(stop))
       delete work.stop
       if (!active()) return steered
     }

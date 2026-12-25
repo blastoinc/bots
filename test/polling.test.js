@@ -310,3 +310,14 @@ test("a legacy persisted job without turn.core backfills its connection before s
   assert.equal(checks.length, before)
   assert.ok((await texts()).includes(en.replyExpired))
 })
+
+test("steering after changing Core connection never sends stop to the new Core", async t => {
+  const { api, stops, pass, start } = setup(t, { bindings: {} })
+  await api("settings", "PUT", { core_url: "https://one.test", core_token: "token-one-123" })
+  await start("Old Core job")
+  await pass(200_000)
+  await api("settings", "PUT", { core_url: "https://two.test", core_token: "token-two-123" })
+  await api(chief, "POST", { text: "New Core message", send_mode: "steer" })
+  await pass(2000)
+  assert.deepEqual(stops, [])
+})

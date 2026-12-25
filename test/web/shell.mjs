@@ -10,8 +10,8 @@ const { catalogs } = await import("../../src/i18n/messages.ts")
 const { en, es } = catalogs
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function until(check, message) {
-  for (let i = 0; i < 100; i++) {
+async function until(check, message, tries = 100) {
+  for (let i = 0; i < tries; i++) {
     const value = check()
     if (value) return value
     await wait(10)
@@ -238,7 +238,7 @@ test("only chat controls show by default, and the flag or ?legacy_ui=1 brings th
   assert.equal(shown(legacy.$("security")), true)
 })
 
-test("Settings shows only appearance, language and account, and signs out", async t => {
+test("Settings shows only appearance, language, sending and account, and signs out", async t => {
   const { $, document, calls, window, errors } = await workspace(t)
   $("account").click()
   assert.equal($("account").getAttribute("aria-expanded"), "true")
@@ -246,8 +246,8 @@ test("Settings shows only appearance, language and account, and signs out", asyn
   assert.equal($("accountMenu").hidden, true)
   const home = $("settingsHome"), rows = Array.from(home.children)
   assert.ok($("modal").open && $("modal").contains(home))
-  assert.equal(rows.length, 3)
-  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.accountName][i])))
+  assert.equal(rows.length, 4)
+  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.sendModeLabel, en.accountName][i])))
   assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
   const language = $("prefLanguage")
   language.value = "es"
@@ -570,10 +570,112 @@ test("archives, restores and deletes a conversation from the sidebar and header"
   }
 })
 
+/** A chat where a bot is replying. The server side is a list the test controls. */
+async function replying(t, name = "Ada") {
+  const chat = { messages: [{ id: "u1", sender: "You", sender_type: "user", text: "Write a plan", created_at: Date.now() }], queued: undefined, thinking: true }
+  const page = await workspace(t, { reply: ({ path, method, body }) => {
+    if (method === "GET" && /\/messages(\?|$)/.test(path)) return Response.json(chat)
+    if (method === "POST" && path.endsWith("/messages")) return Response.json({ id: "sent", ...body })
+    if (path.includes("/queue/")) {
+      const id = path.split("/").at(-1)
+      chat.queued = chat.queued.filter(m => m.id !== id)
+      if (!chat.queued.length) chat.queued = undefined
+      return Response.json({ ok: true, api_version: "v1" })
+    }
+  } })
+  await createBot(page, name)
+  await until(() => !page.$("sendOther").hidden, "send choices")
+  const send = async button => {
+    const before = page.calls.length
+    page.$("draft").value = "Next step"
+    button.click()
+    return until(() => page.calls.slice(before).find(c => c.method === "POST" && c.path.endsWith("/messages")), "message")
+  }
+  return { page, chat, send }
+}
+
+test("while a bot replies, the main button follows the preference and the other is one click away", async t => {
+  const { page: { $, window, errors, calls }, chat, send } = await replying(t)
+  assert.equal($("send").disabled, false)
+  assert.deepEqual([$("send").dataset.label, $("send").ariaLabel, $("sendOther").textContent], [en.queue, en.queue, en.steer])
+  assert.equal((await send($("send"))).body.send_mode, "queue")
+  await until(() => !$("send").disabled && $("draft").value === "" && !$("send").dataset.state, "first send", 500)
+  assert.equal((await send($("sendOther"))).body.send_mode, "steer")
+  assert.equal($("log").textContent.includes("Write a plan"), true, "The history stays")
+  assert.equal($("composer").querySelector("button:not([type])"), $("send"), "Enter anywhere in the composer uses the main button")
+
+  $("account").click()
+  $("settings").click()
+  const mode = $("prefSendMode")
+  assert.equal(mode.value, "queue")
+  mode.value = "steer"
+  mode.dispatchEvent(new window.Event("change"))
+  await until(() => calls.some(c => c.path === "/api/settings" && c.method === "PUT"), "save")
+  assert.deepEqual(calls.find(c => c.path === "/api/settings" && c.method === "PUT").body, { chat_send_mode: "steer" })
+  await until(() => $("send").dataset.label === en.steer && $("sendOther").textContent === en.queue, "swapped buttons", 500)
+
+  chat.thinking = false
+  await until(() => $("sendOther").hidden, "one send button", 500)
+  assert.equal($("send").dataset.label, undefined)
+  assert.equal($("send").ariaLabel, en.send)
+  assert.deepEqual(errors, [])
+})
+
+test("queued messages show in order and can be steered or removed", async t => {
+  const { page: { $, calls, errors }, chat } = await replying(t)
+  assert.equal($("queued").hidden, true)
+  const at = new Date().toISOString()
+  chat.queued = ["<b>one</b>", "two", "three"].map((text, i) => ({ id: "q" + i, text, created_at: at }))
+  const rows = () => Array.from($("queued").querySelectorAll("[role=listitem]"), row => [row.querySelector(".badge").textContent, row.querySelector(".t").textContent])
+  await until(() => rows().length === 3, "queue", 500)
+  assert.deepEqual(rows(), [[en.nextUp, "<b>one</b>"], [en.queued, "two"], [en.queued, "three"]])
+  assert.equal($("queued").querySelector(".t b"), null, "Message text is never markup")
+  $("queued").querySelector("[data-unqueue=q0]").click()
+  await until(() => rows().length === 2, "removed", 500)
+  assert.deepEqual(rows()[0], [en.nextUp, "two"])
+  $("queued").querySelector("[data-steer=q2]").click()
+  await until(() => rows().length === 1, "steered", 500)
+  const changes = calls.filter(c => c.path.includes("/queue/")).map(c => [c.method, c.path.split("/").at(-1), c.body])
+  assert.deepEqual(changes, [["DELETE", "q0", undefined], ["POST", "q2", { send_mode: "steer" }]])
+  assert.match($("log").textContent, /Write a plan/)
+  assert.deepEqual(errors, [])
+})
+
+test("a stopped reply stays in the chat with a badge, and steering has its own status", async t => {
+  const { page: { $, window }, chat } = await replying(t)
+  const partial = { id: "b1", sender: "Ada", sender_type: "bot", text: "Step one", created_at: Date.now(), interrupted: true }
+  const steered = { id: "u2", sender: "You", sender_type: "user", text: "Shorter", created_at: Date.now(), steered: true }
+  chat.messages = [...chat.messages, partial, steered]
+  await until(() => $("log").textContent.includes("Shorter"), "steered message", 500)
+  assert.deepEqual(["Write a plan", "Step one", "Shorter"].map(text => $("log").textContent.includes(text)), [true, true, true])
+  assert.equal($("log").querySelectorAll(".badge").length, 1)
+  assert.equal($("log").querySelector(".badge").textContent, en.stopped)
+  window.working($("thinking"), true, chat.messages)
+  assert.equal($("thinkingLabel").textContent, en.steering)
+})
+
+test("a reply thread offers the same choices and queue", async t => {
+  const { page: { $, window, calls, errors }, chat } = await replying(t)
+  chat.parent = chat.messages[0]
+  chat.queued = [{ id: "q1", text: "later", created_at: new Date().toISOString() }]
+  window.openThread("u1")
+  const form = await until(() => $("panel").querySelector("form"), "thread")
+  const [send, other] = form.lastChild.children
+  await until(() => !other.hidden, "thread choices", 500)
+  assert.deepEqual([send.textContent, other.textContent], [en.queue, en.steer])
+  assert.match(form.querySelector(".queued").textContent, /later/)
+  form.querySelector("textarea").value = "Now"
+  other.click()
+  const { body } = await until(() => calls.find(c => c.method === "POST" && c.body?.parent_id === "u1"), "reply")
+  assert.deepEqual([body.text, body.send_mode], ["Now", "steer"])
+  assert.deepEqual(errors, [])
+})
+
 test("chat status copy is plain in both languages", () => {
   const keys = Object.keys(en).filter(key => /^note[A-Z]/.test(key))
   assert.equal(keys.length, 7)
   for (const catalog of [en, es])
-    for (const key of [...keys, "thinking", "readingFiles", "askingBot", "stillWorking", "checkingConnection", "connectionRetry", "details"])
+    for (const key of [...keys, "thinking", "readingFiles", "askingBot", "stillWorking", "checkingConnection", "connectionRetry", "details",
+      "steer", "steering", "queue", "queued", "nextUp", "stopped", "replyStopped", "sendModeHelp"])
       assert.doesNotMatch(catalog[key], /[\u2013\u2014]|token|HTTP|JSON|\bID\b/i, key)
 })

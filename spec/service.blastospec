@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 25,
+  "revision": 26,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -186,6 +186,11 @@
     {
       "id": "shared-context-budget",
       "rule": "src/context-budget.ts is the only module that builds prompts from messages, memories and files. Chat, voice, handoff and dry_run turns and GET /api/threads/{id}/context all use it, and clients only display context_usage. The estimated prompt never exceeds the model window minus the reply budget (20 percent, from 4096 to 16384 tokens). Keep recent messages in full and summarize older ones without a model call. Always list files and include only the sections that match the question. Give the worker workspace-scoped references to the originals.",
+      "severity": "must"
+    },
+    {
+      "id": "chat-history-preserved",
+      "rule": "Steering and queueing only add to a conversation. Never delete, truncate, overwrite, clear or hide earlier messages in storage, API responses or a client. When a user steers, keep the text the bot already wrote as a bot message with interrupted true, or add a short system note when there is none, then add the new message with steered true. A stopped turn never posts afterwards. A queued message joins the history when it is sent. Queued messages go out one at a time, oldest first, each after the current reply ends, also when that reply failed. blasto/steering.blasto decides the mode, the queue limit of 20 per conversation or reply thread and the next step. Clients never copy those rules.",
       "severity": "must"
     },
     {
@@ -503,7 +508,8 @@
         "ai_keys",
         "attachments",
         "context_budget",
-        "conversation_archive"
+        "conversation_archive",
+        "chat_steer_queue"
       ],
       "envelope": {
         "success_fields": [
@@ -981,10 +987,11 @@
           "request_fields": {
             "default_model": { "type": "string", "required": false, "description": "Chat model for this user's workspace, initially auto. Takes precedence over the chat_model and model aliases." },
             "default_provider": { "type": "string", "required": false, "description": "Core provider name. Empty allows automatic selection." },
-            "speed_mode": { "type": "string", "required": false, "description": "standard, fast or speed. Inherits from Core when unset." }
+            "speed_mode": { "type": "string", "required": false, "description": "standard, fast or speed. Inherits from Core when unset." },
+            "chat_send_mode": { "type": "string", "required": false, "description": "What sending does while a bot is replying: queue (default) or steer. Saved per user. Null or empty restores the default. Other values return 400." }
           },
-          "response_fields": {"ok": {"type": "boolean"}},
-          "notes": "Selecting a new model without a provider resets the provider to automatic. A provider alone limits routing to that provider. A null or empty speed_mode restores inheritance. Existing Core and Blasto Vibe connection, language, voice and notification settings remain supported."
+          "response_fields": {"ok": {"type": "boolean"}, "chat_send_mode": {"type": "string", "required": false, "description": "The saved mode, when it is the only field sent."}},
+          "notes": "GET /api/state returns chat_send_mode in settings. Sent alone, it can change while a bot is replying. Selecting a new model without a provider resets the provider to automatic. A provider alone limits routing to that provider. A null or empty speed_mode restores inheritance. Existing Core and Blasto Vibe connection, language, voice and notification settings remain supported."
         },
         {
           "method": "POST", "path": "/api/onboarding", "auth": "bearer_or_session",
@@ -1201,7 +1208,7 @@
         },
         {
           "method": "GET", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
-          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments."}, "thinking": {"type": "boolean"}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments. interrupted true marks a reply the user stopped, with the text written so far. steered true marks the message that stopped it."}, "thinking": {"type": "boolean"}, "queued": {"type": "array", "required": false, "description": "Messages waiting for the current reply, oldest first, each with id, text, created_at and optional attachments. Omitted when empty."}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
           "notes": "Flat JSON. Optional parent_id query. context_usage is the usage of the last turn and is omitted before the first one."
         },
         {
@@ -1214,10 +1221,22 @@
             "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."},
             "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."},
             "speed_mode": {"type": "string", "required": false, "description": "Override the bot's mode for this turn with standard, fast or speed."},
+            "send_mode": {"type": "string", "required": false, "description": "What to do while a bot is replying: queue holds the message until the reply ends, steer stops the reply and sends now. Ignored when no bot is replying. Clients send the user's chat_send_mode or the choice made for this message."},
             "dry_run": {"type": "boolean", "required": false}
           },
-          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "meta": {"type": "object"}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
-          "notes": "Flat message JSON. Also accepts answer, mode and voice_model. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage."
+          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "meta": {"type": "object", "required": false, "description": "Omitted for a queued message."}, "queued": {"type": "boolean", "required": false, "description": "True when the message is waiting. It keeps this id when it is sent."}, "steered": {"type": "boolean", "required": false}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "notes": "Flat message JSON. Also accepts answer, mode and voice_model. POST /api/threads/{id}/voice accepts the same fields. Each dry_run preview may include context_usage. Without send_mode, a message sent while a bot is replying returns 400 as before. A full queue returns 400."
+        },
+        {
+          "method": "POST", "path": "/api/threads/{id}/queue/{queuedId}", "auth": "bearer_or_session",
+          "request_fields": {"send_mode": {"type": "string", "required": true, "description": "steer"}},
+          "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "steered": {"type": "boolean"}},
+          "notes": "Stops the current reply and sends this queued message now. The other queued messages keep their order. Flat message JSON. Optional parent_id query for a reply thread. A message that was already sent or removed returns 404."
+        },
+        {
+          "method": "DELETE", "path": "/api/threads/{id}/queue/{queuedId}", "auth": "bearer_or_session",
+          "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "queued": {"type": "array", "description": "The messages still waiting."}},
+          "notes": "Removes a message before it is sent. It was never part of the history. Optional parent_id query. A message that was already sent or removed returns 404."
         },
         {
           "method": "POST", "path": "/api/threads/{id}/voice", "auth": "bearer_or_session",
@@ -2983,7 +3002,7 @@
           "path": "/api/github/repos"
         }
       ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them."
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them. When a user steers, call POST /api/jobs/{id}/stop once for the stopped job. If that fails or is unsupported, ignore the job and its result. Read optional message events from GET /api/jobs/{id} to keep the text written so far. Without them, post a short note that the reply was stopped."
     },
     {
       "service": "core",

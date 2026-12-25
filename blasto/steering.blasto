@@ -1,0 +1,49 @@
+// What happens to a message sent while a bot is replying: interrupt the reply (steer) or wait in line (queue).
+import { Facts, flag, number, text } from "./facts.blasto";
+
+export function sendModeOk(value: string): boolean {
+    return value === "steer" || value === "queue";
+}
+
+// The requested mode, else the saved one, else queue. An unknown request returns nothing.
+export function sendMode(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const requested = input[0] ?? "";
+    const saved = input[1] ?? "";
+    if (requested.length > 0) return sendModeOk(requested) ? requested : "";
+    return sendModeOk(saved) ? saved : "queue";
+}
+
+// A client that names no mode keeps the original refusal while a bot is replying.
+export function sendAction(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const mode = text(input, "mode");
+    if (mode.length > 0 && !sendModeOk(mode)) return "invalid";
+    if (!flag(input, "busy")) return "send";
+    if (mode.length === 0) return "busy";
+    if (mode === "steer") return "steer";
+    return number(input, "queued") >= 20.0 ? "full" : "queue";
+}
+
+// Queued messages can only be removed or used to steer. Nothing else changes them.
+export function queueAction(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const method = text(input, "method");
+    if (method !== "DELETE" && method !== "POST") return "missing";
+    if (method === "POST" && text(input, "mode") !== "steer") return "invalid";
+    if (!flag(input, "found")) return "gone";
+    return method === "DELETE" ? "remove" : "steer";
+}
+
+// A stopped reply always leaves a trace: the text received so far, or a note when there was none.
+export function stoppedReply(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "received") ? "partial" : "note";
+}
+
+// Remaining bots answer first. Then the oldest queued message is sent.
+export function nextStep(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (number(input, "turns") > 0.0) return "turn";
+    return number(input, "queued") > 0.0 ? "queued" : "done";
+}

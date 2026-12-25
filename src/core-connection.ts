@@ -30,6 +30,7 @@ export interface Result {
   report?: string
   human_question?: string | import("./worksheets.ts").HumanQuestion
   error?: string
+  events?: { type?: unknown, timestamp?: unknown, summary?: unknown }[]
 }
 
 export class CoreError extends Error {

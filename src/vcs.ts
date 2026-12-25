@@ -1,6 +1,8 @@
-import type { Settings } from "./core-connection.ts"
+import { CoreError, coreRequest, type Settings } from "./core-connection.ts"
 import { decide, rule } from "./blasto-runtime.ts"
 import { actionContext, guardDownstream, type ActionContext, type Downstream } from "./trust.ts"
+import { translator } from "./i18n/messages.ts"
+import type { Language } from "./i18n/languages.ts"
 
 export const providers = ["github", "bitbucket", "origin"] as const
 export type Provider = typeof providers[number]
@@ -133,8 +135,60 @@ async function execute({ provider, repo }: Repository, env: VcsConfig, baseUrl: 
   throw Error("Invalid VCS operation")
 }
 
-export async function vcsRequest(req: Request, env: VcsConfig, db: SyncKvStorage, settings: Settings, bots: { id: string }[]) {
-  const url = new URL(req.url), path = url.pathname.slice("/api/vcs/".length)
+async function githubReposRequest(req: Request, settings: Settings, lang: Language) {
+  const t = translator(lang)
+  if (!settings.core_url || !settings.core_token) throw Error(t("githubDisconnected"))
+  const method = decide("github-method", [req.method])
+  if (!method) throw Error(t("invalid"))
+  const url = new URL(req.url)
+  try {
+    if (method === "GET") {
+      const query = new URLSearchParams()
+      for (const key of ["project", "account_id"]) {
+        const value = url.searchParams.get(key)
+        if (value) query.set(key, value)
+      }
+      const res = await coreRequest(settings, "/api/github/repos", undefined, 15000, "GET", query)
+      return new Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } })
+    }
+    const body = await req.json<Data>()
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw Error(t("invalid"))
+    const checked = rule<{
+      error: string; name: string; org: string; description: string
+      private: boolean; auto_init: boolean; project: string; account_id: string
+    }>("github-create", {
+      name: text(body.name), org: text(body.org), description: text(body.description),
+      project: text(body.project), account_id: text(body.account_id),
+      private: body.private !== false, auto_init: body.auto_init !== false,
+    })
+    if (checked.error) throw Error(t(checked.error as "enterRepoName" | "enterOrg"))
+    const payload = {
+      name: checked.name, private: checked.private, auto_init: checked.auto_init,
+      ...(checked.org && { org: checked.org }),
+      ...(checked.description && { description: checked.description }),
+      ...(checked.project && { project: checked.project }),
+      ...(checked.account_id && { account_id: checked.account_id }),
+    }
+    const query = new URLSearchParams()
+    if (checked.project) query.set("project", checked.project)
+    if (checked.account_id) query.set("account_id", checked.account_id)
+    const res = await coreRequest(settings, "/api/github/repos", payload, 15000, "POST", query)
+    return new Response(await res.text(), {
+      status: res.status === 200 ? 201 : res.status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    })
+  } catch (error) {
+    if (error instanceof CoreError)
+      return Response.json({ error: error.message }, { status: error.status >= 400 && error.status < 600 ? error.status : 502 })
+    throw error
+  }
+}
+
+export async function vcsRequest(req: Request, env: VcsConfig, db: SyncKvStorage, settings: Settings, bots: { id: string }[], lang: Language = "en") {
+  const url = new URL(req.url)
+  if (url.pathname === "/api/github/repos" || url.pathname === "/api/vcs/github/repos")
+    return githubReposRequest(req, settings, lang)
+  const path = url.pathname.slice("/api/vcs/".length)
   const method = req.method
   if (path === "providers" && method === "GET") return Response.json({ ...metadata, providers, products })
   const data: Data = method === "POST" ? await req.json() : Object.fromEntries(url.searchParams)

@@ -21,7 +21,7 @@ export function workspaceRoute(path: string): string {
     if (under(path, "/api/health") || under(path, "/api/snapshots")
         || under(path, "/api/storage/status") || under(path, "/api/storage/objects")) return "resilience";
     if (path.startsWith("/api/trust/")) return "trust";
-    if (path.startsWith("/api/vcs/")) return "vcs";
+    if (path.startsWith("/api/vcs/") || path === "/api/github/repos") return "vcs";
     if (under(path, "/api/attachments")) return "attachments";
     return "other";
 }

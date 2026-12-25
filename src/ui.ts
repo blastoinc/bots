@@ -52,6 +52,15 @@ label input:not([type=checkbox]),label textarea,label select{display:block;margi
 label:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);cursor:pointer}
 label:has(>input[type=checkbox])>input{flex:none}
 small{display:block}
+.repo-picker{display:flex;flex-direction:column;gap:8px;width:100%}
+.repo-list{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--blasto-surface)}
+.repo-list:empty{display:none}
+.repo-list button{display:block;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:0;background:transparent;text-align:left;color:var(--ink)}
+.repo-list button[aria-selected=true],.repo-list button:hover{background:var(--blasto-surface-hover)}
+.repo-create{display:flex;flex-direction:column;gap:8px}
+.repo-chosen{color:var(--ink);font-size:14px}
+#setupRepo{padding:8px 12px 0}
+@media(max-width:639px){.repo-picker .row,.repo-create{width:100%}}
 
 /* Sidebar: a column on desktop, a drawer below 1024px */
 #navSheet{grid-area:1/1/3/2;position:relative;z-index:20;inset:auto;width:auto;max-height:none;min-width:0;display:flex;flex-direction:column;overflow:visible;padding:10px;background:var(--blasto-bg-sunken);border-right:1px solid var(--line);border-radius:0;box-shadow:none;animation:none}
@@ -300,6 +309,7 @@ ${switcherHeader(lang, urls, hostname)}
 <div id="log"></div>
 <div id="thinking" class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span id="thinkingLabel">${t("thinking")}</span></div></div>
 <form id="setupChat" hidden>
+<div id="setupRepo" hidden></div>
 <div id="replies" class="row wrap"></div>
 <div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
 </form>
@@ -887,6 +897,13 @@ function setupChat(){
   form.hidden=complete
   input.type=step==='token'?'password':'text'
   input.placeholder=step==='token'?t('token'):t('respond')
+  const repoBox=$('setupRepo')
+  repoBox.hidden=step!=='repo'
+  repoBox.replaceChildren()
+  if(step==='repo'){
+    repoBox.innerHTML=repoPickerHtml('setup_repo')
+    bindRepoPicker(repoBox.querySelector('[data-repo-picker]'),{onPick:value=>{input.value=value}})
+  }
   $('replies').replaceChildren()
   if(step==='model')$('replies').innerHTML='<label data-hidden-feature="speed">'+t('speedMode')+'<select id="setupSpeed">'+
     speedOptions('',state.onboarding.speed_modes)+'</select></label>'
@@ -1291,6 +1308,90 @@ $('composer').onsubmit=e=>{
 function input(label,key,value='',type='text',extra=''){
   return '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>'
 }
+function repoPickerHtml(name,value=''){
+  return '<div class="repo-picker" data-repo-picker>'+
+    '<label class="repo-search">'+t('repoSearch')+'<input class="repo-query" type="search" autocomplete="off"></label>'+
+    '<input type="hidden" name="'+name+'" value="'+esc(value)+'">'+
+    '<div class="repo-chosen"'+(value?'':' hidden')+'>'+esc(value)+'</div>'+
+    '<div class="repo-list" role="listbox"></div>'+
+    '<p class="repo-status" hidden></p>'+
+    '<button type="button" class="repo-create-open">'+t('repoCreate')+'</button>'+
+    '<div class="repo-create" hidden>'+
+      '<label>'+t('repoName')+'<input class="repo-new-name" autocomplete="off"></label>'+
+      '<label>'+t('repoOrg')+'<input class="repo-new-org" autocomplete="off"></label>'+
+      '<label><input class="repo-new-private" type="checkbox" checked> '+t('repoPrivate')+'</label>'+
+      '<button type="button" class="repo-create-go">'+t('repoCreateGo')+'</button>'+
+    '</div>'+
+    '<label class="repo-manual">'+t('repoManual')+'<input class="repo-fallback" value="'+esc(value)+'" autocomplete="off"></label>'+
+  '</div>'
+}
+function setRepoPicker(box,value){
+  if(!box)return
+  box.querySelector('[type=hidden]').value=value||''
+  box.querySelector('.repo-fallback').value=value||''
+  box.querySelector('.repo-query').value=value||''
+  const chosen=box.querySelector('.repo-chosen')
+  chosen.hidden=!value
+  chosen.textContent=value||''
+}
+async function bindRepoPicker(box,opts={}){
+  if(!box)return
+  const hidden=box.querySelector('[type=hidden]')
+  const query=box.querySelector('.repo-query')
+  const list=box.querySelector('.repo-list')
+  const status=box.querySelector('.repo-status')
+  const fallback=box.querySelector('.repo-fallback')
+  const create=box.querySelector('.repo-create')
+  let repos=[]
+  const pick=value=>{
+    setRepoPicker(box,value)
+    opts.onPick?.(value)
+  }
+  fallback.oninput=()=>{hidden.value=fallback.value}
+  const draw=()=>{
+    const q=query.value.trim().toLowerCase()
+    const rows=repos.filter(item=>!q||item.full_name.toLowerCase().includes(q)).slice(0,50)
+    list.innerHTML=rows.map(item=>'<button type="button" role="option" data-repo="'+esc(item.full_name)+'" aria-selected="'+(item.full_name===hidden.value)+'">'+
+      esc(item.full_name)+(item.private?' · '+t('repoPrivate'):'')+'</button>').join('')
+    status.hidden=rows.length>0
+    status.textContent=t(repos.length?'repoEmpty':'repoDisconnected')
+    list.querySelectorAll('[data-repo]').forEach(button=>button.onclick=()=>pick(button.dataset.repo))
+  }
+  query.oninput=draw
+  box.querySelector('.repo-create-open').onclick=()=>{create.hidden=!create.hidden}
+  box.querySelector('.repo-create-go').onclick=async()=>{
+    status.hidden=false
+    status.textContent=t('repoCreating')
+    try{
+      const created=await api('vcs/github/repos','POST',{
+        name:box.querySelector('.repo-new-name').value.trim(),
+        org:box.querySelector('.repo-new-org').value.trim()||undefined,
+        private:box.querySelector('.repo-new-private').checked,
+        auto_init:true
+      })
+      const full=created.full_name||created.repo?.full_name
+      if(!full)throw Error(t('repoCreateFailed'))
+      repos=[{full_name:full,private:created.private??created.repo?.private??true},...repos.filter(item=>item.full_name!==full)]
+      pick(full)
+      create.hidden=true
+      status.hidden=false
+      status.textContent=t('repoCreated')
+    }catch(error){
+      status.hidden=false
+      status.textContent=error.message
+    }
+  }
+  try{
+    const data=await api('vcs/github/repos')
+    repos=(Array.isArray(data)?data:data.repos||[]).filter(item=>item&&item.full_name)
+    draw()
+  }catch{
+    list.innerHTML=''
+    status.hidden=false
+    status.textContent=t('repoDisconnected')
+  }
+  if(hidden.value)setRepoPicker(box,hidden.value)
+}
 function area(label,key,value,rows=5){
   return '<label>'+label+'<textarea name="'+key+'" rows="'+rows+'">'+esc(value)+'</textarea></label>'
 }
@@ -1671,7 +1772,7 @@ const sourceControl=()=>openPanel(t('source'),()=>api('vcs/bindings'),bindings=>
   modal.innerHTML='<form id="source"><div class="row"><h2>'+t('source')+'</h2><button type="button" class="icon-btn" id="dismiss" aria-label="'+t('close')+'">✕</button></div>'+
     '<div class="row"><label>Product<select name="product"><option>bots</option><option>core</option><option>vibe</option><option>blasto</option></select></label>'+
     '<label>Provider<select name="provider"><option value="">Auto from URL</option>'+options+'</select></label></div>'+
-    input('Repository URL or owner/repo','repo')+
+    repoPickerHtml('repo')+
     '<button hidden disabled></button><div class="row"><button value="save">Save binding</button><button value="clear" class="btn-danger">Clear binding</button></div>'+
     '<div class="row"><button value="prs">Pull requests</button><button value="actions">Actions / pipelines</button></div>'+
     '<details><summary>New pull request</summary>'+input('Title','title')+input('Head branch','head')+input('Base branch','base','main')+
@@ -1687,14 +1788,25 @@ const sourceControl=()=>openPanel(t('source'),()=>api('vcs/bindings'),bindings=>
     '<button value="cancel">Cancel run…</button></details><div id="results" aria-live="polite"></div></form>'
   $('dismiss').onclick=()=>modal.close()
   const form=$('source'), fields=form.elements, out=$('results')
+  const picker=form.querySelector('[data-repo-picker]')
+  function syncRepoMode(){
+    const github=!fields.provider.value||fields.provider.value==='github'
+    picker.querySelector('.repo-search').hidden=!github
+    picker.querySelector('.repo-list').hidden=!github
+    picker.querySelector('.repo-create-open').hidden=!github
+    if(!github)picker.querySelector('.repo-create').hidden=true
+  }
   function restore(){
     const product=fields.product.value, saved=bindings[product]
     fields.provider.value=saved?.provider||''
-    fields.repo.value=saved?.repo||'blastoinc/'+product
+    setRepoPicker(picker,saved?.repo||'blastoinc/'+product)
     fields.number.value=fields.run.value=out.textContent=''
+    syncRepoMode()
   }
   fields.product.onchange=restore
+  fields.provider.onchange=syncRepoMode
   restore()
+  bindRepoPicker(picker)
   const buttons=form.querySelectorAll('button[value]')
   const actionVerbs={save:'save',clear:'delete',create:'create',comment:'send',approve:'approve',request_changes:'send',
     'merge-status':'check',merge:'work',trigger:'start',cancel:'cancel'}
@@ -2013,8 +2125,9 @@ function createInVibe(id,project){
     (project?'<option value="create_task">Task</option><option value="create_artifact">Artifact</option><option value="create_subproject">Subproject</option>':'')+
     '<option value="project">New project</option></select></label>'+
     (project?'<small>Linked to '+esc(project.name)+'</small>':'')+
-    input(t('name'),'name','','text','required')+area('Details','description',$('draft').value),async d=>{
-      if(d.type==='project')await api('vibe/projects','POST',{name:d.name,description:d.description})
+    input(t('name'),'name','','text','required')+area('Details','description',$('draft').value)+
+    '<div id="vibeRepo">'+repoPickerHtml('repo')+'</div>',async d=>{
+      if(d.type==='project')await api('vibe/projects','POST',{name:d.name,description:d.description,...(d.repo?{repo:d.repo}:{})})
       else{
         if(!created)await api('vibe/projects/'+encodeURIComponent(project.id)+'/actions','POST',{...d,content:d.description})
         created=true
@@ -2022,6 +2135,11 @@ function createInVibe(id,project){
       }
       if(current?.id===id)select(id)
     },null,false,'create',{once:true})
+  const form=$('modal').querySelector('form'), slot=$('vibeRepo'), type=form.elements.type
+  const sync=()=>{slot.hidden=type.value!=='project'}
+  type.onchange=sync
+  sync()
+  bindRepoPicker(slot.querySelector('[data-repo-picker]'))
 }
 const storage=()=>openPanel(t('storageSetup'),()=>api('storage/config'),({config,database_status:status})=>{
   const schema=${JSON.stringify(fields)}

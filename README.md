@@ -58,7 +58,7 @@ The dry run only prints the plan. The script saves generated backend credentials
 After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The first question offers **Hyperdrive with MySQL (recommended)**, **D1** and **Built-in storage** unless the deployment already sets the database. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
 
 1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Pinned Worker credentials take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
-2. Optionally choose a primary repo (`owner/repo`) for the active project and a routing policy. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
+2. Optionally choose a primary repo for the active project and a routing policy. Search connected GitHub repositories, create a new one, or enter `owner/repo`. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
 3. Select at least one provider, choose a model or enter a custom ID, and optionally choose a speed mode. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
 4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
 
@@ -256,11 +256,15 @@ Set Worker secrets `GITHUB_TOKEN`, `BITBUCKET_TOKEN` (Cloud bearer access token)
 GitHub sign-in. Authenticated users and API key holders share the team's tokens,
 so limit each token to the repositories and operations the team needs.
 
-Open **Source control** to choose a provider and enter an owner/repository pair
+Open **Source control** to choose a provider. For GitHub, search connected
+repositories or create a new one. You can still enter an owner/repository pair
 or paste a clone URL. Bare names default to GitHub. Save a binding to reuse a
 repository for `core`, `vibe`, `bots` or `blasto`. For example, POST
 `{"product":"bots","repo":"https://bitbucket.org/blastoinc/bots"}` to
 `/api/vcs/bindings`, then GET `/api/vcs/prs?product=bots`.
+GET `/api/vcs/github/repos` and GET `/api/github/repos` list GitHub repositories
+through Blasto Core. POST either path with `{ "name", "org?", "description?",
+"private?", "auto_init?", "project?", "account_id?" }` to create a repository.
 
 All routes below use the existing authentication and the prefix `/api/vcs/`.
 Pass `repo` and optional `provider` or a bound `product` in the query for reads

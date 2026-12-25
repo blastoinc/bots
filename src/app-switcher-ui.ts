@@ -6,9 +6,10 @@ export const switcherStyle = String.raw`
 :root{--blasto-topbar-h:56px}
 .blasto-topbar{min-height:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px))}
 .blasto-topbar-nav{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1 1 auto;min-width:0;width:auto;padding:0;overflow:visible;background:none;border:0}
-.blasto-topbar #logout{margin-left:auto;flex:none}
 .headerActions,.blasto-topbar-nav{display:flex;align-items:center;gap:8px}
-.headerActions>button,.headerActions>select,.blasto-topbar-nav>button,.blasto-topbar-nav>select{width:auto;min-height:40px;padding:0 12px;font-size:14px}
+.headerActions>button,.headerActions>select,.blasto-topbar-nav>button,.blasto-topbar-nav>select{width:auto;min-height:44px;padding:0 12px}
+#sheetTools .headerActions{display:grid}
+#sheetTools .headerActions>*{width:100%}
 .appAnnouncement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #appSwitch{position:relative;max-width:240px;min-width:0;font:500 14px/20px var(--blasto-font-body)}
 #appSwitch img{width:24px;height:24px;flex:none;display:block;border-radius:21.875%}
@@ -39,14 +40,9 @@ export const switcherStyle = String.raw`
 #appOptions [role=presentation]{padding:16px;color:var(--muted);text-align:center}
 #sheetApps:not(:empty){margin:12px 0;padding-bottom:12px;border-bottom:1px solid var(--line)}
 #sheetApps img{width:24px;height:24px;border-radius:21.875%}
-@media(min-width:768px){.topbar-title,#account,#menu{display:none!important}}
-@media(min-width:768px) and (max-width:1023px){.blasto-topbar-nav>[data-blasto-theme-control],.headerActions>[data-blasto-theme-control]{display:none}}
 @media(max-width:767px){
  #appMenu footer{display:none}
  .appMark span:not(.appChevron){position:absolute;width:1px;height:1px;clip-path:inset(50%)}
- .headerActions,.blasto-topbar-nav{display:grid;gap:10px}
- .headerActions>button,.headerActions>select,.blasto-topbar-nav>button,.blasto-topbar-nav>select{width:100%;min-height:44px}
- .blasto-topbar #logout{width:auto;min-height:40px;padding:0 12px}
 }
 @media(prefers-reduced-motion:no-preference){
  .appMark,.appMark .appChevron{transition:background-color 120ms ease-out,color 120ms}
@@ -62,7 +58,7 @@ const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll(
 export function switcherHeader(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
   const t = catalogs[lang]
   const apps = switcherMenu(hostname, urls)
-  return `<div id="appSwitch"><button type="button" class="appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}"><img src="/repo-icons/bots.svg" alt="" aria-hidden="true"><span>Blasto Bots</span><span class="appChevron" aria-hidden="true">▾</span></button><div id="appMenu" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script>`
+  return `<div id="appSwitch"><button type="button" class="appMark" data-hidden-feature="apps" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}"><img src="/repo-icons/bots.svg" alt="" aria-hidden="true"><span>Blasto Bots</span><span class="appChevron" aria-hidden="true">▾</span></button><div id="appMenu" data-hidden-feature="apps" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" data-hidden-feature="apps" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script>`
 }
 
 export function switcherScript(lang: Language = "en") {

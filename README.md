@@ -379,12 +379,14 @@ Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name 
 
 ### Appearance and shared UI
 
-The default view is Chat. The left sidebar lists bots and threads, with search, filters and New chat. Open Settings from the gear or the sidebar for workspace, bots, channels, schedules, AI providers, members, appearance and license. Choose System, Light or Dark under Appearance. Light uses Clean Studio surfaces and Dark uses Midnight IDE surfaces. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Settings and Sign out. Settings holds appearance (System, Light or Dark), language and your account. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+
+Workspace settings, bot editing, Security, Schedules, Shared Spaces, voice mode, message details and other secondary controls are hidden by default. Add `?legacy_ui=1` to the workspace address to show them for one page load, or set `LEGACY_UI_ENABLED` to `true` in `src/shell_ui.ts` to show them for everyone. Hiding changes only the page. APIs, routes and permissions are the same. Sections of this README that mention those controls need the option on.
 
 Colors, buttons, notices and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the `ui` folder from `blastoinc/branding` and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`.
 
 ### Cross-app switcher
 
-Every Bots page uses the unified top bar. Select Blasto Bots in the top left to open the six-app menu, or press Cmd/Ctrl+K to search. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu. Sign out stays at the far right while you are signed in.
+Press Cmd/Ctrl+K to search the Blasto apps. With hidden controls shown, you can also select Blasto Bots in the top left to open the six-app menu. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu.
 
 Authenticated `GET /api/app-switcher` uses the verified installation manifest and Core product scopes. Signed `tenant.instance_urls` or `instance_urls` entries keyed by app ID take precedence over `COMMAND_CENTER_PUBLIC_URL`, `CORE_PUBLIC_URL`, `VIBE_PUBLIC_URL`, `PULSE_PUBLIC_URL`, `BOTS_PUBLIC_URL` and `ADMIN_PUBLIC_URL`. The first five also accept `COMMAND_CENTER_URL`, `CORE_URL` (then `CORE_SSO_URL`), `VIBE_URL`, `PULSE_URL` and `PUBLIC_URL`, respectively. Configure public HTTPS origins without paths, credentials, queries or fragments. Local HTTP requires `BLASTO_LOCAL_MODE=true` and localhost or 127.0.0.1. When those URLs are unset and the page is on `*.dev.blasto.dev` or `*.blasto.dev`, the menu falls back to the matching sibling origins. Admin in the API payload still requires an explicit destination and Core operator access. Core sign-in reuses the browser session without passing credentials in links.

@@ -1,8 +1,24 @@
 import { themeHead, version } from "./blasto-ui.ts"
+import { dark, light, themeStyle } from "./theme_ui.ts"
 import type { Key } from "./i18n/messages.ts"
+
+/**
+ * Turns every [data-hidden-feature] element back on. The code and routes behind them always ship.
+ * Adding ?legacy_ui=1 to the address does the same for one page load.
+ */
+export const LEGACY_UI_ENABLED = false
+export const legacyAttribute = (on = LEGACY_UI_ENABLED) => on ? " data-legacy-ui" : ""
 
 /** Shared document head. The theme script must stay first so the page never paints in the wrong theme. */
 export const pageHead = `<head>${themeHead}
+<script>
+(function(root){
+  if(new URLSearchParams(location.search).get('legacy_ui')==='1')root.setAttribute('data-legacy-ui','')
+  try{if(localStorage.getItem('blasto.bots.sidebar')==='collapsed')root.setAttribute('data-sidebar','collapsed')}catch(e){}
+})(document.documentElement)
+</script>
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="${light["--blasto-bg"]}">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="${dark["--blasto-bg"]}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Blasto Bots</title>
 <link rel="stylesheet" href="/blasto-ui.css?v=${version}">`
@@ -10,12 +26,28 @@ export const pageHead = `<head>${themeHead}
 export const pageBody = '<body data-module="bots" data-blasto-module="bots">'
 export const kitScript = `<script src="/blasto-ui.js?v=${version}"></script>`
 
+const glyphs = {
+  menu: '<path d="M4 8h16M4 16h11"/>',
+  panel: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/>',
+  compose: '<path d="M12 4.5H8A3.5 3.5 0 0 0 4.5 8v8A3.5 3.5 0 0 0 8 19.5h8a3.5 3.5 0 0 0 3.5-3.5v-4"/><path d="M18.2 3.9a1.7 1.7 0 0 1 2.4 2.4L13 13.9l-3.2.8.8-3.2z"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  up: '<path d="M12 19V5.5M6 11.5l6-6 6 6"/>',
+  down: '<path d="m7 10 5 5 5-5"/>',
+  close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
+  settings: '<path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.5"/><circle cx="8.5" cy="16.5" r="2.5"/>',
+  signOut: '<path d="M10 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h3M15 8l4 4-4 4M19 12H10"/>',
+}
+export const glyph = (name: keyof typeof glyphs) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${glyphs[name]}</svg>`
+
 // Zero specificity, so every shared Blasto UI class wins. Matches .btn.btn-secondary, which run() adds on first use.
-export const baseStyle = String.raw`
+export const baseStyle = themeStyle + String.raw`
+:root:not([data-legacy-ui]) [data-hidden-feature]{display:none!important}
+.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 :where(button,.button){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--blasto-control-h);padding:0 16px;
  background:var(--blasto-surface);color:var(--blasto-ink);border:1px solid var(--blasto-line-strong);border-radius:var(--blasto-radius-md);
  font:600 14px/1.2 var(--blasto-font-body);text-decoration:none;cursor:pointer}
-:where(button:not(:disabled)):hover{background:var(--blasto-accent-soft);border-color:var(--blasto-accent)}
+:where(button:not(:disabled)):hover,.btn-secondary:hover:where(:not(:disabled)){background:var(--blasto-surface-hover);border-color:var(--blasto-line-strong)}
 :where(button:disabled:not([aria-busy=true])){opacity:.55;cursor:not-allowed}
 .primary{background:var(--blasto-primary-fill);background-origin:border-box;color:var(--blasto-on-accent);border-color:transparent;box-shadow:var(--blasto-shadow-primary)}
 .primary:hover:where(:not(:disabled)){background:var(--blasto-primary-fill-hover);background-origin:border-box;border-color:transparent}
@@ -23,6 +55,7 @@ export const baseStyle = String.raw`
 :where(input:not([type=checkbox]),select){min-height:var(--blasto-control-h)}
 :where(input[type=checkbox]){width:20px;height:20px;margin:0;vertical-align:middle;accent-color:var(--blasto-accent)}
 .theme-segmented>button{display:block;box-shadow:none}
+.theme-segmented small{display:none}
 a{color:var(--blasto-accent-text)}
 @media(min-width:1024px) and (pointer:fine){:where(button,.button){min-height:var(--blasto-control-h-desktop)}}
 `
@@ -81,7 +114,7 @@ function notify(message,kind='success'){
 function errorSlot(button){
   // Keep the message inside a sticky action bar, and below a row instead of between its buttons.
   const bar=button.closest('.actions,.action-group')
-  const anchor=button.closest('.row,.item,.waitlist-row')||button
+  const anchor=button.closest('.row,.item,.waitlist-row,.tools')||button
   let box=bar?bar.querySelector('.action-error'):anchor.nextElementSibling
   if(!box?.classList.contains('action-error')){
     box=document.createElement('div')
@@ -198,31 +231,61 @@ function connection(error){
 window.onunhandledrejection=e=>notify(String(e.reason?.message||e.reason||t('failed')),'error')
 `
 
-export const navSheet = (t: (key: Key) => string) => `<div id="navSheet" class="blasto-nav-sheet" aria-labelledby="sheetTitle" hidden>
-<div class="row"><h2 id="sheetTitle">${t("menu")}</h2><button type="button" class="icon-btn" id="sheetClose" data-blasto-nav-close aria-label="${t("close")}">✕</button></div>
-<div id="sheetApps"></div><div id="sheetPages"></div><div id="sheetTools"></div></div>`
+/** One sidebar. It sits beside the chat on desktop and becomes a drawer with a backdrop on iPad and phones. */
+export const navSheet = (t: (key: Key) => string) => `<aside id="navSheet" class="blasto-nav-sheet" aria-label="${t("chats")}">
+<div class="brand"><img src="/repo-icons/bots.svg" alt="" width="26" height="26"><span>Blasto Bots</span>
+<button type="button" class="icon-btn" id="sidebarToggle" aria-controls="nav" aria-expanded="true" aria-label="${t("toggleSidebar")}" title="${t("toggleSidebar")}">${glyph("panel")}</button>
+<button type="button" class="icon-btn" id="sheetClose" data-blasto-nav-close aria-label="${t("close")}">${glyph("close")}</button></div>
+<div id="sheetApps" data-hidden-feature="apps"></div>
+<nav id="nav" aria-label="${t("chats")}"></nav>
+<nav id="settingsNav" data-hidden-feature="settings" hidden aria-label="${t("settings")}"></nav>
+<div id="sheetTools" data-hidden-feature="header"></div>
+<div id="accountBox"><button type="button" id="account" aria-expanded="false" aria-controls="accountMenu" aria-label="${t("account")}"><span class="face" id="accountInitial" aria-hidden="true"></span><span class="t" id="accountName"></span></button>
+<div id="accountMenu" hidden><button type="button" id="settings" class="nav-item">${glyph("settings")}<span id="settingsLabel">${t("settings")}</span></button>
+<button type="button" id="signOut" class="nav-item">${glyph("signOut")}<span id="signOutLabel">${t("logout")}</span></button></div></div></aside>`
 
-// Navigation and header tools exist once. They move into the sheet on phones, so handlers and IDs stay the same.
 export const navScript = String.raw`
-const wide=matchMedia('(min-width: 768px)')
+const wide=matchMedia('(min-width: 1024px)')
+const sheet=$('navSheet')
+BlastoUI.initNavSheet(sheet)
+// The shared sheet helper owns the drawer: backdrop, focus trap, Escape, scroll lock and returning focus.
 function placeNav(){
   BlastoUI.closeNavSheet()
-  if(wide.matches){
-    document.querySelector('main').prepend($('nav'))
-    document.querySelector('.blasto-topbar-nav').append($('headerActions'))
-  }else{
-    $('sheetPages').append($('nav'))
-    $('sheetTools').append($('headerActions'))
-  }
+  sheet.hidden=!wide.matches
+  $('botSwitch').disabled=wide.matches
+  if(wide.matches)for(const name of ['role','aria-modal','tabindex'])sheet.removeAttribute(name)
+  ;(wide.matches?document.querySelector('.blasto-topbar-nav'):$('sheetTools')).append($('headerActions'))
 }
 placeNav()
 wide.addEventListener('change',placeNav)
-BlastoUI.initNavSheet($('navSheet'))
-$('account').addEventListener('click',()=>$('sheetTools').scrollIntoView({block:'nearest'}))
+function drawToggle(){
+  $('sidebarToggle').setAttribute('aria-expanded',String(document.documentElement.dataset.sidebar!=='collapsed'))
+}
+drawToggle()
+$('sidebarToggle').onclick=()=>{
+  const collapsed=document.documentElement.toggleAttribute('data-sidebar')
+  if(collapsed)document.documentElement.dataset.sidebar='collapsed'
+  try{localStorage.setItem('blasto.bots.sidebar',collapsed?'collapsed':'open')}catch{}
+  drawToggle()
+}
+function accountMenu(open){
+  $('accountMenu').hidden=!open
+  $('account').setAttribute('aria-expanded',String(open))
+}
+$('account').onclick=()=>accountMenu($('accountMenu').hidden)
+$('accountMenu').addEventListener('click',()=>accountMenu(false))
+document.addEventListener('click',e=>{if(!$('accountBox').contains(e.target))accountMenu(false)})
+$('accountBox').onkeydown=e=>{
+  if(e.key!=='Escape'||$('accountMenu').hidden)return
+  // Close the menu first. A second Escape closes the drawer.
+  e.stopPropagation()
+  accountMenu(false)
+  $('account').focus()
+}
 $('nav').addEventListener('click',e=>{
   if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
 },true)
-$('settingsNav')?.addEventListener('click',e=>{
+$('settingsNav').addEventListener('click',e=>{
   if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
 },true)
 function markNav(button){
@@ -234,7 +297,7 @@ function markNav(button){
 }
 function navItems(){
   $('nav').querySelectorAll('button:not([data-pin])').forEach(b=>b.classList.add('nav-item'))
-  $('settingsNav')?.querySelectorAll('button').forEach(b=>b.classList.add('nav-item'))
+  $('settingsNav').querySelectorAll('button').forEach(b=>b.classList.add('nav-item'))
 }
 function pageTitle(text){
   $('title').textContent=text
@@ -270,6 +333,13 @@ const appearance=(()=>{
     const {theme_preference,synced}=await api('profile/theme').catch(()=>({}))
     if(synced&&serial===choice&&next===account)BlastoUI.setPreference(theme_preference,{notify:false})
   }
+  // The browser bar takes the page color, also when the choice differs from the device.
+  function paintBar(){
+    const color=getComputedStyle(document.documentElement).getPropertyValue('--blasto-bg').trim()
+    if(color)document.querySelectorAll('meta[name=theme-color]').forEach(meta=>meta.content=color)
+  }
+  document.addEventListener('blasto:themechange',paintBar)
+  paintBar()
   function localize(){
     document.querySelectorAll('[data-blasto-theme-control]').forEach(control=>{
       control.replaceChildren()

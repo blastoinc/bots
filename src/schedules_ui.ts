@@ -27,7 +27,7 @@ function drawSchedules({schedules}){
   root.querySelectorAll('[data-index]').forEach(card=>{
     const s=schedules[card.dataset.index],failed=s.last_run?.status==='failed'
     report(card.querySelector('[data-status]'),{kind:failed?'danger':'neutral',label:failed?t('scheduleFailedRun'):'',
-      summary:t('scheduleNext')+' · '+(formatDateTime(s.next_run_at)||'–')+' · '+t('scheduleLast')+' · '+(formatDateTime(s.last_run?.started_at)||'–')})
+      summary:t('scheduleNext')+' · '+(formatDateTime(s.next_run_at)||'-')+' · '+t('scheduleLast')+' · '+(formatDateTime(s.last_run?.started_at)||'-')})
     const buttons=card.querySelectorAll('[data-action]')
     buttons.forEach(b=>{
       const action=b.dataset.action

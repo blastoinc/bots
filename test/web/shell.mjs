@@ -33,7 +33,7 @@ function memory() {
 }
 
 /** Opens a page against the real app, with a phone or desktop viewport. */
-async function open(t, { page = html("en"), phone = false, reply = () => undefined } = {}) {
+async function open(t, { page = html("en"), url = "https://bots.test/", phone = false, reply = () => undefined } = {}) {
   const app = new App(memory(), {}, async () => { throw Error("offline") })
   const calls = [], errors = []
   let closed = false
@@ -41,7 +41,7 @@ async function open(t, { page = html("en"), phone = false, reply = () => undefin
   virtualConsole.on("jsdomError", error => { if (error.type !== "not implemented" && !/Not implemented|stylesheet/.test(error.message)) errors.push(error) })
   const dom = new JSDOM(page.replace(/<script src="\/blasto-ui\.js[^>]*><\/script>/, () => "<script>" + js + "</script>")
     .replace(/<link rel="stylesheet"[^>]*>/, ""), {
-    url: "https://bots.test/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
+    url, runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
     beforeParse(window) {
       const media = new Map()
       window.matchMedia = query => {
@@ -83,55 +83,180 @@ async function open(t, { page = html("en"), phone = false, reply = () => undefin
   const $ = id => document.getElementById(id)
   return { window, document, $, calls, errors, toasts: () => Array.from(document.querySelectorAll(".toast-message"), x => x.textContent) }
 }
-async function workspace(t, options) {
-  const page = await open(t, options)
-  await until(() => page.$("settings"), "sidebar")
+/** legacy shows the hidden workspace controls, as LEGACY_UI_ENABLED does. */
+async function workspace(t, { legacy = false, ...options } = {}) {
+  const page = await open(t, { page: html("en", {}, "", legacy), ...options })
+  await until(() => page.$("newChat"), "sidebar")
   return page
 }
+/** Clicks through New chat to a new bot, the same way a person does. */
+async function createBot({ $, document }, name) {
+  $("newChat").click()
+  $("pickNewBot").click()
+  $("panel").querySelector("form").elements.name.value = name
+  $("panel").querySelector(".primary").click()
+  await until(() => $("nav").textContent.includes(name) && !$("composer").hidden, name)
+  for (const dialog of document.querySelectorAll("dialog")) dialog.close()
+}
+/** What the page shows with styles applied to hidden features. */
+const shown = element => !element.closest("[hidden]") && (element.ownerDocument.documentElement.hasAttribute("data-legacy-ui") || !element.closest("[data-hidden-feature]"))
 
-test("the phone sheet holds navigation and tools, locks scrolling and returns focus", async t => {
+test("the drawer opens from the menu or the bot name, locks scrolling and returns focus", async t => {
   const { $, document, window, errors } = await workspace(t, { phone: true })
   const sheet = $("navSheet"), menu = $("menu")
-  assert.ok(sheet.contains($("nav")) && sheet.contains($("language")))
-  assert.equal($("logout").parentElement, document.querySelector("header"))
+  assert.ok(sheet.contains($("nav")) && sheet.contains($("language")) && sheet.contains($("account")))
   assert.equal(sheet.hidden, true)
-  menu.focus()
-  menu.click()
-  assert.equal(sheet.hidden, false)
-  assert.equal(menu.getAttribute("aria-expanded"), "true")
-  assert.ok(document.documentElement.classList.contains("blasto-scroll-locked"))
-  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
-  assert.equal(sheet.hidden, true)
-  assert.equal(document.activeElement, menu)
-  assert.equal(document.documentElement.classList.contains("blasto-scroll-locked"), false)
+  for (const opener of [menu, $("botSwitch")]) {
+    opener.focus()
+    opener.click()
+    assert.equal(sheet.hidden, false)
+    assert.equal(opener.getAttribute("aria-expanded"), "true")
+    assert.ok(document.documentElement.classList.contains("blasto-scroll-locked"))
+    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    assert.equal(sheet.hidden, true)
+    assert.equal(document.activeElement, opener)
+    assert.equal(document.documentElement.classList.contains("blasto-scroll-locked"), false)
+  }
   menu.click()
   document.querySelector(".blasto-nav-backdrop").click()
   assert.equal(sheet.hidden, true)
   menu.click()
+  $("newChat").click()
+  assert.equal(sheet.hidden, true, "Choosing a page closes the drawer")
+  assert.equal($("topTitle").textContent, en.newChat)
+  menu.click()
+  $("account").click()
+  assert.equal(sheet.hidden, false, "The account menu opens inside the drawer")
   $("settings").click()
-  assert.equal(sheet.hidden, true, "Choosing a page closes the sheet")
-  $("workers").click()
-  assert.equal($("workers").getAttribute("aria-current"), "page")
-  assert.equal($("topTitle").textContent, en.workers)
+  assert.equal(sheet.hidden, true)
+  assert.ok($("modal").open && $("settingsHome"))
   assert.deepEqual(errors, [])
 })
 
-test("wide screens keep navigation in the page", async t => {
-  const { $, document } = await workspace(t)
-  assert.equal($("nav").parentElement, document.querySelector("main"))
+test("the phone top bar has three items", async t => {
+  const { $, document } = await workspace(t, { phone: true })
+  const header = document.querySelector("header.blasto-topbar")
+  const items = Array.from(header.querySelectorAll("button,select,a")).filter(shown)
+  assert.deepEqual(items, [$("menu"), $("botSwitch"), $("newChatTop")])
+  $("newChatTop").click()
+  assert.equal($("log").querySelector("h2").textContent, en.chooseBot)
+})
+
+test("wide screens keep the sidebar in the page and remember when it is collapsed", async t => {
+  const { $, document, window } = await workspace(t)
+  const root = document.documentElement, toggle = $("sidebarToggle")
+  assert.equal($("navSheet").hidden, false)
+  assert.equal($("navSheet").hasAttribute("role"), false)
+  assert.equal($("botSwitch").disabled, true)
   assert.equal($("headerActions").parentElement.className, "blasto-topbar-nav")
-  assert.equal($("logout").parentElement, document.querySelector("header"))
+  toggle.click()
+  assert.equal(root.dataset.sidebar, "collapsed")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(window.localStorage.getItem("blasto.bots.sidebar"), "collapsed")
+  toggle.click()
+  assert.equal(root.hasAttribute("data-sidebar"), false)
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(window.localStorage.getItem("blasto.bots.sidebar"), "open")
+})
+
+test("New chat offers every bot, and recent chats keep IDs only", async t => {
+  const page = await workspace(t)
+  const { $, window, errors } = page
+  await createBot(page, "Ada")
+  await createBot(page, "Bea")
+  $("draft").value = "A private draft"
+  $("newChat").click()
+  const picks = Array.from($("log").querySelectorAll("[data-pick]"))
+  const ada = picks.find(b => b.textContent === "Ada")
+  assert.ok(ada && picks.some(b => b.textContent === "Bea"))
+  assert.equal($("composer").hidden, true)
+  ada.click()
+  await until(() => $("topTitle").textContent === "Ada" && !$("composer").hidden, "chat with Ada")
+  await until(() => $("log").textContent.includes(en.greeting), "greeting")
+  assert.equal($("draft").value, "")
+  assert.ok($("navList").textContent.includes(en.recents))
+  const key = Object.keys(window.localStorage).find(k => k.startsWith("blasto.bots.recents."))
+  const saved = window.localStorage.getItem(key)
+  assert.equal(JSON.parse(saved)[0], ada.dataset.pick)
+  assert.doesNotMatch(saved, /Ada|Bea|draft/)
+  assert.deepEqual(errors, [])
+})
+
+test("only chat controls show by default, and the flag or ?legacy_ui=1 brings the rest back", async t => {
+  const page = await workspace(t)
+  await createBot(page, "Ada")
+  const { $, window, document } = page
+  await until(() => !$("vibe").hidden, "loaded chat")
+  for (const id of ["helpOpen", "language", "settingsGear", "logout", "titleRow", "liveBrowser", "edit", "vibe", "pick", "createVibe",
+    "speedMode", "contextMeter", "voice", "voiceBar", "workspace", "settingsNav", "appMenu", "schedules", "aiKeys", "systemContext", "plans",
+    "vibeActivity", "openRemote", "workers", "health", "vcs", "security", "waitlist", "walk", "licenseNav", "trustOpen"]) {
+    assert.ok($(id), id + " stays in the page")
+    assert.equal(shown($(id)), false, id)
+  }
+  for (const selector of ['[data-open="setup"]', "[data-filter]", "[data-pin]", ".nav-item small", ".appMark", "header [data-blasto-theme-control]"])
+    for (const element of document.querySelectorAll(selector)) assert.equal(shown(element), false, selector)
+  for (const badge of $("nav").querySelectorAll(".badge")) assert.equal(shown(badge), false, "badge")
+  for (const id of ["newChat", "navSearch", "account", "draft", "attach", "model", "send"]) assert.equal(shown($(id)), true, id)
+
+  const draw = m => {
+    const box = document.createElement("div")
+    box.innerHTML = window.bubble({ id: "m", sender: "Ada", sender_type: "bot", text: "Done", created_at: Date.now(), ...m })
+    document.body.append(box)
+    return box
+  }
+  const plain = draw({ meta: { model: "claude-opus-5-6", provider: "claude", speed: "standard" } })
+  for (const element of plain.querySelectorAll("small,.tech,.reply")) assert.equal(shown(element), false)
+  assert.equal(plain.querySelector(".who").classList.contains("shown"), false)
+  assert.equal(shown(draw({ reply_count: 2 }).querySelector(".reply")), true, "A message with replies keeps its thread link")
+  assert.equal(draw({ to: "Bea" }).querySelector(".who").classList.contains("shown"), true, "A handoff says who is speaking")
+
+  const css = html("en")
+  assert.match(css, /:root:not\(\[data-legacy-ui\]\) \[data-hidden-feature\]\{display:none!important\}/)
+  assert.match(css, /<html lang="en" dir="ltr">/)
+  assert.match(html("en", {}, "", true), /<html lang="en" dir="ltr" data-legacy-ui>/)
+  const legacy = await workspace(t, { page: css, url: "https://bots.test/?legacy_ui=1" })
+  assert.ok(legacy.document.documentElement.hasAttribute("data-legacy-ui"))
+  legacy.$("settings").click()
+  assert.equal(legacy.$("settingsNav").hidden, false)
+  assert.equal(shown(legacy.$("security")), true)
+})
+
+test("Settings shows only appearance, language and account, and signs out", async t => {
+  const { $, document, calls, window, errors } = await workspace(t)
+  $("account").click()
+  assert.equal($("account").getAttribute("aria-expanded"), "true")
+  $("settings").click()
+  assert.equal($("accountMenu").hidden, true)
+  const home = $("settingsHome"), rows = Array.from(home.children)
+  assert.ok($("modal").open && $("modal").contains(home))
+  assert.equal(rows.length, 3)
+  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.accountName][i])))
+  assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
+  const language = $("prefLanguage")
+  language.value = "es"
+  language.dispatchEvent(new window.Event("change"))
+  await until(() => document.documentElement.lang === "es" && $("settingsHome")?.textContent.includes(es.appearance), "Spanish")
+  assert.deepEqual(calls.find(c => c.path === "/api/settings" && c.method === "PUT").body, { preferred_language: "es" })
+  assert.equal($("newChat").textContent, es.newChat)
+  assert.equal($("signOutLabel").textContent, es.logout)
+  $("settingsSignOut").click()
+  await until(() => calls.some(c => c.path === "/api/logout" && c.method === "POST"), "sign out")
+  assert.deepEqual(errors, [])
+})
+
+test("Help links open while the Help button is hidden", async t => {
+  for (const hash of ["#help/docs", "#help/assistant"]) {
+    const { $, document, errors } = await workspace(t, { url: "https://bots.test/" + hash })
+    assert.equal(shown($("helpOpen")), false)
+    await until(() => document.querySelector("dialog[open]"), hash)
+    assert.deepEqual(errors, [])
+  }
 })
 
 test("settings keeps an unsent draft and restores chat navigation", async t => {
-  const { $, window } = await workspace(t)
-  $("nav").querySelector('[data-open]:not([data-open="setup"])')?.click()
-  if ($("composer").hidden) {
-    $("newbots").click()
-    $("panel").querySelector("form").elements.name.value = "Ada"
-    $("panel").querySelector(".primary").click()
-    await until(() => !$("composer").hidden, "direct chat")
-  }
+  const page = await workspace(t, { legacy: true })
+  const { $, window } = page
+  await createBot(page, "Ada")
   $("draft").value = "Keep this draft"
   $("settingsGear").click()
   await until(() => $("settingsHome"), "Settings view")
@@ -140,24 +265,20 @@ test("settings keeps an unsent draft and restores chat navigation", async t => {
   await until(() => !$("composer").hidden, "chat restored")
   assert.equal($("nav").hidden, false)
   assert.equal($("draft").value, "Keep this draft")
-  window.matchMedia("(min-width: 768px)").matches = false
-  $("settingsGear").click()
-  await until(() => $("settingsHome"), "Settings after resize")
-  window.matchMedia("(min-width: 768px)").onchange?.({ matches: false })
-  assert.equal($("nav").hidden, false, "Phone layout keeps the chat list available")
+  const wide = window.matchMedia("(min-width: 1024px)")
+  wide.matches = false
+  wide.onchange()
+  assert.equal($("navSheet").hidden, true, "A narrower window turns the sidebar into a drawer")
+  assert.ok($("sheetTools").contains($("headerActions")))
+  assert.equal($("draft").value, "Keep this draft")
 })
 
 test("the unread filter follows live unread counts", async t => {
   let unread = { total: 0, threads: {}, replies: {} }
-  const { $ } = await workspace(t, { reply: ({ path }) =>
+  const page = await workspace(t, { legacy: true, reply: ({ path }) =>
     path === "/api/state/unread" ? Response.json(unread) : undefined })
-  for (const name of ["Ada", "Bea"]) {
-    $("newbots").click()
-    $("panel").querySelector("form").elements.name.value = name
-    $("panel").querySelector(".primary").click()
-    await until(() => $("nav").textContent.includes(name), name)
-    for (const dialog of $("panel").ownerDocument.querySelectorAll("dialog")) dialog.close()
-  }
+  const { $ } = page
+  for (const name of ["Ada", "Bea"]) await createBot(page, name)
   const ada = Array.from($("nav").querySelectorAll("[data-open]")).find(b => b.textContent.includes("Ada"))
   const bea = Array.from($("nav").querySelectorAll("[data-open]")).find(b => b.textContent.includes("Bea"))
   ada.click()
@@ -191,7 +312,7 @@ test("appearance follows the Core profile, saves changes and reports a local sav
 })
 
 test("a bot form shows unsaved, saving and saved states and guards against losing changes", async t => {
-  const { $, window, calls, toasts } = await workspace(t)
+  const { $, window, calls, toasts } = await workspace(t, { legacy: true })
   $("newbots").click()
   const form = $("panel").querySelector("form")
   form.elements.name.value = "Ada"
@@ -211,15 +332,10 @@ test("a bot form shows unsaved, saving and saved states and guards against losin
 
 test("failed work explains itself, and Retry never repeats a dispatch the server may have", async t => {
   let status = 500
-  const { $, calls } = await workspace(t, { reply: ({ path, method }) =>
+  const page = await workspace(t, { reply: ({ path, method }) =>
     method === "POST" && path.endsWith("/messages") ? Response.json({ error: "Broken" }, { status }) : undefined })
-  $("nav").querySelector('[data-open]:not([data-open="setup"])')?.click()
-  if ($("composer").hidden) {
-    $("newbots").click()
-    $("panel").querySelector("form").elements.name.value = "Ada"
-    $("panel").querySelector(".primary").click()
-    await until(() => !$("composer").hidden, "direct chat")
-  }
+  const { $, calls } = page
+  await createBot(page, "Ada")
   await until(() => !$("send").disabled, "ready to send")
   const box = () => $("composer").querySelector(".action-error:not([hidden])")
   $("draft").value = "Hello"
@@ -250,7 +366,7 @@ test("panels open at once and keep a failed load with a retry", async t => {
 })
 
 test("every sidebar page and panel opens without a script error", async t => {
-  const { $, errors, window } = await workspace(t)
+  const { $, errors, window } = await workspace(t, { legacy: true })
   window.addEventListener("error", event => errors.push(event.error))
   for (const id of ["schedules", "systemContext", "plans", "vibeActivity", "vcs", "walk", "waitlist", "settings", "aiKeys", "workers", "health", "security", "openRemote", "helpOpen"]) {
     $(id).click()
@@ -264,7 +380,7 @@ test("every sidebar page and panel opens without a script error", async t => {
   }
 })
 
-test("every Bots page uses the unified top bar, switcher and signed-in Sign out", async t => {
+test("every Bots page keeps the switcher working behind the flag", async t => {
   const pages = [
     ["app", html("en"), true],
     ["login", loginPage(false, false, "en"), false],
@@ -281,14 +397,14 @@ test("every Bots page uses the unified top bar, switcher and signed-in Sign out"
     assert.match(button.textContent, /Blasto Bots/, name)
     assert.match(button.textContent, /▾/, name)
     assert.ok(header.querySelector(".blasto-topbar-nav"), name)
-    if (signedIn) {
-      assert.match(page, /#nav,aside\{/)
-      assert.doesNotMatch(page, /(?:^|[,{;\s])nav,aside\{/)
-      assert.match(page, /\.blasto-topbar-nav\{[^}]*padding:0/)
-    }
+    assert.equal(shown(button), false, name)
+    // A bare nav selector would also restyle the top bar.
+    assert.doesNotMatch(page, /(?:^|[,{;\s])nav,aside\{/)
+    assert.match(page, /\.blasto-topbar-nav\{[^}]*padding:0/)
     if (signedIn) {
       assert.equal($("logout").textContent, en.logout, name)
       assert.equal(header.lastElementChild, $("logout"), name)
+      assert.ok($("accountMenu").contains($("signOut")), name)
     } else assert.equal($("logout"), null, name)
     button.click()
     assert.equal($("appMenu").hidden, false, name)
@@ -322,15 +438,14 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
   const meta = { provider: "claude", model: "claude-opus-5-6", name: "Opus 5.6", family: "Claude", speed: "standard" }
   const user = { id: "u1", sender: "You", sender_type: "user", text: "Read this", created_at: now, attachments: [] }
   let messages = [user], thinking = true
-  const { $, window, document, errors } = await workspace(t, { reply: ({ path, method }) =>
+  const page = await workspace(t, { reply: ({ path, method }) =>
     method === "GET" && path.endsWith("/messages") ? Response.json({ messages, thinking, context_usage: {
       model: "claude-opus-5-6", context_window: 200000, reply_budget: 16384, input_budget: 183616, used_tokens: 91808, utilization_pct: 50,
       level: "low", memories_included: 1, memories_total: 2, files_included: 0, files_total: 0, recent_messages: 1, summarized_messages: 0,
     } }) : undefined })
-  $("newbots").click()
-  $("panel").querySelector("form").elements.name.value = "Ada"
-  $("panel").querySelector(".primary").click()
-  await until(() => !$("composer").hidden && !$("thinking").hidden, "thinking")
+  const { $, window, document, errors } = page
+  await createBot(page, "Ada")
+  await until(() => !$("thinking").hidden, "thinking")
   assert.equal($("thinkingLabel").textContent, en.thinking)
 
   const status = next => {

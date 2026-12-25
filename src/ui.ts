@@ -7,7 +7,7 @@ import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
 import { ATTACHMENT_POLICY } from "./attachments.ts"
 import { labels } from "./database.ts"
-import { actionScript, baseStyle, kitScript, navScript, navSheet, pageBody, pageHead, themeScript } from "./shell_ui.ts"
+import { actionScript, baseStyle, glyph, kitScript, LEGACY_UI_ENABLED, legacyAttribute, navScript, navSheet, pageBody, pageHead, themeScript } from "./shell_ui.ts"
 import { catalogs, translator } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { INTL_LOCALES } from "./i18n/locale-format.ts"
@@ -24,67 +24,23 @@ function switcher(lang: Language = "en") {
 const accept = Object.values(ATTACHMENT_POLICY.categories).flatMap(c => c.types.flatMap(x => x.extensions))
   .filter((x, i, all) => x.lastIndexOf(".") === 0 && all.indexOf(x) === i).join(",")
 
-export function html(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
+export function html(lang: Language = "en", urls: Record<string, string> = {}, hostname = "", legacy = LEGACY_UI_ENABLED) {
   const t = translator(lang)
   return String.raw`<!doctype html>
-<html lang="${lang}" dir="ltr">
+<html lang="${lang}" dir="ltr"${legacyAttribute(legacy)}>
 ${pageHead}
 <style>
 ${baseStyle}
-/* The canvas stays put. Only the conversation, the navigation and dialogs scroll. */
-:root,:root[data-theme=light]{
- --main-h:calc(100dvh - var(--blasto-topbar-h) - env(safe-area-inset-top,0px));
- --blue:#2563eb;--rail:348px;
- --blasto-bg:#f7f8fa;--blasto-bg-sunken:#f4f5f7;--blasto-surface:#fff;--blasto-surface-raised:#fff;
- --blasto-surface-alt:#fbfbfc;--blasto-surface-hover:#f4f5f7;--blasto-surface-glass:#fbfbfc;
- --blasto-topbar-bg:#fff;--blasto-ink:#111827;--blasto-muted:#6b7280;--blasto-line:#e7e9ee;
- --blasto-line-strong:#dfe2e8;--blasto-card-line:#e7e9ee;--blasto-topbar-line:#e7e9ee;
- --blasto-accent:#6d28d9;--blasto-accent-strong:#6d28d9;--blasto-accent-hover:#5b21b6;
- --blasto-accent-soft:#f3effe;--blasto-accent-text:#6d28d9;--blasto-on-accent:#fff;
- --blasto-module-accent:#6d28d9;--blasto-module-soft:#f3effe;--blasto-module-accent-text:#6d28d9;
- --blasto-canvas-gradient:#f7f8fa;--blasto-header-wash:#fff;--blasto-primary-fill:#6d28d9;
- --blasto-primary-fill-hover:#5b21b6;--blasto-shadow-card:0 1px 2px rgba(17,24,39,.04);
- --blasto-shadow-raised:0 6px 24px rgba(17,24,39,.07),0 1px 2px rgba(17,24,39,.04);
- --good:#059669;--warn:#b45309;--bad:#b42318
-}
-:root[data-theme=dark]{
- --blue:#60a5fa;--blasto-bg:#0b0c10;--blasto-bg-sunken:#15161e;--blasto-surface:#15161e;
- --blasto-surface-raised:#1b1c26;--blasto-surface-alt:#101117;--blasto-surface-hover:#1b1c26;
- --blasto-surface-glass:#101117;--blasto-topbar-bg:#101117;--blasto-ink:#e7e8ee;--blasto-muted:#8b8fa3;
- --blasto-line:#23242f;--blasto-line-strong:#2c2e3b;--blasto-card-line:#23242f;--blasto-topbar-line:#23242f;
- --blasto-accent:#8b7cf6;--blasto-accent-strong:#8b7cf6;--blasto-accent-hover:#a99bff;
- --blasto-accent-soft:#1c1a2e;--blasto-accent-text:#a99bff;--blasto-on-accent:#0b0c10;
- --blasto-module-accent:#8b7cf6;--blasto-module-soft:#1c1a2e;--blasto-module-accent-text:#a99bff;
- --blasto-canvas-gradient:#0b0c10;--blasto-header-wash:#101117;--blasto-primary-fill:#8b7cf6;
- --blasto-primary-fill-hover:#a99bff;--blasto-shadow-card:none;
- --blasto-shadow-raised:0 0 0 3px rgba(139,124,246,.06);
- --good:#34d399;--warn:#fbbf24;--bad:#fb7185
-}
-@media(prefers-color-scheme:dark){
- :root:not([data-theme=light]){
-  --blue:#60a5fa;--blasto-bg:#0b0c10;--blasto-bg-sunken:#15161e;--blasto-surface:#15161e;
-  --blasto-surface-raised:#1b1c26;--blasto-surface-alt:#101117;--blasto-surface-hover:#1b1c26;
-  --blasto-surface-glass:#101117;--blasto-topbar-bg:#101117;--blasto-ink:#e7e8ee;--blasto-muted:#8b8fa3;
-  --blasto-line:#23242f;--blasto-line-strong:#2c2e3b;--blasto-card-line:#23242f;--blasto-topbar-line:#23242f;
-  --blasto-accent:#8b7cf6;--blasto-accent-strong:#8b7cf6;--blasto-accent-hover:#a99bff;
-  --blasto-accent-soft:#1c1a2e;--blasto-accent-text:#a99bff;--blasto-on-accent:#0b0c10;
-  --blasto-module-accent:#8b7cf6;--blasto-module-soft:#1c1a2e;--blasto-module-accent-text:#a99bff;
-  --blasto-canvas-gradient:#0b0c10;--blasto-header-wash:#101117;--blasto-primary-fill:#8b7cf6;
-  --blasto-primary-fill-hover:#a99bff;--blasto-shadow-card:none;
-  --blasto-shadow-raised:0 0 0 3px rgba(139,124,246,.06);
-  --good:#34d399;--warn:#fbbf24;--bad:#fb7185
- }
-}
-html,body{background:var(--blasto-bg);color:var(--blasto-ink)}
-header,.row,main,form,.stack{display:flex;gap:10px}
-header,.row{align-items:center}
-strong,h2{font-family:var(--blasto-font-heading);font-size:18px;margin:0 auto 0 0}
-h3{font-family:var(--blasto-font-heading);font-size:16px;margin:0}
+/* The canvas stays put. Only the conversation, the sidebar list and dialogs scroll. */
+:root{--side:264px;--measure:736px;--gutter:max(20px,calc((100% - var(--measure))/2 + 20px))}
+html,body{background:var(--blasto-bg);color:var(--ink)}
+body{display:grid;grid-template-columns:var(--side) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100vh;height:100dvh;margin:0;overflow:hidden;font-size:15px;-webkit-font-smoothing:antialiased}
+:root[data-sidebar=collapsed]{--side:65px}
+.row,main,form,.stack{display:flex;gap:10px}
+.row{align-items:center}
+strong,h2{font:600 17px/1.3 var(--blasto-font-heading);margin:0 auto 0 0}
+h3{font:600 15px/1.3 var(--blasto-font-heading);margin:0}
 hr{width:100%;border:0;border-top:1px solid var(--line)}
-main{height:var(--main-h);gap:0;background:var(--blasto-bg)}
-#nav,aside{padding:16px 14px 12px;width:var(--rail);overflow:auto;background:var(--blasto-surface-alt);border-right:1px solid var(--line);display:flex;flex-direction:column}
-#nav[hidden],#settingsNav[hidden]{display:none}
-aside{width:min(360px,36%);border-right:0;border-left:1px solid var(--line);background:var(--blasto-surface)}
 .stack,form{flex-direction:column}
 form>*,.stack>*{min-width:0}
 .row>button,.row>.button{flex-shrink:0;max-width:100%}
@@ -96,79 +52,161 @@ label input:not([type=checkbox]),label textarea,label select{display:block;margi
 label:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);cursor:pointer}
 label:has(>input[type=checkbox])>input{flex:none}
 small{display:block}
-section{flex:1;min-width:0;padding:0;background:var(--blasto-surface);display:flex;flex-direction:column}
-#chatPane{min-height:0}
-#titleRow,#vibe,#live{padding:14px 28px 0}
-#titleRow{min-height:68px;border-bottom:1px solid var(--line);padding-bottom:12px}
-#log{flex:1;overflow:auto;padding:24px 28px 10px}
-.thinking{color:var(--blasto-accent-text);padding:0 28px}
-.thinking .step{display:flex;align-items:center;gap:9px;font-size:13.5px}
-.thinking .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--blasto-accent-soft);border-top-color:var(--blue);flex:none}
-nav .nav-item{font-size:13.5px;min-height:44px;margin:2px 0;justify-content:flex-start;text-align:left;border-color:transparent;background:transparent;box-shadow:none}
-nav .nav-item small{font-weight:400}
-nav label,nav select{margin-bottom:8px}
-nav p,.nav-group{margin:14px 8px 6px;font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.nav-tools{display:flex;gap:8px;margin:10px 0}
-.nav-tools input{flex:1;min-height:38px;border-radius:10px}
-#newChat{width:38px;min-width:38px;padding:0;border-radius:10px;background:var(--blasto-ink);color:var(--blasto-bg);border-color:transparent}
+
+/* Sidebar: a column on desktop, a drawer below 1024px */
+#navSheet{grid-area:1/1/3/2;position:relative;z-index:20;inset:auto;width:auto;max-height:none;min-width:0;display:flex;flex-direction:column;overflow:visible;padding:10px;background:var(--blasto-bg-sunken);border-right:1px solid var(--line);border-radius:0;box-shadow:none;animation:none}
+#navSheet .brand{display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:8px;padding-left:7px}
+.brand img{flex:none}
+.brand>span{flex:1;min-width:0;overflow:hidden;font:600 18px/1.2 var(--serif);letter-spacing:-.01em;white-space:nowrap}
+#sheetClose{display:none}
+#nav,#settingsNav{flex:1;min-height:0;display:flex;flex-direction:column}
+#settingsNav{overflow:auto}
+#navSheet .nav-item,#account{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;min-height:44px;padding:0 10px;border:0;border-radius:10px;background:none;box-shadow:none;color:var(--ink);font:400 15px/1.3 var(--blasto-font-body);text-align:left}
+#navSheet .nav-item:hover,#account:hover{background:var(--blasto-surface-hover)}
+#navSheet .nav-item[aria-current]{background:var(--blasto-surface-on)}
+#navSheet .nav-item .i{color:var(--muted)}
+.t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-search{position:relative;display:block}
+.side-search .i{position:absolute;left:10px;top:12px;color:var(--muted);pointer-events:none}
+#nav .side-search input{min-height:44px;margin:0;padding:0 10px 0 42px;border-color:transparent;background:none;font-size:15px}
+#nav .side-search input::placeholder{color:var(--ink);opacity:1}
+#nav .side-search input:hover{background:var(--blasto-surface-hover)}
+#navList{flex:1;min-height:0;margin-top:14px;overflow-y:auto;scrollbar-width:none}
+.nav-group{margin:0;padding:0 12px 6px;font-size:13px;font-weight:500;color:var(--muted)}
+.item+.nav-group{margin-top:22px}
+#navList>p:only-child{padding:0 12px}
+.item{display:flex;align-items:center}
+.item [data-open]{flex:1 1 0}
+.item [data-pin]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent}
 .filters{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
-.filters button{min-height:28px;padding:0 10px;border-radius:999px;border-color:transparent;background:transparent;color:var(--muted);font-size:12.5px;font-weight:500}
-.filters button[aria-pressed=true]{background:var(--blasto-bg-sunken);color:var(--ink)}
-#navList{flex:1;overflow:auto;min-height:0}
-.railfoot{display:flex;align-items:center;gap:9px;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
-.railfoot #settings{flex:1;justify-content:flex-start}
-.bubble{max-width:min(780px,92%);width:fit-content;margin:0 0 18px;padding:12px 16px;white-space:pre-wrap;background:var(--blasto-bg-sunken);border:1px solid transparent;border-radius:14px;box-shadow:none}
-.bubble.bot,.bubble.handoff{background:transparent;border-color:transparent;padding-left:0;max-width:min(780px,100%)}
-.bubble form{margin-top:10px;white-space:normal}
-.user{margin-left:auto;background:var(--blasto-bg-sunken);border-color:transparent}
-.badge{display:inline-block;max-width:100%;padding:2px 10px;background:var(--blasto-info-bg);color:var(--blue);border:1px solid var(--blasto-info-border);border-radius:var(--blasto-radius-pill);font-size:12px}
+#navSheet .filters button{width:auto;font-size:13px;color:var(--muted)}
+#navSheet .filters button[aria-pressed=true]{background:var(--blasto-surface-on);color:var(--ink)}
+.icon{width:26px;height:26px;border-radius:8px;object-fit:cover;vertical-align:middle;flex-shrink:0}
+.icon.big{width:56px;height:56px;border-radius:14px}
+.icons{display:flex;flex-shrink:0}
+.icons .icon+.icon{margin-left:-12px}
+.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:var(--blasto-primary-fill);color:var(--blasto-on-accent);font-size:11px;font-weight:600;flex-shrink:0}
+.unread:empty{display:none}
+#accountBox{position:relative;margin-top:8px}
+#account{padding:0 6px}
+.face{width:28px;height:28px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600}
+#accountMenu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:30;min-width:208px;padding:6px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:14px;box-shadow:var(--blasto-shadow-overlay)}
+
+/* Top bar: menu, bot name and new chat */
+.blasto-topbar{grid-area:1/2;position:static;gap:4px;padding-left:24px;padding-right:24px;border:0;-webkit-backdrop-filter:none;backdrop-filter:none}
+.blasto-topbar .topbar-title{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
+#botSwitch{display:inline-flex;gap:4px;max-width:100%;min-height:44px;padding:0;border:0;background:none;font:inherit;color:inherit;opacity:1;cursor:default}
+#botSwitch .t{flex:0 1 auto}
+#botSwitch .i{width:16px;height:16px;color:var(--muted)}
+#menu,#newChatTop,#botSwitch .i{display:none}
+
+/* Conversation */
+main{grid-area:2/2;gap:0;min-width:0;min-height:0}
+section{flex:1;min-width:0;display:flex;flex-direction:column}
+#chatPane{gap:0;min-height:0}
+#titleRow,#vibe,#live{padding:8px var(--gutter)}
+#log{flex:1;min-height:0;display:flex;flex-direction:column;gap:32px;overflow-y:auto;overscroll-behavior:contain;padding:28px var(--gutter) 40px;scrollbar-width:thin;scrollbar-color:var(--blasto-line-strong) transparent}
+#log>*{flex-shrink:0;margin-top:0;margin-bottom:0}
+#log>button{align-self:flex-start}
+.bubble{position:relative;white-space:pre-wrap;font-size:16px;line-height:1.5}
+.bubble.user{align-self:flex-end;width:fit-content;max-width:76%;padding:10px 16px;border-radius:18px;background:var(--bubble)}
+.bubble:not(.user){font:var(--reply);color:var(--soft)}
+#log>.bubble:not(.user,:last-child){padding-bottom:var(--reply-gap);border-bottom:1px solid var(--reply-line)}
+.bubble form{margin-top:12px;white-space:normal;font:400 15px/1.5 var(--blasto-font-body)}
+.bubble small{margin-top:6px;font-family:var(--blasto-font-body)}
+.who{display:flex;align-items:center;gap:8px;margin-bottom:6px;font:500 13px/1.4 var(--blasto-font-body);color:var(--muted)}
+.who b{font-weight:500}
+.who .icon{width:20px;height:20px;border-radius:6px}
+/* Screen readers always hear who is speaking. The page shows it only where the layout does not say it. */
+:root:not([data-legacy-ui]) .who:not(.shown){position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.reply{min-height:44px;margin-bottom:-10px;padding:4px 0 0;border:0;background:none;color:var(--blasto-accent-text);font:500 13px/1.3 var(--blasto-font-body)}
+.reply .unread{margin-left:6px}
+.note{text-align:center}
+.empty{margin:auto!important;width:100%;text-align:center}
+.empty h2{margin:0;font:500 28px/1.25 var(--serif);letter-spacing:-.01em}
+.picks{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:24px}
+.picks button{gap:10px;padding:0 16px 0 12px;border-radius:999px;font-weight:500}
+.thinking{padding:0 var(--gutter) 14px}
+.thinking .step{display:inline-flex;align-items:center;gap:9px;padding:7px 14px 7px 12px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:14px;line-height:20px}
+.thinking .spin{width:7px;height:7px;flex:none;border-radius:50%;background:var(--accent)}
+@media(prefers-reduced-motion:no-preference){.thinking .spin{animation:pulse 1.6s ease-in-out infinite}}
+@keyframes pulse{50%{opacity:.3}}
+
+/* Composer */
+#composer,#setupChat{flex:none;gap:0;width:calc(100% - 24px);max-width:712px;margin:0 auto max(20px,env(safe-area-inset-bottom));background:var(--blasto-surface);border:1px solid var(--blasto-line-strong);border-radius:24px;box-shadow:var(--blasto-shadow-raised)}
+#composer:focus-within,#setupChat:focus-within{border-color:var(--muted)}
+#composer textarea,#setupChat input{border:0;background:none;box-shadow:none;outline:0;font-size:16px;line-height:24px}
+#composer textarea{display:block;min-height:46px;max-height:200px;padding:16px 18px 6px;resize:none;field-sizing:content}
+@supports not (field-sizing:content){#composer textarea{height:70px}}
+#composer textarea::placeholder,#setupChat input::placeholder{color:var(--muted);opacity:1}
+.tools{display:flex;align-items:center;gap:4px;padding:4px 8px 8px}
+#attach{padding:0;border:0;background:none;color:var(--muted)}
+#modelBar{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:4px}
+.pick{position:relative;display:block;min-width:0;color:var(--muted)}
+.pick select{width:auto;max-width:100%;min-height:44px;margin:0;padding:0 34px 0 10px;border:0;background:none;color:inherit;font-size:14px;text-overflow:ellipsis;appearance:none;field-sizing:content;cursor:pointer}
+.pick select:hover,#attach:hover{background:var(--blasto-surface-hover);border-radius:10px}
+.pick option{background:var(--blasto-surface-raised);color:var(--ink)}
+.pick .i{position:absolute;right:10px;top:14px;width:16px;height:16px;pointer-events:none}
+#send{flex:none;width:44px;min-width:44px;height:44px;min-height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--blasto-on-accent)}
+#send:hover:not(:disabled){background:var(--blasto-accent-hover)}
+#send .i{stroke-width:2}
+/* Busy and sent labels are for screen readers. The button shows a spinner or a check mark. */
+#send .btn-label:not(:has(svg)){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#composer>.action-error,#setupChat>.action-error{width:auto;margin:0 12px 12px}
+#attachments{flex-wrap:wrap;padding:12px 14px 0}
+#uploadStatus:not(:empty){padding:12px 18px 0}
+#voiceBar{padding:8px 14px 0}
+.bar select{width:auto;max-width:100%}
+.bar button,.bar select{padding:5px 12px;font-size:13px}
+#setupChat .row{padding:6px 8px 6px 10px}
+#replies:empty{display:none}
+#replies button{max-width:100%;border-radius:999px}
+.dropping #composer{outline:2px dashed var(--accent);outline-offset:4px}
+.badge{display:inline-block;max-width:100%;padding:2px 10px;background:var(--blasto-surface-hover);color:var(--muted);border:1px solid var(--line);border-radius:999px;font-size:12px}
 .badge.warn{background:var(--blasto-danger-bg);color:var(--bad);border-color:var(--blasto-danger-border)}
+.chip button{min-width:44px;min-height:44px;margin-right:-10px;border:0;background:none;padding:0}
+.files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.file{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;min-height:44px;padding:8px 10px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;text-decoration:none;font:400 13px/1.4 var(--blasto-font-body)}
+.file img{max-width:min(220px,100%);max-height:160px;border-radius:7px}
+.file small{margin:0}
+.wrap,.bar{flex-wrap:wrap}
+summary{min-height:44px;padding:10px 0;cursor:pointer;color:var(--blasto-accent-text)}
+.tech>summary{width:fit-content;min-height:44px;padding:13px 0;font:400 12px/1.5 var(--blasto-font-body);color:var(--muted)}
+.note .tech>summary{margin:auto}
+#contextMeter{position:relative;font-size:13px;color:var(--muted)}
+#contextMeter summary{color:inherit}
+#contextDetails{position:absolute;bottom:44px;right:0;width:max-content;max-width:min(80vw,320px);padding:10px 12px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--blasto-shadow-overlay);z-index:1}
+
+/* Side panels and dialogs */
+#panel,#browser{width:min(360px,36%);padding:18px;overflow:auto;background:var(--bg);border-left:1px solid var(--line)}
+#panel .bubble{max-width:100%;margin-bottom:18px}
+.actions{flex-wrap:wrap}
+dialog{width:min(480px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;padding:22px;background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:20px;box-shadow:var(--blasto-shadow-overlay)}
+dialog.wide{width:min(700px,calc(100vw - 24px))}
+dialog section{padding:0}
+dialog::backdrop,.blasto-nav-backdrop{background:var(--scrim)}
+dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22px -22px;padding:12px 22px;background:var(--blasto-surface-raised);border-top:1px solid var(--line);z-index:1}
+#panel>form>.actions{bottom:-18px;margin:0 -18px -18px;padding:12px 18px;background:var(--bg)}
+.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:var(--blasto-radius-md);min-width:0}
+.wide .row{flex-wrap:wrap}
+.wide .row select,.wide .row input:not([type=checkbox]){flex:1;min-width:120px}
+.wide progress{width:100%;accent-color:var(--accent)}
+.wide legend{font-weight:600}
+.pref{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;min-height:68px;padding:12px 0;border-top:1px solid var(--line);color:var(--ink);font-size:15px}
+.pref select{width:auto;min-width:150px;margin:0}
+.pref small{overflow-wrap:anywhere}
+
+/* Hidden features keep their own layout for when they return */
+.selected:not(.nav-item),[aria-pressed=true]:not([data-pin],.theme-segmented>*,.segmented>*,.filters>*){background:var(--blasto-accent-soft);color:var(--blasto-accent-text);border-color:var(--accent)}
 .waitlist-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
 .waitlist-row>div{flex:1 1 12em;min-width:0}
 .waitlist-row input{margin-top:4px}
 .license{border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px}
 .license .row{flex-wrap:wrap}
-.tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);background:var(--tint);border-color:var(--edge)}
-:root[data-theme=dark] .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}}
-.tint>b{color:var(--name)}
-.handoff{border-left:3px solid var(--blue);padding-left:12px}
-.icon{width:26px;height:26px;border-radius:7px;object-fit:cover;vertical-align:middle;flex-shrink:0}
-.icon.big{width:56px;height:56px;border-radius:14px}
-.bubble .icon{margin-right:8px}
-.icons{display:flex;flex-shrink:0}
-.icons .icon+.icon{margin-left:-12px}
-.item{display:flex;align-items:center;border-radius:10px}
-.item [data-open]{flex:1 1 0;gap:9px;border-radius:10px}
-.item [data-open].selected,.item [data-open][aria-current=page]{background:var(--blasto-surface);box-shadow:0 0 0 1px var(--line),var(--blasto-shadow-card);position:relative}
-.item [data-open].selected:before,.item [data-open][aria-current=page]:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--blasto-accent)}
-.item [data-pin]{flex:none;min-width:44px;padding:6px;background:none;border-color:transparent;opacity:.55}
-.item [data-pin]:hover,.item [data-pin]:focus-visible,.item [data-pin][aria-pressed=true]{opacity:1}
-.bubble small{margin-top:6px}
-.reply{min-height:44px;margin-bottom:-10px;border:0;background:none;padding:4px 0 0;font-size:13px;color:var(--blue)}
-.unread{margin-left:auto;padding:1px 7px;border-radius:20px;background:var(--blasto-accent-strong);color:var(--blasto-on-accent);font-size:11px;font-weight:600;flex-shrink:0}
-.unread:empty{display:none}
-.reply .unread{margin-left:6px}
-.wrap,.bar{flex-wrap:wrap}
-.bar select{width:auto;max-width:100%}
-.bar button,.bar select{padding:5px 12px;font-size:13px}
-#replies button{max-width:100%}
-.selected:not(.nav-item),[aria-pressed=true]:not([data-pin],.theme-segmented>*,.segmented>*,.filters>*){background:var(--blasto-accent-soft);color:var(--blasto-accent-text);border-color:var(--blasto-accent)}
-#panel .bubble{max-width:100%}
-.note{margin:14px 0;text-align:center}
-dialog{width:min(480px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;padding:22px;background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--blasto-radius-lg);box-shadow:var(--blasto-shadow-overlay)}
-dialog.wide{width:min(700px,calc(100vw - 24px))}
-.wide form,.wide fieldset{padding:12px;border:1px solid var(--line);border-radius:var(--blasto-radius-md);min-width:0}
-.wide .row{flex-wrap:wrap}
-.wide .row select,.wide .row input:not([type=checkbox]){flex:1;min-width:120px}
-.wide progress{width:100%;accent-color:var(--accent)}
-summary{min-height:44px;padding:10px 0;cursor:pointer;color:var(--blasto-accent-text)}
-.wide legend{font-weight:600}
-dialog section{padding:0}
-dialog::backdrop{background:#14131a8c}
-.actions{flex-wrap:wrap}
-dialog>form>.actions,aside>form>.actions{position:sticky;bottom:0;margin:0 -22px -22px;padding:12px 22px;background:var(--blasto-surface-raised);border-top:1px solid var(--line);z-index:1}
-aside>form>.actions{margin:0 -18px;padding:12px 18px}
+[data-legacy-ui] .tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);padding:12px 16px;border:1px solid var(--edge);border-radius:14px;background:var(--tint)}
+:root[data-legacy-ui][data-theme=dark] .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
+@media(prefers-color-scheme:dark){:root[data-legacy-ui]:not([data-theme=light]) .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}}
+.tint b{color:var(--name)}
 .appearance{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
 .appearance .theme-segmented{flex:1 1 230px}
 .checklist{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px}
@@ -182,79 +220,80 @@ aside>form>.actions{margin:0 -18px;padding:12px 18px}
 #frame.human{border-color:var(--accent);cursor:crosshair}
 #snapshot{max-height:160px;overflow:auto;white-space:pre-wrap}
 #snapshot:empty{display:none}
-.chip button{min-width:44px;min-height:36px;border:0;background:none;padding:0}
-.dropping #composer{outline:2px dashed var(--accent);outline-offset:6px;border-radius:18px}
-.files{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.file{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;padding:8px 10px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;text-decoration:none;font-size:13px}
-.file img{max-width:min(220px,100%);max-height:160px;border-radius:7px}
-.file small{margin:0}
-#composer,#setupChat{margin:8px 28px 22px;padding:14px 14px 10px;border:1px solid var(--blasto-line-strong);border-radius:18px;background:var(--blasto-surface);box-shadow:var(--blasto-shadow-raised)}
-#composer textarea,#setupChat input{border:0;background:transparent;box-shadow:none;padding:4px 6px}
-#contextMeter{position:relative;font-size:13px;color:var(--muted)}
-#contextMeter summary{color:inherit}
-.tech>summary{width:fit-content;min-height:28px;padding:5px 0;font-size:12px;font-weight:400;color:var(--muted)}
-.note .tech>summary{margin:auto}
-#contextDetails{position:absolute;bottom:44px;left:0;width:max-content;max-width:min(80vw,320px);padding:10px 12px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--blasto-shadow-raised);z-index:1}
-#log .card{max-width:640px;margin:14px 0;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--blasto-surface)}
+#log .card{max-width:640px;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--blasto-surface)}
 .limited{max-width:560px}
 .diskBar{height:8px;margin:6px 0;background:var(--line);border-radius:8px;overflow:hidden}
 .diskBar div{height:100%;background:var(--good)}
 .low .diskBar div{background:var(--bad)}
-#settingsNav{width:260px;flex:none;padding:18px 12px;background:var(--blasto-surface-alt);border-right:1px solid var(--line);overflow:auto}
-#settingsNav h2{padding:0 10px 14px;font-size:20px}
-#settingsNav .back{justify-content:flex-start;border:0;background:none;color:var(--muted);padding:4px 10px 14px}
-#settingsNav .slabel{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:16px 10px 6px}
-#settingsHome{padding:8px 0}
+#settingsNav .slabel{padding:16px 10px 6px;font-size:13px;color:var(--muted)}
 #settingsHome .sect{margin-top:18px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--blasto-surface)}
 #settingsHome .sect h3{padding:14px 18px;border-bottom:1px solid var(--line)}
 #settingsHome .sect .pad{padding:14px 18px}
-#navSheet nav{width:auto;padding:0;border:0;background:none;overflow:visible}
-#navSheet .nav-item{min-height:48px;font-size:15px}
-#sheetTools{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
-#settingsGear{width:36px;min-width:36px;padding:0}
-@media(max-width:1023px){#nav,aside{width:min(340px,42vw)}#settingsNav{width:220px}}
-@media(max-width:767px){
- main>section{padding:0 max(0px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(0px,env(safe-area-inset-left))}
- #title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
- #titleRow{flex-wrap:wrap;padding:12px}
- #log,.thinking{padding-left:12px;padding-right:12px}
- #composer,#setupChat{margin:8px 12px 16px}
- aside,#browser{position:fixed;inset:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px)) 0 0;width:auto;background:var(--blasto-surface-raised);z-index:90;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
- #settingsNav{width:100%;border-right:0;border-bottom:1px solid var(--line);max-height:38vh}
- main{flex-direction:column}
- .bubble{max-width:94%}
+
+@media(min-width:1024px){
+ :root[data-sidebar=collapsed] #navSheet :is(.brand>img,.brand>span,.side-search,.nav-group,.recent,.filters){display:none}
+ :root[data-sidebar=collapsed] #navSheet .brand{padding:0}
+ :root[data-sidebar=collapsed] #navSheet .t{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+ :root[data-sidebar=collapsed] :is(#nav .nav-item,#account){padding:0;justify-content:center}
+}
+@media(min-width:1024px) and (pointer:fine){
+ #navSheet :is(#nav .nav-item,#account,#accountMenu .nav-item,.brand,.brand .icon-btn),#nav .side-search input{min-height:40px;font-size:14px}
+ .side-search .i{top:10px}
+ #navSheet .brand .icon-btn{min-width:40px}
+}
+@media(max-width:1023px){
+ body{grid-template-columns:minmax(0,1fr)}
+ /* Stay out of the first paint until the script has turned the sidebar into a drawer. */
+ #navSheet:not([data-blasto-ready]){display:none}
+ #navSheet{position:fixed;inset:0 auto 0 0;z-index:210;width:min(304px,84vw);padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));border:0;box-shadow:var(--blasto-shadow-overlay)}
+ #sidebarToggle{display:none}
+ #sheetClose,#menu,#newChatTop{display:inline-grid}
+ #botSwitch .i{display:block}
+ #botSwitch{cursor:pointer}
+ .blasto-topbar,main{grid-column:1}
+ .blasto-topbar{padding:max(6px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 6px max(8px,env(safe-area-inset-left))}
+ .blasto-topbar .topbar-title{text-align:center;font-size:16px}
+ #panel,#browser{position:fixed;inset:0;z-index:120;width:auto;border:0;padding:max(18px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+}
+@media(max-width:1023px) and (prefers-reduced-motion:no-preference){
+ #navSheet{animation:blasto-drawer-in .24s cubic-bezier(.2,.8,.2,1);transition:transform .24s cubic-bezier(.2,.8,.2,1),display .24s allow-discrete}
+ #navSheet[hidden]{transform:translateX(-100%)}
+ .blasto-nav-backdrop{transition:opacity .2s,display .2s allow-discrete}
+ .blasto-nav-backdrop[hidden]{opacity:0}
+}
+@media(max-width:699px){
+ #log{gap:28px;padding-top:16px}
+ .bubble.user{max-width:85%}
+ #composer,#setupChat{margin-bottom:max(12px,env(safe-area-inset-bottom))}
  dialog{padding:16px}
  dialog>form>.actions{margin:0 -16px -16px;padding:12px 16px}
 }
 @media(max-width:639px){
- .tech>summary{min-height:44px;padding:13px 0}
- .item [data-pin],.icon-btn{min-width:44px}
  .row{flex-wrap:wrap}
  .row>:is(input:not([type=checkbox]),select,label){flex:1 1 140px}
  .row>textarea{flex:1 1 90px}
- #composer{position:relative}
- #contextMeter{position:static}
- #contextDetails{right:0;bottom:56px;width:auto;max-width:none}
- #composer .bar select{flex:1 1 130px}
  .actions>button{flex:1 1 130px}
  .actions>.form-status{flex-basis:100%}
  .stackable{flex-direction:column;align-items:stretch}
 }
+/* 16px stops iOS Safari zooming on focus. */
+@media(max-width:1023px),(pointer:coarse){.pick select,#nav .side-search input{font-size:16px}}
+@media(pointer:coarse){button,.button,select,#nav .side-search input{min-height:44px}}
 ${switcherStyle}
 </style></head>
 ${pageBody}
-<header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<span id="topTitle" class="topbar-title" aria-hidden="true"></span>
-<button type="button" class="icon-btn" id="account" aria-controls="navSheet" aria-label="${t("account")}"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="8" r="4"/><path d="M3.5 19a7.5 7.5 0 0 1 15 0"/></svg></button>
-<button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}"><svg width="22" height="22" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16"/></svg></button>
-<nav class="blasto-topbar-nav"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button type="button" class="icon-btn" id="settingsGear" aria-label="${t("settings")}" title="${t("settings")}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div></nav>
-<button id="logout">${t("logout")}</button></header>
 ${navSheet(t)}
+<header class="blasto-topbar">
+<button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}">${glyph("menu")}</button>
+<h1 class="topbar-title"><button type="button" id="botSwitch" aria-controls="navSheet"><span class="t" id="topTitle">Blasto Bots</span>${glyph("down")}</button></h1>
+<button type="button" class="icon-btn" id="newChatTop" aria-label="${t("newChat")}" title="${t("newChat")}">${glyph("compose")}</button>
+${switcherHeader(lang, urls, hostname)}
+<nav class="blasto-topbar-nav" data-hidden-feature="header"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button type="button" class="icon-btn" id="settingsGear" aria-label="${t("settings")}" title="${t("settings")}">${glyph("settings")}</button></div></nav>
+<button id="logout" data-hidden-feature="header">${t("logout")}</button></header>
 <main>
-<nav id="nav"></nav>
-<nav id="settingsNav" hidden aria-label="${t("settings")}"></nav>
 <section class="stack" id="chatPane">
-<div class="row" id="titleRow"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
-<div class="row wrap" id="vibe" hidden>
+<div class="row" id="titleRow" data-hidden-feature="chat-tools"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
+<div class="row wrap" id="vibe" data-hidden-feature="vibe" hidden>
 <button id="pick">${t("linkVibe")}</button><button id="createVibe">${t("createVibe")}</button>
 <small id="context"></small></div>
 <div id="live" hidden></div>
@@ -265,18 +304,19 @@ ${navSheet(t)}
 <div class="row"><input id="reply" required autocomplete="off" aria-label="${t("reply")}"><button class="primary">${t("send")}</button></div>
 </form>
 <form id="composer" hidden>
-<div id="voiceBar" class="row bar" hidden><button type="button" id="mic">${t("speak")}</button>
+<div id="voiceBar" class="row bar" data-hidden-feature="voice" hidden><button type="button" id="mic">${t("speak")}</button>
 <select id="voiceModel" aria-label="${t("voiceModel")}"></select>
 <label id="aloudLabel"><input type="checkbox" id="aloud" checked> ${t("readAloud")}</label></div>
 <div id="attachments" class="row wrap" hidden></div><small id="uploadStatus" role="status"></small>
-<div class="row"><input type="file" id="fileInput" multiple hidden accept="${accept}">
-<button type="button" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">📎</button>
-<textarea rows="2" id="draft" placeholder="${t("message")}"></textarea><button id="send" class="primary">${t("send")}</button>
-</div>
-<div class="row bar" id="modelBar"><select id="model" aria-label="${t("modelLabel")}"></select>
-<select id="speedMode" aria-label="${t("speedMode")}"></select>
-<details id="contextMeter"><summary id="contextLabel">${t("details")}</summary><div id="contextDetails"><small id="modelInfo"></small><small id="voiceInfo" hidden></small><div id="contextUsage"></div></div></details>
-<button type="button" id="dryDraft" hidden></button><button type="button" id="voice" aria-pressed="false">${t("voiceMode")}</button></div>
+<textarea rows="1" id="draft" aria-label="${t("message")}" placeholder="${t("message")}"></textarea>
+<div class="tools"><input type="file" id="fileInput" multiple hidden accept="${accept}">
+<button type="button" class="icon-btn" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">${glyph("plus")}</button>
+<div id="modelBar">
+<select id="speedMode" data-hidden-feature="speed" aria-label="${t("speedMode")}"></select>
+<details id="contextMeter" data-hidden-feature="context"><summary id="contextLabel">${t("details")}</summary><div id="contextDetails"><small id="modelInfo"></small><small id="voiceInfo" hidden></small><div id="contextUsage"></div></div></details>
+<button type="button" id="dryDraft" data-hidden-feature="trust" hidden></button><button type="button" id="voice" data-hidden-feature="voice" aria-pressed="false">${t("voiceMode")}</button>
+<label class="pick"><select id="model" aria-label="${t("modelLabel")}"></select>${glyph("down")}</label></div>
+<button id="send" class="primary" aria-label="${t("send")}" title="${t("send")}">${glyph("up")}</button></div>
 </form>
 </section>
 <aside hidden id="panel"></aside>
@@ -335,27 +375,31 @@ function applyLanguage(lang){
   $('mic').textContent=!Recognition?t('speechUnavailable'):listening?t('stop'):t('speak')
   $('language').ariaLabel=t('language')
   $('helpOpen').ariaLabel=$('helpOpen').querySelector('span').textContent=t('helpOpen')
-  $('menu').ariaLabel=$('sheetTitle').textContent=t('menu')
+  $('menu').ariaLabel=t('menu')
+  $('navSheet').ariaLabel=$('nav').ariaLabel=t('chats')
+  $('newChatTop').ariaLabel=$('newChatTop').title=t('newChat')
+  $('sidebarToggle').ariaLabel=$('sidebarToggle').title=t('toggleSidebar')
   $('account').ariaLabel=t('account')
   $('settingsGear').ariaLabel=$('settingsGear').title=t('settings')
-  $('settingsNav').ariaLabel=t('settings')
-  $('logout').textContent=t('logout')
+  $('settingsNav').ariaLabel=$('settingsLabel').textContent=t('settings')
+  $('logout').textContent=$('signOutLabel').textContent=t('logout')
   $('sheetClose').ariaLabel=$('closeBrowser').ariaLabel=t('close')
   appearance.localize()
   $('reply').ariaLabel=t('reply')
   $('thinkingLabel').textContent=t('thinking')
   $('contextLabel').textContent=t('details')
-  $('draft').placeholder=t('message')
+  $('draft').ariaLabel=$('draft').placeholder=t('message')
   $('attach').ariaLabel=$('attach').title=t('attachFiles')
   drawFiles()
-  $('send').textContent=$('setupChat').querySelector('button.primary').textContent=t('send')
+  $('send').ariaLabel=$('send').title=$('setupChat').querySelector('button.primary').textContent=t('send')
 }
 const $=id=>document.getElementById(id)
+const legacyUi=document.documentElement.hasAttribute('data-legacy-ui')
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 // Technical detail stays reachable, but closed until someone asks for it.
-const tech=text=>text?'<details class="tech"><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
+const tech=(text,feature)=>text?'<details class="tech"'+(feature?' data-hidden-feature="'+feature+'"':'')+'><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
-let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom=''
+let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom='',recents=[]
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
 let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
@@ -423,13 +467,14 @@ async function watch(v){
 }
 ${actionScript}
 ${navScript}
-onAction($('logout'),'signOut',async()=>{
+for(const button of [$('logout'),$('signOut')])signOutWith(button)
+function signOutWith(button){onAction(button,'signOut',async()=>{
   if(!leaveForms())return CANCELLED
   const {logout_url}=await api('logout','POST')
   appSwitch.clear()
   helpCenter.identify(null)
   location.replace(logout_url||'/')
-},{toast:false,errorBox:document.createElement('div')})
+},{toast:false,errorBox:document.createElement('div')})}
 async function api(path,method='GET',data){
   // The browser sets the multipart boundary for uploads.
   const upload=data instanceof FormData
@@ -453,7 +498,7 @@ function displayRole(bot){
   return bot.role
 }
 function switcher(shared){
-  return '<select id="workspace" aria-label="Workspace"><option>Personal Workspace</option><option '+(shared?'selected':'')+'>Shared Spaces</option></select>'
+  return '<select id="workspace" data-hidden-feature="workspace" aria-label="Workspace"><option>Personal Workspace</option><option '+(shared?'selected':'')+'>Shared Spaces</option></select>'
 }
 function bindSwitcher(){
   $('workspace').onchange=e=>{
@@ -464,7 +509,7 @@ function bindSwitcher(){
   navItems()
 }
 function badge(bot){
-  return '<small class="badge">'+(bot.visibility_scope==='system_wide'?'System-Wide':'Workspace')+'</small>'
+  return '<small class="badge" data-hidden-feature="badges">'+(bot.visibility_scope==='system_wide'?'System-Wide':'Workspace')+'</small>'
 }
 function botQuery(id=$('viewAs')?.value){
   return id?'?bot_id='+encodeURIComponent(id):''
@@ -489,10 +534,9 @@ async function spaces(id,botId=$('viewAs')?.value){
     state.bots.map(b=>'<option value="'+b.id+'" '+(botId===b.id?'selected':'')+'>Bot · '+esc(b.name)+'</option>').join('')+
     '</select></label><p>SHARED SPACES</p>'+items.map(x=>
     '<button data-space="'+x.id+'"><span>'+esc(x.name)+'<small>'+esc(x.scope.replace('_',' '))+'</small></span></button>'
-  ).join('')+'<button id="createSpace">+ New space</button><hr><button type="button" id="settings">'+t('settings')+'</button>'
+  ).join('')+'<button id="createSpace">+ New space</button>'
   if(!$('vibeActivity'))drawSettingsNav()
   bindSwitcher()
-  $('settings').onclick=()=>openSettings()
   markNav($('nav').querySelector('[data-space="'+CSS.escape(current?.id||'')+'"]'))
   $('viewAs').onchange=()=>spaces()
   $('createSpace').hidden=!!botId
@@ -576,7 +620,7 @@ async function load(id=current?.id){
     applyLanguage(document.documentElement.lang)
     $('nav').innerHTML='<button id="recover">'+t('systemRecovery')+'</button><div id="recoveryPanel" class="stack"></div>'
     onAction($('recover'),'check',()=>recoveryPanel($('recoveryPanel')),{toast:false})
-    if(!wide.matches)BlastoUI.openNavSheet($('navSheet'),$('menu'))
+    if(!wide.matches)BlastoUI.openNavSheet(sheet,$('menu'))
     await recoveryPanel($('recoveryPanel'))
     throw error
   }
@@ -584,15 +628,43 @@ async function load(id=current?.id){
   applyLanguage(state.settings.locale)
   appSwitch.identify(state)
   appearance.identify(state)
+  identifyAccount()
   sidebar()
   badges(state.unread)
   $('model').innerHTML=options(modelOptions(),$('model').value||'auto',shortInfo)
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto',shortInfo)
   select(id||(!state.onboarding.complete?'setup':state.bots[0]?.id))
 }
+// Only an opaque sign-in ID may be known, so show a name only when it reads like one.
+function identifyAccount(){
+  const id=state.user_id||'',name=/^[^\s@]{1,24}$/.test(id)&&!/\d{4}|^default$/.test(id)?id:t('accountName')
+  $('accountName').textContent=name
+  $('accountInitial').textContent=name[0].toUpperCase()
+  recents=[]
+  try{
+    const saved=JSON.parse(localStorage.getItem(recentsKey())||'[]')
+    if(Array.isArray(saved))recents=saved.filter(x=>typeof x==='string')
+  }catch{}
+}
+// This device keeps the order of recent chats per user and workspace. It stores IDs only, never names or messages.
+const recentsKey=()=>'blasto.bots.recents.'+state.user_id+'/'+state.workspace_id
+function remember(id){
+  const listed=recents.includes(id)
+  recents=[id,...recents.filter(x=>x!==id)].slice(0,20)
+  try{localStorage.setItem(recentsKey(),JSON.stringify(recents))}catch{}
+  // Rows keep their place until the next load, so the list does not jump under the pointer.
+  if(!listed&&$('navList'))drawNavList()
+}
+function recentChats(shown){
+  const place=x=>recents.includes(x.id)?recents.indexOf(x.id):recents.length
+  return shown.filter(x=>x.members||recents.includes(x.id)).sort((a,b)=>place(a)-place(b))
+}
+function recentItem(x){
+  return '<div class="item recent"><button data-open="'+x.id+'"><span class="t">'+esc(x.name)+'</span>'+(x.members?pill(x.id):'')+'</button></div>'
+}
 function chatItem(x){
-  return '<div class="item"><button data-open="'+x.id+'">'+icons(x)+'<span>'+esc(x.name)+(x.members?'':' '+badge(x))+'<small>'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
-    '<button data-pin="'+x.id+'" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
+  return '<div class="item"><button data-open="'+x.id+'" title="'+esc(x.name)+'">'+icons(x)+'<span class="t">'+esc(x.name)+(x.members?'':' '+badge(x))+'<small data-hidden-feature="roles">'+esc(x.members?x.description:displayRole(x))+'</small></span>'+pill(x.id)+'</button>'+
+    '<button data-pin="'+x.id+'" data-hidden-feature="pins" aria-pressed="'+!!x.pinned+'" aria-label="'+(x.pinned?t('unpin')+' ':t('pin')+' ')+esc(x.name)+'" title="'+(x.pinned?t('unpin'):t('pin'))+'">📌</button></div>'
 }
 function matchesNav(x){
   const q=navQuery.trim().toLowerCase()
@@ -606,13 +678,10 @@ function matchesNav(x){
 function drawNavList(){
   const all=[...state.bots,...state.rooms]
   const shown=all.filter(matchesNav)
-  const pinned=shown.filter(x=>x.pinned)
-  const rest=shown.filter(x=>!x.pinned)
-  $('navList').innerHTML=(pinned.length?'<p class="nav-group">'+t('pinned')+'</p>'+pinned.map(chatItem).join(''):'')+
-    ['bots','rooms'].map(k=>{
-      const rows=rest.filter(x=>k==='rooms'?x.members:!x.members)
-      return rows.length?'<p class="nav-group">'+t(k)+'</p>'+rows.map(chatItem).join(''):''
-    }).join('')+(shown.length?'':'<p>'+t('noMatches')+'</p>')
+  const group=(title,rows,item=chatItem)=>rows.length?'<p class="nav-group">'+t(title)+'</p>'+rows.map(item).join(''):''
+  const bots=x=>!x.members,rest=shown.filter(x=>!x.pinned)
+  $('navList').innerHTML=(legacyUi?group('pinned',shown.filter(x=>x.pinned))+group('bots',rest.filter(bots))+group('rooms',rest.filter(x=>x.members)):
+    group('bots',shown.filter(bots))+group('recents',recentChats(shown),recentItem))+(shown.length?'':'<p>'+t('noMatches')+'</p>')
   navItems()
   markNav(navButton(current?.id))
   $('nav').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>select(b.dataset.open))
@@ -664,10 +733,24 @@ function drawSettingsNav(){
 function showSettingsChrome(on){
   inSettings=on
   $('settingsNav').hidden=!on
-  $('nav').hidden=on&&wide.matches
+  $('nav').hidden=on
 }
-wide.addEventListener('change',()=>showSettingsChrome(inSettings))
+// Appearance, language and account. The full settings pages are hidden features.
+function preferences(){
+  workspace(t('settings'),'<div id="settingsHome"><div class="pref"><span id="themeLabel">'+t('appearance')+'</span><div data-blasto-theme-control aria-labelledby="themeLabel"></div></div>'+
+    '<div class="pref"><label for="prefLanguage">'+t('language')+'</label><select id="prefLanguage">'+$('language').innerHTML+'</select></div>'+
+    '<div class="pref"><span>'+t('accountName')+'<small>'+esc(state.user_id)+'</small></span><button type="button" id="settingsSignOut">'+t('logout')+'</button></div></div>')
+  $('modal').classList.remove('wide')
+  BlastoUI.syncThemeControls()
+  $('prefLanguage').value=document.documentElement.lang
+  $('prefLanguage').onchange=async e=>{
+    await changeLanguage(e)
+    if($('modal').open&&$('prefLanguage')){preferences();$('prefLanguage').focus()}
+  }
+  signOutWith($('settingsSignOut'))
+}
 function openSettings(section='appearance'){
+  if(!legacyUi)return preferences()
   if(!leaveForms())return
   clearTimeout(timer)
   version++
@@ -698,23 +781,40 @@ function openSettings(section='appearance'){
 }
 function sidebar(){
   const keep=navQuery
-  $('nav').innerHTML=switcher(false)+'<button data-open="setup">#'+t('setup')+'</button>'+
-    '<div class="nav-tools"><input id="navSearch" type="search" value="'+esc(keep)+'" placeholder="'+esc(t('searchChats'))+'" aria-label="'+esc(t('searchChats'))+'">'+
-    '<button type="button" id="newChat" aria-label="'+esc(t('newChat'))+'" title="'+esc(t('newChat'))+'">+</button></div>'+
-    '<div class="filters" role="group" aria-label="'+esc(t('chatFilters'))+'">'+
+  $('nav').innerHTML=switcher(false)+'<button data-open="setup" data-hidden-feature="setup">#'+t('setup')+'</button>'+
+    '<button type="button" id="newChat" title="'+esc(t('newChat'))+'">${glyph("compose")}<span class="t">'+t('newChat')+'</span></button>'+
+    '<div class="side-search">${glyph("search")}<input id="navSearch" type="search" value="'+esc(keep)+'" placeholder="'+esc(t('search'))+'" aria-label="'+esc(t('searchChats'))+'"></div>'+
+    '<div class="filters" data-hidden-feature="filters" role="group" aria-label="'+esc(t('chatFilters'))+'">'+
     [['all','filterAll'],['bots','bots'],['rooms','rooms'],['unread','filterUnread'],['pinned','filterPinned']].map(([id,key])=>
       '<button type="button" data-filter="'+id+'" aria-pressed="'+(navFilter===id)+'">'+t(key)+'</button>').join('')+'</div>'+
-    '<div id="navList"></div>'+
-    '<div class="railfoot"><button type="button" id="settings">'+t('settings')+'</button></div>'
+    '<div id="navList"></div>'
   drawSettingsNav()
   bindSwitcher()
   drawNavList()
   $('navSearch').oninput=e=>{navQuery=e.target.value;drawNavList()}
   $('nav').querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{navFilter=b.dataset.filter;sidebar()})
-  $('newChat').onclick=()=>inspect()
-  $('settings').onclick=()=>openSettings()
-  $('settingsGear').onclick=()=>openSettings()
+  $('newChat').onclick=newChat
   if(inSettings)showSettingsChrome(true)
+}
+$('settings').onclick=$('settingsGear').onclick=()=>openSettings()
+$('newChatTop').onclick=newChat
+// A chat belongs to a bot or a group, so a new one starts by choosing who to talk to.
+function newChat(){
+  if(!leaveForms())return
+  select(null)
+  showSettingsChrome(false)
+  pageTitle(t('newChat'))
+  const pick=(id,content)=>'<button type="button" data-pick="'+id+'">'+content+'</button>'
+  $('log').innerHTML='<div class="empty"><h2>'+t('chooseBot')+'</h2><div class="picks">'+
+    (state.onboarding.complete?'':pick('setup',esc(t('setup'))))+state.bots.map(b=>pick(b.id,icon(b)+esc(b.name))).join('')+
+    '<button type="button" id="pickNewBot">${glyph("plus")}'+t('newBot')+'</button><button type="button" id="pickNewGroup">${glyph("plus")}'+t('newRoom')+'</button></div></div>'
+  $('log').querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{
+    if(!leaveForms())return
+    select(b.dataset.pick)
+    if(wide.matches&&!$('composer').hidden)$('draft').focus()
+  })
+  $('pickNewBot').onclick=()=>inspect()
+  $('pickNewGroup').onclick=()=>editRoom()
 }
 const navButton=id=>Array.from($('nav').querySelectorAll('[data-open]')).find(b=>b.dataset.open===id)
 function select(id){
@@ -726,6 +826,7 @@ function select(id){
   const changed=previous!==id
   current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms].find(x=>x.id===id)
   room=current?.members
+  if(current&&id!=='setup')remember(id)
   markNav(navButton(id))
   connection()
   clearErrors()
@@ -762,8 +863,8 @@ function select(id){
     return setupChat()
   }
   if(!current){
-    $('log').innerHTML='<p>'+t('intro')+'</p><button id="start" class="primary">'+t('open')+'</button>'
-    $('start').onclick=settings
+    $('log').innerHTML='<div class="empty"><h2>'+t('build')+'</h2><div class="picks"><button type="button" id="start">${glyph("plus")}'+t('newBot')+'</button></div></div>'
+    $('start').onclick=()=>inspect()
     watch(version)
     return
   }
@@ -775,19 +876,19 @@ function select(id){
     else if($('panel').hidden)inspect(current)
     else if(leaveForms($('panel')))$('panel').hidden=true
   }
-  $('draft').placeholder=room?t('mention',{name:state.bots.find(b=>room.includes(b.id))?.name||'bot'}):t('direct',{name:current.name})
+  $('draft').ariaLabel=$('draft').placeholder=t('direct',{name:current.name})
   showLoading($('log'))
   poll(++version)
 }
 function setupChat(){
   const {step,messages,replies,replyLabels,revision,complete}=state.onboarding
   const form=$('setupChat'),input=$('reply'),log=$('log')
-  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b><div>'+esc(m.text)+'</div></div>').join('')
+  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><div class="who"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b></div><div>'+esc(m.text)+'</div></div>').join('')
   form.hidden=complete
   input.type=step==='token'?'password':'text'
   input.placeholder=step==='token'?t('token'):t('respond')
   $('replies').replaceChildren()
-  if(step==='model')$('replies').innerHTML='<label>'+t('speedMode')+'<select id="setupSpeed">'+
+  if(step==='model')$('replies').innerHTML='<label data-hidden-feature="speed">'+t('speedMode')+'<select id="setupSpeed">'+
     speedOptions('',state.onboarding.speed_modes)+'</select></label>'
   for(const [i,reply] of replies.entries()){
     const button=document.createElement('button')
@@ -1026,7 +1127,7 @@ function plainNote(text){
   return rawError.test(text)?t('noteFailed'):text
 }
 function bubble(m,replies=true){
-  const stamp=m.created_at?'<small>'+esc(formatDateTime(m.created_at))+'</small>':''
+  const stamp=m.created_at?'<small data-hidden-feature="timestamps">'+esc(formatDateTime(m.created_at))+'</small>':''
   if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+attached(m)+stamp+'</div>'
   if(m.sender_type==='system'){
     const text=plainNote(m.text)
@@ -1038,9 +1139,12 @@ function bubble(m,replies=true){
   const label=m.sender_type==='user'?t('you'):m.to?'<span class="badge">'+esc(m.sender)+'</span> → <span class="badge">'+esc(m.to)+'</span>':esc(m.sender)
   const details=[m.sender_type==='bot'&&m.meta&&info(m.meta),m.voice&&'🎤 '+info(m.voice)].filter(Boolean).join(' · ')
   const n=m.reply_count
-  return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'>'+icon(bot)+'<b>'+label+'</b><div>'+esc(m.text)+'</div>'+
-    attached(m)+stamp+(m.schedule_name?'<small>'+esc(m.schedule_name)+'</small>':'')+tech(details)+
-    (replies?'<button class="reply" data-reply="'+m.id+'">'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
+  // In a group or a handoff the layout alone does not say which bot is speaking.
+  const named=m.to||room&&m.sender_type==='bot'
+  return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'><div class="who'+(named?' shown':'')+'">'+icon(bot)+'<b>'+label+'</b></div><div>'+esc(m.text)+'</div>'+
+    attached(m)+stamp+(m.schedule_name?'<small>'+esc(m.schedule_name)+'</small>':'')+tech(details,'reply-details')+
+    // A message that already has replies keeps its link, so nobody loses a thread.
+    (replies?'<button class="reply" data-reply="'+m.id+'"'+(n?'':' data-hidden-feature="threads"')+'>'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'
 }
 $('log').onclick=e=>{
   const button=e.target.closest('[data-reply]')
@@ -1138,7 +1242,7 @@ async function poll(v){
     if(last)speak(messages.slice(messages.findIndex(m=>m.id===newest)+1))
     last=key
     $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
-      '<p>'+(room?(current.description?esc(current.description)+'<br>':'')+t('members')+' · '+state.bots.filter(b=>room.includes(b.id)).map(b=>esc(b.name)).join(', '):esc(current.description||displayRole(current)||''))+'</p>'
+      '<div class="empty"><h2>'+t('greeting')+'</h2></div>'
     questionForms($('log'),messages,async answer=>{
       if($('send').disabled)throw Error(t('threadBusy'))
       await api(thread(),'POST',{answer,...turn()})
@@ -1411,18 +1515,18 @@ function inspect(bot={}){
   const r=bot.routing||{}
   const path='bots/'+bot.id
   let newIcon
-  editor(bot.id?t('inspect'):t('newBot'),'<div class="row wrap"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
+  editor(bot.id?t('inspect'):t('newBot'),'<div class="stack" data-hidden-feature="bot-icon"><div class="row wrap"><img id="iconView" class="icon big" alt="Bot icon" '+(bot.icon?'src="'+esc(iconSrc(bot.icon))+'"':'hidden')+'>'+
     '<label>Upload icon · up to 256 KB<input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>'+
     '<div class="row" data-separate><input id="iconPrompt" aria-label="Icon prompt" maxlength="500" placeholder="Describe an icon"><button type="button" id="iconMake">Generate</button></div>'+
-    (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
+    (bot.id?'<button type="button" id="iconAuto">Regenerate from role</button>':'<small>Leave blank for an automatic icon.</small>')+'</div>'+input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions)+
-    '<label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
+    '<div class="stack" data-hidden-feature="bot-routing"><label>'+t('difficulty')+'<select name="difficulty">'+['auto','low','medium','high'].map(x=>'<option value="'+x+'" '+(x===r.difficulty?'selected':'')+'>'+t(x)+'</option>').join('')+'</select></label>'+
     '<label><input type="checkbox" name="smart_routing" '+(r.smart_routing===false?'':'checked')+'> '+t('smartRouting')+'</label>'+
     input(t('provider'),'provider',r.provider,'text','list="botProviders" placeholder="'+t('auto')+'"')+
     input(t('model'),'model',r.model,'text','list="botModels" placeholder="'+t('auto')+'"')+
     '<datalist id="botProviders">'+state.providers.map(p=>'<option value="'+esc(p.provider)+'" label="'+esc(statusLabel(p))+'">').join('')+'</datalist><datalist id="botModels"></datalist>'+
     '<label>'+t('speedMode')+'<select name="speed_mode">'+speedOptions(r.speed_mode)+'</select></label>'+
-    '<small id="botAvailability"></small>',async d=>{
+    '<small id="botAvailability"></small></div>',async d=>{
       const {name,role,system_instructions,difficulty,model}=d
       const provider=d.provider||state.core_models.find(m=>m.model===model&&m.online&&m.allowed)?.provider||''
       const routing={difficulty,provider,model,smart_routing:!!d.smart_routing,speed_mode:d.speed_mode||null}
@@ -2182,7 +2286,8 @@ const settings=()=>openPanel(t('settings'),()=>Promise.all([api('email/status'),
     }
   },{toast:false})
 })
-$('language').onchange=async e=>{
+$('language').onchange=changeLanguage
+async function changeLanguage(e){
   if(!leaveForms()){e.target.value=document.documentElement.lang;return}
   const preferred_language=e.target.value
   e.target.disabled=true
@@ -2226,21 +2331,24 @@ const authErrorCss = `.auth-error{display:flex;align-items:flex-start;gap:12px;t
 const authHead = `${pageHead}
 <style>
 ${baseStyle}
-body{display:flex;flex-direction:column;min-height:100dvh;margin:0;font-size:16px}
-.auth-card{width:min(420px,calc(100% - 32px));margin:auto;padding:24px;background:var(--blasto-surface-glass);border:1px solid var(--blasto-card-line);border-top:3px solid var(--blasto-module-accent);border-radius:var(--blasto-radius-card);box-shadow:var(--blasto-shadow-raised);text-align:center}
-h1{margin:16px 0 0;font:700 26px/1.2 var(--blasto-font-display)}
-h2{margin:8px 0 16px;font:600 18px/1.3 var(--blasto-font-heading)}
-.auth-card label{display:block;margin:12px 0;color:var(--muted);text-align:left}
-.auth-card input,.auth-card select{display:block;width:100%;margin-top:6px}
-.auth-card form>button,.auth-card .primary{width:100%;margin:12px 0}
-summary{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--blasto-accent-text);cursor:pointer}
+body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;margin:0;font-size:16px}
+.blasto-topbar{position:static;border:0}
+.blasto-topbar-nav #language{border-color:transparent;background:none;color:var(--muted)}
+.auth-card{width:min(380px,calc(100% - 40px));margin:auto;padding:24px 0 max(72px,env(safe-area-inset-bottom));text-align:center}
+.auth-card>img{display:block;margin:0 auto 20px}
+h1{margin:0 0 28px;font:500 30px/1.2 var(--serif);letter-spacing:-.01em}
+.auth-card label{display:block;margin:12px 0;color:var(--muted);font-size:14px;text-align:left}
+.auth-card input,.auth-card select{display:block;width:100%;margin-top:6px;border-radius:12px;font-size:16px}
+.auth-card form>button,.auth-card .primary{width:100%;min-height:44px;margin:12px 0}
+summary{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--muted);font-size:14px;cursor:pointer}
 a:not(.primary){display:inline-flex;align-items:center;min-height:44px}
 ${switcherStyle}
 ${authErrorCss}
 </style></head>
 ${pageBody}`
 const authBar = (lang: Language, urls: Record<string, string> = {}, hostname = "") =>
-  `<header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<div class="blasto-topbar-nav">${switcher(lang)}<div data-blasto-theme-control></div></div></header>`
+  `<header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<div class="blasto-topbar-nav">${switcher(lang)}<div data-blasto-theme-control data-hidden-feature="header"></div></div></header>`
+const authLogo = '<img src="/repo-icons/bots.svg" alt="Blasto Bots" width="44" height="44">'
 const authErrorBanner = (message = "") => {
   const text = message.trim()
   return `<div id="auth-error" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"${text ? "" : " hidden"}>
@@ -2254,12 +2362,12 @@ if(banner&&!banner.hidden){banner.scrollIntoView({block:'center'});banner.focus(
 export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "", urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
   const widget = (action: string) => turnstileWidget(siteKey, action)
-  return String.raw`<!doctype html><html lang="${lang}" dir="ltr">
+  return String.raw`<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
 ${authHead}
 ${authBar(lang, urls, hostname)}
 <main class="auth-card">
-<h1>Blasto Bots</h1>
-<h2>${setup?t('createOwner'):t('login')}</h2>
+${authLogo}
+<h1>${setup?t('createOwner'):t('login')}</h1>
 ${authErrorBanner(error)}
 <form id="login" method="post">
 ${setup?'<label>'+t('inviteCode')+'<input name="invite_code" required></label>':''}
@@ -2357,12 +2465,12 @@ submit(document.getElementById('login'),'/api/${setup ? "setup" : "login"}',${JS
 /** Sign-in through Blasto Core. message explains a refusal and leave is where to switch accounts. */
 export function ssoPage(lang: Language, message = "", leave = "", urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
-  return `<!doctype html><html lang="${lang}" dir="ltr">
+  return `<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
 ${authHead}
 ${authBar(lang, urls, hostname)}
 <main class="auth-card">
-<h1>Blasto Bots</h1>
-<h2>${t("login")}</h2>
+${authLogo}
+<h1>${t("login")}</h1>
 ${authErrorBanner(message)}
 <a class="button primary" id="signIn" href="/api/auth/sso/login">${t("ssoSignIn")}</a>
 ${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}</main>
@@ -2387,10 +2495,10 @@ ${authErrorReveal}
 
 export function billingLocked(lang: Language, renewUrl: string, urls: Record<string, string> = {}, hostname = "") {
   const t = translator(lang)
-  return `<!doctype html><html lang="${lang}" dir="ltr">
+  return `<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
 ${authHead}
 ${authBar(lang, urls, hostname)}
-<main class="auth-card">Blasto Bots<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
+<main class="auth-card">${authLogo}<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
 <a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main>
 ${kitScript}
 <script>

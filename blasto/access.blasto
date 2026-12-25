@@ -80,6 +80,14 @@ export function gatePath(raw: string): string {
     return "other";
 }
 
+// Signed-in browsers load the app. Otherwise try Core once, unless this visit already signed out, failed or checked.
+export function ssoHome(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (flag(input, "signed_in")) return "app";
+    if (flag(input, "signed_out") || flag(input, "auto_attempted") || flag(input, "checked")) return "signin";
+    return "auto";
+}
+
 // Read-only Core users may still ask for help, choose a theme and manage their own provider key.
 export function ssoPermit(raw: string): string {
     const input: Facts = JSON.parse(raw);

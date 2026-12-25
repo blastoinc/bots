@@ -7,7 +7,7 @@ import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 import { acceptedLanguage, languageOf } from "./language.blasto";
 import { licenseAccess, licenseFresh, licenseResponse, licenseGrace, licenseOffline, licenseStatus } from "./licensing.blasto";
-import { accessClaims, attempts, gatePath, ssoAccess, ssoClaims, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
+import { accessClaims, attempts, gatePath, ssoAccess, ssoClaims, ssoHome, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
 import { identifierOp, identity, roleOk, spaceAccess } from "./sharing.blasto";
 import { adminResponse, emailAddress, inviteAccepted, waitlistPage } from "./signup.blasto";
 import { workerSummary } from "./workers.blasto";
@@ -71,6 +71,7 @@ function dispatch(op: string, input: string): string {
     if (op === "access-claims") return accessClaims(input);
     if (op === "sso-refusal") return ssoRefusal(input);
     if (op === "sso-session") return ssoSession(input);
+    if (op === "sso-home") return ssoHome(input);
     if (op === "attempts") return attempts(input);
     if (op === "gate-path") return gatePath(input);
     if (op === "sso-permit") return ssoPermit(input);

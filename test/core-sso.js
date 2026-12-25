@@ -90,10 +90,19 @@ function client(settings = {}, base = origin) {
     return { response, url, query: url.searchParams }
   }
   const callback = query => send("/api/auth/sso/callback?" + new URLSearchParams(query))
+  async function silent() {
+    const response = await send("/")
+    assert.equal(response.status, 302)
+    const url = new URL(response.headers.get("location"))
+    nonce = url.searchParams.get("nonce")
+    return { response, url, query: url.searchParams }
+  }
   return {
-    core, map, db, jar, send, start, callback,
+    core, map, db, jar, send, start, silent, callback,
     async login(user = member) {
       core.user = user
+      jar.delete("__Host-team")
+      jar.delete("blasto_bots")
       const { query } = await start()
       return callback({ code: "test-code", state: query.get("state") })
     },
@@ -176,7 +185,7 @@ test("callback rejects wrong state, refusals, bad ID tokens and accounts without
     assert.equal(denied.status, 403)
     assert.match(await denied.text(), /core\.test\/logout\?post_logout_redirect_uri=https%3A%2F%2Fbots\.test%2F/)
   }
-  assert.equal(c.jar.size, 0)
+  assert.equal(c.jar.has("__Host-team"), false)
   assert.deepEqual(c.sessions(), [])
 })
 
@@ -335,7 +344,12 @@ test("a Core access token works as a bearer until Core ends it", async t => {
 
 test("the sign-in page is localized and standalone installations are unchanged", async () => {
   const c = client()
-  const page = await (await c.send("/", { headers: { "Accept-Language": "es" } })).text()
+  const { query } = await c.silent()
+  assert.equal(query.get("prompt"), "none")
+  const missed = await c.callback({ error: "login_required", state: query.get("state") })
+  assert.equal(missed.status, 302)
+  assert.equal(missed.headers.get("location"), "/?sso=checked")
+  const page = await (await c.send("/?sso=checked", { headers: { "Accept-Language": "es" } })).text()
   assert.ok(page.includes(es.ssoSignIn) && page.includes('href="/api/auth/sso/login"'))
   assert.match(page, /id="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/)
   assert.doesNotMatch(page, /type="password"/)
@@ -347,4 +361,68 @@ test("the sign-in page is localized and standalone installations are unchanged",
     { authenticated: false, setup_required: true, sso_enabled: false, sso_login_url: null })
   assert.equal((await local.send("/api/auth/sso/login")).status, 401)
   assert.equal(local.core.calls.length, 0)
+})
+
+test("a valid session loads the app and never shows the Core sign-in card", async () => {
+  const c = client()
+  await c.login()
+  const home = await c.send("/")
+  assert.equal(home.status, 200)
+  const html = await home.text()
+  assert.doesNotMatch(html, /id="signIn"/)
+  assert.match(html, /id="logout"/)
+  const login = await c.send("/api/auth/sso/login")
+  assert.equal(login.status, 302)
+  assert.equal(login.headers.get("location"), origin + "/")
+})
+
+test("Core can finish sign-in silently when Bots has no local session", async () => {
+  const c = client()
+  const { response, query } = await c.silent()
+  assert.equal(query.get("prompt"), "none")
+  assert.match(response.headers.getSetCookie().join("\n"), /(?:__Host-blasto-sso-auto|blasto_sso_auto)=1/)
+  const done = await c.callback({ code: "test-code", state: query.get("state") })
+  assert.equal(done.status, 302)
+  assert.equal(done.headers.get("location"), "/")
+  const home = await c.send("/")
+  assert.equal(home.status, 200)
+  assert.doesNotMatch(await home.text(), /id="signIn"/)
+  assert.equal((await (await c.send("/api/auth/session")).json()).authenticated, true)
+})
+
+test("silent Core sign-in falls back to the card after logout, refusal or a missed check", async () => {
+  const c = client()
+  const first = await c.silent()
+  const missed = await c.callback({ error: "login_required", state: first.query.get("state") })
+  assert.equal(missed.headers.get("location"), "/?sso=checked")
+  const card = await c.send("/")
+  assert.equal(card.status, 200)
+  assert.match(await card.text(), /id="signIn"/)
+  const again = await c.send("/?sso=checked")
+  assert.equal(again.status, 200)
+  assert.match(await again.text(), /id="signIn"/)
+
+  const interactive = await c.start()
+  assert.equal(interactive.query.get("prompt"), null)
+  const denied = await c.callback({ error: "access_denied", state: interactive.query.get("state") })
+  assert.equal(denied.status, 403)
+  assert.match(await denied.text(), new RegExp(en.ssoDenied))
+  const afterError = await c.send("/")
+  assert.equal(afterError.status, 200)
+  assert.match(await afterError.text(), /id="signIn"/)
+
+  c.jar.clear()
+  await c.login()
+  const signedOut = await c.send("/api/logout", post({}))
+  assert.match(signedOut.headers.getSetCookie().join("\n"), /(?:__Host-blasto-sso-out|blasto_sso_out)=1/)
+  const afterLogout = await c.send("/")
+  assert.equal(afterLogout.status, 200)
+  assert.match(await afterLogout.text(), /id="signIn"/)
+  const retry = await c.send("/")
+  assert.equal(retry.status, 200)
+  const resume = await c.login()
+  assert.equal(resume.status, 302)
+  const loaded = await c.send("/")
+  assert.equal(loaded.status, 200)
+  assert.doesNotMatch(await loaded.text(), /id="signIn"/)
 })

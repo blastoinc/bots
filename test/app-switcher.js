@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 import { readFileSync } from "node:fs"
 register("../scripts/loader.mjs", import.meta.url)
-const { appSwitcher, configuredSwitcherUrls, switcherIcon } = await import("../src/app-switcher.ts")
+const { appSwitcher, configuredSwitcherUrls, switcherIcon, switcherMenu } = await import("../src/app-switcher.ts")
 
 const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
 const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
@@ -63,6 +63,21 @@ test("configured switcher URLs keep tenant origins and drop placeholders", () =>
   assert.deepEqual(configuredSwitcherUrls({ PUBLIC_URL: "https://bots.test", CORE_SSO_URL: "https://core.test" }),
     { core: "https://core.test", bots: "https://bots.test" })
   assert.deepEqual(configuredSwitcherUrls({ PUBLIC_URL: "https://example.com" }), {})
+  assert.deepEqual(configuredSwitcherUrls({}, undefined, "localhost"), {})
+})
+
+test("web menu resolves five apps from hostname, configured origins and payload", () => {
+  assert.deepEqual(switcherMenu("bots.dev.blasto.dev").map(app => [app.id, app.web_url]), [
+    ["bots", "https://bots.dev.blasto.dev"], ["vibe", "https://vibe.dev.blasto.dev"],
+    ["pulse", "https://pulse.dev.blasto.dev"], ["command-center", "https://command.dev.blasto.dev"],
+    ["admin", "https://admin.dev.blasto.dev"],
+  ])
+  assert.equal(switcherMenu("bots.blasto.dev").find(app => app.id === "vibe").web_url, "https://vibe.blasto.dev")
+  assert.equal(switcherMenu("localhost").find(app => app.id === "pulse").web_url, "https://pulse.blasto.dev")
+  assert.equal(switcherMenu("bots.test", { vibe: "https://vibe.tenant.test" }).find(app => app.id === "vibe").web_url,
+    "https://vibe.tenant.test")
+  assert.equal(switcherMenu("localhost", {}, [{ id: "admin", web_url: "https://admin.tenant.test" }])
+    .find(app => app.id === "admin").web_url, "https://admin.tenant.test")
 })
 
 test("only canonical same-origin SVG assets are served byte for byte", async () => {

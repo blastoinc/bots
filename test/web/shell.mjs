@@ -133,11 +133,26 @@ test("the drawer opens from the menu or the bot name, locks scrolling and return
   assert.deepEqual(errors, [])
 })
 
-test("the phone top bar has three items", async t => {
+test("the phone top bar keeps the app switcher visible and easy to tap", async t => {
   const { $, document } = await workspace(t, { phone: true })
   const header = document.querySelector("header.blasto-topbar")
+  const button = $("appSwitch").querySelector("button")
   const items = Array.from(header.querySelectorAll("button,select,a")).filter(shown)
-  assert.deepEqual(items, [$("menu"), $("botSwitch"), $("newChatTop")])
+  assert.deepEqual(items, [$("menu"), $("botSwitch"), $("newChatTop"), button])
+  assert.equal(shown(button), true)
+  assert.equal(button.getAttribute("aria-label"), en.switcher_aria_label)
+  assert.equal(button.querySelectorAll("circle").length, 9)
+  assert.equal($("appSwitch").closest("[data-hidden-feature]"), null)
+  assert.equal($("appSwitch").closest(".blasto-topbar-nav"), null)
+  assert.match(html("en"), /#appSwitch \.appMark\{width:44px;min-width:44px;height:44px;min-height:44px/)
+  assert.match(html("en"), /@media\(max-width:430px\)\{[\s\S]*#appSwitch \.appMark\{width:44px;min-width:44px;height:44px;min-height:44px\}/)
+  button.click()
+  assert.equal($("appMenu").hidden, false)
+  assert.equal($("appRows").children.length, 5)
+  assert.equal($("appRows").children[0].getAttribute("aria-current"), "page")
+  $("menu").click()
+  assert.equal($("sheetApps").querySelectorAll("a").length, 5)
+  assert.equal($("sheetApps").querySelector("a").getAttribute("aria-current"), "page")
   $("newChatTop").click()
   assert.equal($("log").querySelector("h2").textContent, en.chooseBot)
 })
@@ -188,15 +203,17 @@ test("only chat controls show by default, and the flag or ?legacy_ui=1 brings th
   const { $, window, document } = page
   await until(() => !$("vibe").hidden, "loaded chat")
   for (const id of ["helpOpen", "language", "settingsGear", "logout", "titleRow", "liveBrowser", "edit", "vibe", "pick", "createVibe",
-    "speedMode", "contextMeter", "voice", "voiceBar", "workspace", "settingsNav", "appMenu", "schedules", "aiKeys", "systemContext", "plans",
+    "speedMode", "contextMeter", "voice", "voiceBar", "workspace", "settingsNav", "schedules", "aiKeys", "systemContext", "plans",
     "vibeActivity", "openRemote", "workers", "health", "vcs", "security", "waitlist", "walk", "licenseNav", "trustOpen"]) {
     assert.ok($(id), id + " stays in the page")
     assert.equal(shown($(id)), false, id)
   }
-  for (const selector of ['[data-open="setup"]', "[data-filter]", "[data-pin]", ".nav-item small", ".appMark", "header [data-blasto-theme-control]"])
+  for (const selector of ['[data-open="setup"]', "[data-filter]", "[data-pin]", ".nav-item small", "header [data-blasto-theme-control]"])
     for (const element of document.querySelectorAll(selector)) assert.equal(shown(element), false, selector)
   for (const badge of $("nav").querySelectorAll(".badge")) assert.equal(shown(badge), false, "badge")
   for (const id of ["newChat", "navSearch", "account", "draft", "attach", "model", "send"]) assert.equal(shown($(id)), true, id)
+  assert.equal(shown($("appSwitch").querySelector("button")), true)
+  assert.equal($("appMenu").hidden, true)
 
   const draw = m => {
     const box = document.createElement("div")
@@ -380,36 +397,42 @@ test("every sidebar page and panel opens without a script error", async t => {
   }
 })
 
-test("every Bots page keeps the switcher working behind the flag", async t => {
+test("every Bots page shows the app switcher on desktop and phone", async t => {
   const pages = [
     ["app", html("en"), true],
     ["login", loginPage(false, false, "en"), false],
     ["sso", ssoPage("en"), false],
     ["billing", billingLocked("en", "https://admin.blasto.dev/"), false],
   ]
-  for (const [name, page, signedIn] of pages) {
-    const { $, document } = await open(t, { page, reply: ({ path }) =>
-      path === "/api/app-switcher" ? Response.json({ error: "unauthorized" }, { status: 401 }) : undefined })
-    const header = document.querySelector("header.blasto-topbar")
-    assert.ok(header, name)
-    const button = $("appSwitch").querySelector("button")
-    assert.equal(button.getAttribute("aria-haspopup"), "menu", name)
-    assert.match(button.textContent, /Blasto Bots/, name)
-    assert.match(button.textContent, /▾/, name)
-    assert.ok(header.querySelector(".blasto-topbar-nav"), name)
-    assert.equal(shown(button), false, name)
-    // A bare nav selector would also restyle the top bar.
-    assert.doesNotMatch(page, /(?:^|[,{;\s])nav,aside\{/)
-    assert.match(page, /\.blasto-topbar-nav\{[^}]*padding:0/)
-    if (signedIn) {
-      assert.equal($("logout").textContent, en.logout, name)
-      assert.equal(header.lastElementChild, $("logout"), name)
-      assert.ok($("accountMenu").contains($("signOut")), name)
-    } else assert.equal($("logout"), null, name)
-    button.click()
-    assert.equal($("appMenu").hidden, false, name)
-    assert.equal($("appRows").children.length, 6, name)
-    assert.equal($("appRows").children[4].getAttribute("aria-current"), "page", name)
+  for (const phone of [false, true]) {
+    for (const [name, page, signedIn] of pages) {
+      const { $, document, calls } = await open(t, { page, phone, reply: ({ path }) =>
+        path === "/api/app-switcher" ? Response.json({ error: "unauthorized" }, { status: 401 }) : undefined })
+      const header = document.querySelector("header.blasto-topbar")
+      assert.ok(header, name)
+      const button = $("appSwitch").querySelector("button")
+      assert.equal(button.getAttribute("aria-haspopup"), "menu", name)
+      assert.equal(button.getAttribute("aria-label"), en.switcher_aria_label, name)
+      assert.equal(button.querySelectorAll("circle").length, 9, name)
+      assert.ok(header.contains(button), name)
+      assert.equal(shown(button), true, name)
+      assert.equal($("appSwitch").closest("[data-hidden-feature]"), null, name)
+      assert.equal($("appSwitch").closest(".blasto-topbar-nav"), null, name)
+      // A bare nav selector would also restyle the top bar.
+      assert.doesNotMatch(page, /(?:^|[,{;\s])nav,aside\{/)
+      assert.match(page, /\.blasto-topbar-nav\{[^}]*padding:0/)
+      if (signedIn) {
+        assert.equal($("logout").textContent, en.logout, name)
+        assert.equal(header.lastElementChild, $("logout"), name)
+        assert.ok($("accountMenu").contains($("signOut")), name)
+      } else assert.equal($("logout"), null, name)
+      button.click()
+      assert.equal($("appMenu").hidden, false, name)
+      assert.equal($("appRows").children.length, 5, name)
+      assert.equal($("appRows").children[0].getAttribute("aria-current"), "page", name)
+      // Finish the first unread poll so a closed page does not touch the document.
+      if (signedIn) await until(() => calls.some(c => c.path === "/api/state/unread"), name)
+    }
   }
 })
 

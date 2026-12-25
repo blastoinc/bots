@@ -236,7 +236,7 @@ export const navSheet = (t: (key: Key) => string) => `<aside id="navSheet" class
 <div class="brand"><img src="/repo-icons/bots.svg" alt="" width="26" height="26"><span>Blasto Bots</span>
 <button type="button" class="icon-btn" id="sidebarToggle" aria-controls="nav" aria-expanded="true" aria-label="${t("toggleSidebar")}" title="${t("toggleSidebar")}">${glyph("panel")}</button>
 <button type="button" class="icon-btn" id="sheetClose" data-blasto-nav-close aria-label="${t("close")}">${glyph("close")}</button></div>
-<div id="sheetApps" data-hidden-feature="apps"></div>
+<div id="sheetApps"></div>
 <nav id="nav" aria-label="${t("chats")}"></nav>
 <nav id="settingsNav" data-hidden-feature="settings" hidden aria-label="${t("settings")}"></nav>
 <div id="sheetTools" data-hidden-feature="header"></div>

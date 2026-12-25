@@ -11,41 +11,55 @@ export const switcherStyle = String.raw`
 #sheetTools .headerActions{display:grid}
 #sheetTools .headerActions>*{width:100%}
 .appAnnouncement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-#appSwitch{position:relative;max-width:240px;min-width:0;font:500 14px/20px var(--blasto-font-body)}
-#appSwitch img{width:24px;height:24px;flex:none;display:block;border-radius:21.875%}
-#appSwitch .appMark{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 12px 0 8px;max-width:100%;
- font:600 14px/20px var(--blasto-font-body);color:var(--ink);background:transparent;border:1px solid transparent;border-radius:var(--blasto-radius-pill)}
-.appMark span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.appMark .appChevron{flex:none;color:var(--muted);font-size:12px;line-height:1}
+#appSwitch{position:relative;flex:none;margin-left:auto;font:500 14px/20px var(--blasto-font-body)}
+#appSwitch .appMark{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;display:inline-grid;place-items:center;
+ color:var(--ink);background:transparent;border:1px solid transparent;border-radius:var(--blasto-radius-md);touch-action:manipulation}
+#appSwitch .appGrid{width:20px;height:20px;display:block;fill:currentColor}
 #appSwitch button:hover,.appRow:hover{background:var(--blasto-surface-hover)}
-#appSwitch button[aria-expanded=true],.appRow[aria-checked=true],.appRow[aria-selected=true]{background:var(--blasto-module-soft)}
-.appMark[aria-expanded=true] .appChevron{color:var(--blasto-module-accent-text)}
+#appSwitch button[aria-expanded=true],.appRow[aria-checked=true],.appRow[aria-selected=true],.appRow[aria-current=page]{background:var(--blasto-module-soft)}
 #appSwitch button:focus-visible,#appJump label:focus-within{outline:2px solid var(--blasto-focus);outline-offset:2px}
 .appRow:focus-visible,.appRow[aria-selected=true],#appJump label:focus-within{outline:2px solid var(--blasto-focus);outline-offset:-2px}
 #appMenu,#appJump{background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);box-shadow:var(--blasto-shadow-overlay);overflow:auto}
-#appMenu{position:absolute;top:48px;left:0;width:260px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 72px);padding:6px;border-radius:var(--blasto-radius-card);z-index:1000}
-#appMenu small{display:block;padding:6px 10px 4px;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+#appMenu{position:absolute;top:48px;right:0;left:auto;width:min(280px,calc(100vw - 16px));max-height:calc(100dvh - 72px);padding:6px;border-radius:var(--blasto-radius-card);z-index:1000}
+#appMenu small.menuLabel{display:block;padding:6px 10px 4px;color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
 #appMenu footer{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 10px 0;margin-top:6px;color:var(--muted);font-size:12px}
 #appSwitch kbd{border:1px solid var(--blasto-line-strong);border-radius:4px;font:11px/16px ui-monospace,monospace;padding:1px 5px;color:var(--muted)}
-.appRow{display:flex;align-items:center;gap:10px;min-height:44px;width:100%;padding:0 10px;border-radius:var(--blasto-radius-md);text-decoration:none;color:inherit;cursor:pointer}
+.appRow{display:flex;align-items:center;gap:10px;min-height:44px;width:100%;padding:6px 10px;border-radius:var(--blasto-radius-md);text-decoration:none;color:inherit;cursor:pointer}
 .appRow+.appRow{margin-top:2px}
+.appRow img{width:24px;height:24px;flex:none;display:block;border-radius:21.875%}
+.appRow .appCopy{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.appRow .appCopy b{font:600 14px/18px var(--blasto-font-body)}
+.appRow .appCopy small{color:var(--muted);font:400 12px/16px var(--blasto-font-body)}
 .appRow[aria-current]{font-weight:600}
-.appRow span{margin-left:auto;color:var(--blasto-module-accent-text);font-size:16px}
+.appRow .appCheck{margin-left:auto;color:var(--blasto-module-accent-text);font-size:16px}
 #appJump{width:480px;max-width:calc(100vw - 32px);margin:max(56px,12vh) auto 0;max-height:75dvh;padding:0;border-radius:var(--blasto-radius-lg)}
 #appJump label{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--muted);border-radius:var(--blasto-radius-lg) var(--blasto-radius-lg) 0 0}
 #appJump input{flex:1;margin:0;padding:0;background:none;color:var(--ink);border:none;outline:none}
 #appJump input::placeholder{color:var(--muted)}
 #appOptions{padding:6px}
-#appOptions .appRow{padding:0 12px;gap:12px}
+#appOptions .appRow{padding:6px 12px;gap:12px}
 #appOptions [role=presentation]{padding:16px;color:var(--muted);text-align:center}
 #sheetApps:not(:empty){margin:12px 0;padding-bottom:12px;border-bottom:1px solid var(--line)}
 #sheetApps img{width:24px;height:24px;border-radius:21.875%}
+#sheetApps .appDesc{display:block;color:var(--muted);font-size:12px}
+@media(min-width:1024px){#sheetApps{display:none}}
+@media(max-width:1023px){
+ #appSwitch{margin-left:0;flex:none}
+ #appMenu{right:0}
+}
 @media(max-width:767px){
  #appMenu footer{display:none}
- .appMark span:not(.appChevron){position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+}
+@media(max-width:430px){
+ .blasto-topbar{flex-wrap:nowrap;min-width:0}
+ #appSwitch{margin-left:0;flex:none}
+ #appSwitch .appMark{width:44px;min-width:44px;height:44px;min-height:44px}
+ #appMenu{position:fixed;top:calc(var(--blasto-topbar-h) + env(safe-area-inset-top,0px) + 4px);
+  right:max(8px,env(safe-area-inset-right,0px));left:auto;width:min(280px,calc(100vw - 16px));
+  max-height:calc(100dvh - var(--blasto-topbar-h) - env(safe-area-inset-top,0px) - 16px)}
 }
 @media(prefers-reduced-motion:no-preference){
- .appMark,.appMark .appChevron{transition:background-color 120ms ease-out,color 120ms}
+ .appMark{transition:background-color 120ms ease-out,color 120ms}
  #appMenu{animation:appSlide 120ms cubic-bezier(.2,0,0,1)}
  #appJump[open]{animation:appZoom 140ms}
  @keyframes appSlide{from{opacity:0;transform:translateY(-4px)}}
@@ -54,11 +68,12 @@ export const switcherStyle = String.raw`
 `
 
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+const gridIcon = `<svg class="appGrid" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="1.7"/><circle cx="12" cy="6" r="1.7"/><circle cx="18" cy="6" r="1.7"/><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/><circle cx="6" cy="18" r="1.7"/><circle cx="12" cy="18" r="1.7"/><circle cx="18" cy="18" r="1.7"/></svg>`
 
 export function switcherHeader(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
   const t = catalogs[lang]
   const apps = switcherMenu(hostname, urls)
-  return `<div id="appSwitch"><button type="button" class="appMark" data-hidden-feature="apps" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}"><img src="/repo-icons/bots.svg" alt="" aria-hidden="true"><span>Blasto Bots</span><span class="appChevron" aria-hidden="true">▾</span></button><div id="appMenu" data-hidden-feature="apps" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" data-hidden-feature="apps" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script>`
+  return `<div id="appSwitch"><button type="button" class="icon-btn appMark" aria-haspopup="menu" aria-expanded="false" aria-controls="appMenu" aria-label="${escapeAttr(t.switcher_aria_label)}">${gridIcon}</button><div id="appMenu" hidden role="menu" aria-label="${escapeAttr(t.switcher_menu_label)}"><small class="menuLabel" aria-hidden="true">${escapeAttr(t.switcher_menu_label)}</small><div role="presentation" id="appRows"></div></div></div><span id="appNotice" class="appAnnouncement" aria-live="polite"></span><script type="application/json" id="blastoSwitcherApps">${JSON.stringify(apps).replaceAll("<", "\\u003c")}</script>`
 }
 
 export function switcherScript(lang: Language = "en") {
@@ -75,25 +90,34 @@ const appSwitch=(()=>{
     switcher_shortcut_hint: copy.switcher_shortcut_hint,
     switcher_loading: copy.switcher_loading,
     switcher_error: copy.switcher_error,
+    switcher_desc_bots: copy.switcher_desc_bots,
+    switcher_desc_vibe: copy.switcher_desc_vibe,
+    switcher_desc_pulse: copy.switcher_desc_pulse,
+    switcher_desc_command: copy.switcher_desc_command,
+    switcher_desc_admin: copy.switcher_desc_admin,
   })}
   const host=document.getElementById('appSwitch')
+  if(!host)return {identify(){},clear(){},revision(){}}
   const doc=host.ownerDocument
+  const live=()=>!!(host.isConnected&&doc&&typeof doc.getElementById==='function')
   const $=(typeof window.$==='function'?window.$:id=>doc.getElementById(id))
   const text=key=>(typeof t==='function'?t(key):catalog[key])||catalog[key]||key
   const escape=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+  const desc=id=>text(id==='command-center'?'switcher_desc_command':'switcher_desc_'+id)
   let cache,scope,language,controller,last=0,request=0
-  function embedded(){
-    try{return JSON.parse(doc.getElementById('blastoSwitcherApps')?.textContent||'[]')}catch{return []}
+  function parse(id,fallback){
+    try{return JSON.parse((live()?doc.getElementById(id):null)?.textContent||fallback)}catch{return JSON.parse(fallback)}
   }
   function apps(){
     const payload=Object.fromEntries((cache?.entitled_apps||[]).map(app=>[app.id,app]))
-    return embedded().map(app=>{
+    return parse('blastoSwitcherApps','[]').map(app=>{
       const item=payload[app.id]
       return {id:app.id,name:item?.name||app.name,icon_key:item?.icon_key||app.icon_key,
         web_url:item?.web_url||app.web_url||''}
     })
   }
   function render(){
+    if(!live())return
     controller?.abort()
     doc.getElementById('appJump')?.close()
     language=doc.documentElement.lang
@@ -101,7 +125,8 @@ const appSwitch=(()=>{
     sheet?.replaceChildren()
     if(sheet)sheet.innerHTML='<p>'+escape(text('switcher_menu_label'))+'</p>'+list.map(app=>
       '<a class="nav-item" href="'+escape(app.web_url||'#')+'"'+(app.id==='bots'?' aria-current="page"':'')+'>'+
-      '<img alt="" src="/repo-icons/'+escape(app.icon_key)+'.svg">'+escape(app.name)+'</a>').join('')
+      '<img alt="" src="/repo-icons/'+escape(app.icon_key)+'.svg"><span class="t">'+escape(app.name)+
+      '<span class="appDesc">'+escape(desc(app.id))+'</span></span></a>').join('')
     controller=new AbortController()
     const {signal}=controller
     const button=host.querySelector('button.appMark')
@@ -137,8 +162,9 @@ const appSwitch=(()=>{
         if(quick)row.id='appOption'+i
         else{row.tabIndex=-1;row.setAttribute('aria-checked',String(current))}
         if(current)row.setAttribute('aria-current','page')
-        row.innerHTML='<img alt="" aria-hidden="true" src="/repo-icons/'+escape(app.icon_key)+'.svg">'+escape(app.name)+
-          (current?'<span aria-label="'+escape(text('switcher_current_badge'))+'">✓</span>':'')
+        row.innerHTML='<img alt="" aria-hidden="true" src="/repo-icons/'+escape(app.icon_key)+'.svg"><span class="appCopy"><b>'+
+          escape(app.name)+'</b><small>'+escape(desc(app.id))+'</small></span>'+
+          (current?'<span class="appCheck" aria-label="'+escape(text('switcher_current_badge'))+'">✓</span>':'')
         row.onclick=e=>open(app,e.ctrlKey||e.metaKey)
         row.onauxclick=e=>{if(e.button===1){e.preventDefault();open(app,true)}}
         row.onmousedown=e=>{if(quick||e.button===1)e.preventDefault()}
@@ -183,7 +209,7 @@ const appSwitch=(()=>{
     }
     query.oninput=()=>{
       const term=query.value.trim().toLowerCase()
-      matches=list.filter(app=>app.name.toLowerCase().includes(term))
+      matches=list.filter(app=>(app.name+' '+desc(app.id)).toLowerCase().includes(term))
       rows(options,matches,true)
       doc.getElementById('appCount').textContent=matches.length?text('switcher_menu_label')+' '+matches.length:text('switcher_no_results')
       if(matches.length)selectOption(0)
@@ -216,13 +242,15 @@ const appSwitch=(()=>{
   }
   function clear(){
     request++
-    const notice=doc.getElementById('appNotice')
-    if(notice)notice.textContent=''
     scope=cache=undefined
     last=0
+    if(!live())return
+    const notice=doc.getElementById('appNotice')
+    if(notice)notice.textContent=''
     render()
   }
   async function refresh(){
+    if(!live())return
     const id=++request
     const notice=doc.getElementById('appNotice')
     if(notice?.textContent)notice.textContent=text('switcher_loading')
@@ -232,12 +260,12 @@ const appSwitch=(()=>{
         if(!res.ok)throw Object.assign(Error(res.status),{status:res.status})
         return res.json()
       })
-      if(id!==request)return
+      if(id!==request||!live())return
       if(notice)notice.textContent=''
       const switcher=result.switcher
       if(switcher.revision!==cache?.revision){cache=switcher;render()}
     }catch(error){
-      if(id!==request)return
+      if(id!==request||!live())return
       last=0
       if(error.status<500){cache=undefined;render()}
       else if(notice)notice.textContent=text('switcher_error')
@@ -246,9 +274,9 @@ const appSwitch=(()=>{
   function identify(account){
     const next=JSON.stringify([account.workspace_id,account.user_id])
     if(next!==scope){clear();scope=next;refresh()}
-    else if(language!==doc.documentElement.lang)render()
+    else if(live()&&language!==doc.documentElement.lang)render()
   }
-  const resume=()=>{if(!doc.hidden&&Date.now()-last>=60000)refresh()}
+  const resume=()=>{if(live()&&!doc.hidden&&Date.now()-last>=60000)refresh()}
   window.addEventListener('focus',resume)
   doc.addEventListener('visibilitychange',resume)
   function revision(value){

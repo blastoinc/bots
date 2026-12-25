@@ -7,8 +7,8 @@ import { JSDOM } from "jsdom"
 register("../../scripts/loader.mjs", import.meta.url)
 const { switcherHeader, switcherScript } = await import("../../src/app-switcher-ui.ts")
 
-const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
-const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
+const names = ["Blasto Bots", "Blasto Vibe", "Blasto Pulse", "Command Center", "Blasto Admin"]
+const ids = ["bots", "vibe", "pulse", "command-center", "admin"]
 const apps = ["core", "vibe", "bots"].map(id => ({ id, icon_key: id, web_url: "https://" + id + ".test",
   name: "Blasto " + id[0].toUpperCase() + id.slice(1) }))
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -39,46 +39,57 @@ async function setup(t, { count = 3, lang = "en", url = "https://bots.test/", ur
   await tick()
   const key = (key, init) => document.activeElement.dispatchEvent(
     new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }))
-  return { $, document, key, visits, window, controller, payload, calls: () => calls }
+  return { $, document, key, visits, window, controller, payload, calls: () => calls, catalog }
 }
 
-test("the switcher is always a six-app menu and marks Blasto Bots as current", async t => {
+test("the switcher is a five-app menu with a 9-dot button and marks Blasto Bots as current", async t => {
   for (const count of [0, 1, 3]) {
-    const { $, document } = await setup(t, { count, url: "https://bots.dev.blasto.dev/" })
+    const { $, document, catalog } = await setup(t, { count, url: "https://bots.dev.blasto.dev/" })
     const button = $("appSwitch").querySelector("button")
     assert.equal(button.getAttribute("aria-haspopup"), "menu")
     assert.equal(button.getAttribute("aria-expanded"), "false")
-    assert.match(button.textContent, /Blasto Bots/)
-    assert.match(button.textContent, /▾/)
+    assert.equal(button.getAttribute("aria-label"), catalog.switcher_aria_label)
+    assert.equal(button.querySelectorAll(".appGrid circle").length, 9)
     button.click()
     assert.equal(button.getAttribute("aria-expanded"), "true")
     const rows = Array.from($("appRows").children)
-    assert.deepEqual(rows.map(row => row.textContent.replace("✓", "").trim()), names)
-    assert.equal(rows[4].getAttribute("aria-current"), "page")
+    assert.deepEqual(rows.map(row => row.querySelector("b").textContent), names)
+    assert.deepEqual(rows.map(row => row.querySelector("small").textContent), [
+      catalog.switcher_desc_bots, catalog.switcher_desc_vibe, catalog.switcher_desc_pulse,
+      catalog.switcher_desc_command, catalog.switcher_desc_admin,
+    ])
+    assert.equal(rows[0].getAttribute("aria-current"), "page")
     assert.equal($("appMenu").hidden, false)
     document.dispatchEvent(new document.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
     assert.equal($("appMenu").hidden, true)
   }
 })
 
-test("configured URLs win, then sibling origins on the matching Blasto domain", async t => {
+test("configured URLs win, then sibling origins from the page hostname", async t => {
   const configured = await setup(t, { count: 0, urls: { vibe: "https://vibe.tenant.test" }, url: "https://bots.blasto.dev/" })
   configured.$("appSwitch").querySelector("button").click()
-  configured.$("appRows").children[2].click()
+  configured.$("appRows").children[1].click()
   assert.deepEqual(configured.visits, ["https://vibe.tenant.test"])
 
   const prod = await setup(t, { count: 0, url: "https://bots.blasto.dev/" })
   prod.$("appSwitch").querySelector("button").click()
-  prod.$("appRows").children[0].click()
+  prod.$("appRows").children[3].click()
   assert.deepEqual(prod.visits, ["https://command.blasto.dev"])
 
   const dev = await setup(t, { count: 0, url: "https://bots.dev.blasto.dev/" })
   dev.$("appSwitch").querySelector("button").click()
-  dev.$("appRows").children[5].click()
+  dev.$("appRows").children[4].click()
   assert.deepEqual(dev.visits, ["https://admin.dev.blasto.dev"])
+
+  const local = await setup(t, { count: 0, url: "http://localhost:8787/" })
+  local.$("appSwitch").querySelector("button").click()
+  local.$("appRows").children[2].click()
+  assert.deepEqual(local.visits, ["https://pulse.blasto.dev"])
+  assert.equal(local.document.getElementById("blastoSwitcherHosts"), null)
+  assert.doesNotMatch(switcherScript("en"), /endsWith\('\.dev\.blasto\.dev'\)/)
 })
 
-test("menu follows server order, wraps, restores focus and activates same or new tabs", async t => {
+test("menu follows web order, wraps, restores focus and activates same or new tabs", async t => {
   const { $, document, key, visits, window } = await setup(t)
   const button = $("appSwitch").querySelector("button")
   const rows = $("appRows").children
@@ -86,18 +97,18 @@ test("menu follows server order, wraps, restores focus and activates same or new
   button.click()
   assert.equal(button.getAttribute("aria-expanded"), "true")
   assert.deepEqual(Array.from(rows, r => r.querySelector('img[alt=""]').getAttribute("src")), ids.map(id => "/repo-icons/" + id + ".svg"))
-  assert.equal(rows[4].getAttribute("aria-current"), "page")
+  assert.equal(rows[0].getAttribute("aria-current"), "page")
   key("ArrowUp")
-  assert.equal(document.activeElement, rows[5])
-  key("Enter")
+  assert.equal(document.activeElement, rows[4])
+  key("Escape")
   assert.equal(document.activeElement, button)
   button.click()
   key("Home")
   key("ArrowDown")
   key(" ")
-  assert.deepEqual(visits, [apps[0].web_url])
+  assert.deepEqual(visits, [apps[1].web_url])
   button.click()
-  rows[2].dispatchEvent(new window.MouseEvent("auxclick", { button: 1 }))
+  rows[1].dispatchEvent(new window.MouseEvent("auxclick", { button: 1 }))
   assert.deepEqual(visits[1], [apps[1].web_url, "_blank", "noopener,noreferrer"])
   button.click()
   $("other").click()
@@ -146,7 +157,7 @@ test("localized modal filters locally, traps focus, wraps and restores prior foc
   assert.equal(document.activeElement, input)
   assert.equal(key("Tab", { shiftKey: true }), false)
   key("ArrowUp")
-  assert.equal(input.getAttribute("aria-activedescendant"), "appOption5")
+  assert.equal(input.getAttribute("aria-activedescendant"), "appOption4")
   input.value = "xyz"
   input.oninput()
   assert.equal($("appOptions").textContent, "No hay aplicaciones coincidentes")
@@ -178,7 +189,7 @@ test("refresh throttles, retains same-session state on outage and unbinds on col
   window.dispatchEvent(new window.Event("focus"))
   await tick()
   $("appSwitch").querySelector("button").click()
-  assert.equal($("appRows").children.length, 6)
+  assert.equal($("appRows").children.length, 5)
   payload.entitled_apps = apps
   payload.revision++
   controller.revision("3")

@@ -4,7 +4,7 @@ import { requestLanguage, type Language } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
 import { api_version } from "./system-context.ts"
 import {
-  autoName, clearSsoVisit, handleBackchannelLogout, handleCallback, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
+  autoName, clearSsoVisit, handleBackchannelLogout, handleCallback, noteSilentCheck, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
   sessionName as coreSessionName, signedOutCookie, signedOutName, signInPage, SsoError, ssoPath, startLogin, userAccess, validateSession, type CoreUser, type SsoConfig,
 } from "./core-sso.ts"
 import { principal } from "./sharing.ts"
@@ -202,7 +202,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   if (post && path === "/api/logout") {
     const response = ok(await revokeAndLogout(db, token, env, origin, http), sessionCookie(origin))
     response.headers.append("Set-Cookie", signedOutCookie(origin, "1"))
-    response.headers.append("Set-Cookie", cookie(autoName(origin), "", 0, origin.startsWith("https:")))
+    noteSilentCheck(origin, response, "signed_out")
     return response
   }
   // Paired apps keep the installation API key.
@@ -301,11 +301,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
       return await coreGate(req, db, http, env, lang, read, denied, identity)
     } catch (error) {
       if (!(error instanceof SsoError)) throw error
-      if (get && (path === "/" || path === ssoPath + "login")) {
-        const response = signInPage(req, db, env, error)
-        if (path === "/") response.headers.append("Set-Cookie", cookie(autoName(origin), "1", 300, origin.startsWith("https:")))
-        return response
-      }
+      if (get && (path === "/" || path === ssoPath + "login")) return signInPage(req, db, env, error)
       return fail(t(error.key), error.status)
     }
   }

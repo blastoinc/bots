@@ -7,7 +7,7 @@ import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 import { acceptedLanguage, languageOf } from "./language.blasto";
 import { licenseAccess, licenseFresh, licenseResponse, licenseGrace, licenseOffline, licenseStatus } from "./licensing.blasto";
-import { accessClaims, attempts, gatePath, ssoAccess, ssoCallback, ssoClaims, ssoHome, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
+import { accessClaims, attempts, gatePath, ssoAccess, ssoCallback, ssoClaims, ssoCooldown, ssoHome, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
 import { identifierOp, identity, roleOk, spaceAccess } from "./sharing.blasto";
 import { adminResponse, emailAddress, inviteAccepted, waitlistPage } from "./signup.blasto";
 import { workerSummary } from "./workers.blasto";
@@ -74,6 +74,7 @@ function dispatch(op: string, input: string): string {
     if (op === "sso-session") return ssoSession(input);
     if (op === "sso-home") return ssoHome(input);
     if (op === "sso-callback") return ssoCallback(input);
+    if (op === "sso-cooldown") return ssoCooldown(input);
     if (op === "attempts") return attempts(input);
     if (op === "gate-path") return gatePath(input);
     if (op === "sso-permit") return ssoPermit(input);
@@ -217,6 +218,7 @@ test(switcherSibling("bots.dev.blasto.dev", "command-center") === "https://comma
 test(switcherSibling("bots.blasto.dev", "admin") === "https://admin.blasto.dev");
 test(switcherSibling("localhost", "vibe") === "https://vibe.blasto.dev");
 test(switcherSibling("bots.test", "pulse") === "https://pulse.blasto.dev");
+test(switcherMenu("{\"hostname\":\"bots.dev.blasto.dev\",\"urls\":[],\"payload\":[]}").includes("core.dev.blasto.dev") === true);
 test(switcherOrigin("https://example.com", false) === "");
 test(switcherOrigin("http://localhost:8080", true) === "http://localhost:8080");
 test(switcherOrigin("http://localhost:8080", false) === "");
@@ -268,3 +270,8 @@ test(dispatch("sso-callback", "{\"flags\":{\"silent\":true,\"has_code\":false},\
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":false,\"has_code\":false},\"texts\":{\"error\":\"login_required\"},\"numbers\":{},\"lists\":{}}") === "failed");
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":true,\"has_code\":false},\"texts\":{\"error\":\"access_denied\"},\"numbers\":{},\"lists\":{}}") === "denied");
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":false,\"has_code\":true},\"texts\":{\"error\":\"\"},\"numbers\":{},\"lists\":{}}") === "continue");
+test(dispatch("sso-cooldown", "[\"checked\"]") === "90");
+test(dispatch("sso-cooldown", "[\"signed_in\"]") === "0");
+test(dispatch("sso-cooldown", "[\"signed_out\"]") === "0");
+test(dispatch("sso-cooldown", "[\"started\"]") === "keep");
+test(dispatch("sso-cooldown", "[\"failed\"]") === "keep");

@@ -5,6 +5,9 @@ import { readFileSync } from "node:fs"
 register("../scripts/loader.mjs", import.meta.url)
 const { appSwitcher, configuredSwitcherUrls, switcherIcon, switcherMenu } = await import("../src/app-switcher.ts")
 
+await import("../vendor/blasto-ui/blasto-ui.js")
+const { BlastoUI } = globalThis
+
 const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
 const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
 const urls = Object.fromEntries(ids.map(id => [id, "https://" + id + ".tenant.test/"]))
@@ -66,12 +69,16 @@ test("configured switcher URLs keep tenant origins and drop placeholders", () =>
   assert.deepEqual(configuredSwitcherUrls({}, undefined, "localhost"), {})
 })
 
-test("web menu resolves five apps from hostname, configured origins and payload", () => {
+test("web menu resolves all six apps from hostname, configured origins and payload", () => {
   assert.deepEqual(switcherMenu("bots.dev.blasto.dev").map(app => [app.id, app.web_url]), [
-    ["bots", "https://bots.dev.blasto.dev"], ["vibe", "https://vibe.dev.blasto.dev"],
-    ["pulse", "https://pulse.dev.blasto.dev"], ["command-center", "https://command.dev.blasto.dev"],
-    ["admin", "https://admin.dev.blasto.dev"],
+    ["command-center", "https://command.dev.blasto.dev"], ["core", "https://core.dev.blasto.dev"],
+    ["vibe", "https://vibe.dev.blasto.dev"], ["pulse", "https://pulse.dev.blasto.dev"],
+    ["bots", "https://bots.dev.blasto.dev"], ["admin", "https://admin.dev.blasto.dev"],
   ])
+  // The Worker and the shared browser kit must agree on the list and on each environment's addresses.
+  for (const hostname of ["bots.blasto.dev", "bots.dev.blasto.dev", "localhost", "bots.tenant.test"])
+    assert.deepEqual(switcherMenu(hostname), BlastoUI.getDefaultApps({ hostname })
+      .map(({ id, name, icon_key, web_url }) => ({ id, name, icon_key, web_url })), hostname)
   assert.equal(switcherMenu("bots.blasto.dev").find(app => app.id === "vibe").web_url, "https://vibe.blasto.dev")
   assert.equal(switcherMenu("localhost").find(app => app.id === "pulse").web_url, "https://pulse.blasto.dev")
   assert.equal(switcherMenu("bots.test", { vibe: "https://vibe.tenant.test" }).find(app => app.id === "vibe").web_url,

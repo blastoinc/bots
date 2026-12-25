@@ -77,14 +77,17 @@ test("every page sets the theme before any style loads", () => {
 })
 
 test("the vendored UI kit is current", async () => {
+  const { version, css, js } = await import("../src/blasto-ui.ts")
   assert.equal(await readFile(new URL("../src/blasto-ui.ts", import.meta.url), "utf8"), render(), "Run node scripts/vendor-blasto-ui.mjs")
+  assert.equal(version, "2.1.0")
+  for (const text of [css, js]) assert.match(text.slice(0, 40), /Blasto UI 2\.1\.0/)
 })
 
 test("the UI kit loads before sign-in and while a license is suspended", async () => {
   const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
   assert.equal((await service.fetch(new Request("https://bots.test/"))).status, 402)
   for (const [name, type] of [["blasto-ui.css", "text/css"], ["blasto-ui.js", "text/javascript"]]) {
-    const res = await service.fetch(new Request("https://bots.test/" + name + "?v=2.0.0"))
+    const res = await service.fetch(new Request("https://bots.test/" + name + "?v=2.1.0"))
     assert.equal(res.status, 200)
     assert.equal(res.headers.get("Content-Type"), type + "; charset=utf-8")
     assert.match(res.headers.get("Cache-Control"), /immutable/)
@@ -126,6 +129,25 @@ test("System follows the device until someone picks Light or Dark", () => {
   for (const page of [html("en"), loginPage(false, false), ssoPage("es"), billingLocked("en", "https://admin.test/renew")]) {
     assert.ok(page.includes(themeStyle))
     assert.match(page, /theme-color" media="\(prefers-color-scheme: dark\)" content="#1a1a19"/)
+  }
+})
+
+test("every page has the same frosted 56px top bar with the switcher first on desktop and the menu first on phones", async () => {
+  const { css: kit } = await import("../src/blasto-ui.ts")
+  assert.match(kit, /--blasto-topbar-h: 56px/)
+  assert.match(kit, /\.blasto-topbar, \.blasto-header \{[^}]*position: sticky[^}]*border-bottom: 1px solid var\(--blasto-topbar-line\)[^}]*backdrop-filter: var\(--blasto-blur-topbar\)/)
+  assert.match(kit, /\.blasto-app-menu \{[^}]*width: 280px/)
+  // Bots keeps the shared height, blur and border and only colors them.
+  assert.doesNotMatch(themeStyle, /--blasto-blur-topbar|--blasto-topbar-line:transparent/)
+  for (const theme of [light, dark]) assert.match(theme["--blasto-topbar-bg"], /^rgba\(.*,\.8\d?\)$/)
+  for (const page of [html("en"), html("es"), loginPage(true, false), loginPage(false, false, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew")]) {
+    const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"))
+    const bar = page.slice(page.indexOf('<header class="blasto-topbar">'), page.indexOf("</header>"))
+    const order = ["blasto-topbar-menu", "blasto-app-switcher", "blasto-topbar-brand", "blasto-topbar-title", "blasto-topbar-spacer", "blasto-topbar-actions", "blasto-topbar-account"]
+      .map(name => bar.search(new RegExp(`class="[^"]*\\b${name}(?![\\w-])`)))
+    assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), "header order " + order)
+    assert.doesNotMatch(css, /\.blasto-topbar\{[^}]*(?:position:static|border:0|padding|backdrop-filter|height)/)
+    assert.match(css, /@media\(max-width:1023px\)\{\s*\.blasto-topbar>\.blasto-topbar-menu\{display:inline-grid\}\s*\.blasto-topbar>\.blasto-app-switcher,#logout\{display:none\}/)
   }
 })
 

@@ -3,6 +3,7 @@ export const light = {
   "color-scheme": "light",
   "--blasto-bg": "#faf9f5",
   "--blasto-bg-sunken": "#f5f4ee",
+  "--blasto-topbar-bg": "rgba(250,249,245,.8)",
   "--blasto-surface": "#ffffff",
   "--blasto-surface-raised": "#ffffff",
   "--blasto-surface-alt": "#f5f4ee",
@@ -33,6 +34,7 @@ export const dark: typeof light = {
   "color-scheme": "dark",
   "--blasto-bg": "#1a1a19",
   "--blasto-bg-sunken": "#141413",
+  "--blasto-topbar-bg": "rgba(26,26,25,.85)",
   "--blasto-surface": "#262624",
   "--blasto-surface-raised": "#262624",
   "--blasto-surface-alt": "#141413",
@@ -72,10 +74,10 @@ export const themeStyle = `
 :root[data-theme=dark]{${rules(dark)}}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){${rules(dark)}}}
 :root,:root[data-theme]{
- --blasto-surface-glass:var(--blasto-surface);--blasto-topbar-bg:var(--blasto-bg);--blasto-topbar-line:transparent;
+ --blasto-surface-glass:var(--blasto-surface);--blasto-topbar-line:var(--blasto-line);
  --blasto-card-line:var(--blasto-line);--blasto-card-gradient:var(--blasto-surface);--blasto-canvas-gradient:var(--blasto-bg);
  --blasto-header-wash:var(--blasto-bg);--blasto-accent-strong:var(--blasto-accent);--blasto-focus:var(--blasto-accent);
- --blasto-blur-card:none;--blasto-blur-topbar:none;
+ --blasto-blur-card:none;
  --blasto-shadow-card:none;--blasto-shadow-topbar:none;--blasto-shadow-primary:none;
  --blasto-info:var(--blasto-muted);--blasto-info-bg:var(--blasto-surface-hover);--blasto-info-border:var(--blasto-line);--blasto-info-text:var(--blasto-muted);
  --blasto-neutral:var(--blasto-muted);--blasto-neutral-bg:var(--blasto-surface-hover);--blasto-neutral-border:var(--blasto-line);--blasto-neutral-text:var(--blasto-muted)

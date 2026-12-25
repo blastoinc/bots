@@ -4,7 +4,7 @@
   "default_language": "en",
   "intl_locales": { "en": "en-US", "es": "es-ES" },
   "invariants": [
-    "Keep the twelve switcher_ keys identical to the Blasto branding app-switcher-v1 locale contract. Preserve canonical product names and use localized accessible labels, search and Help copy.",
+    "Keep the twelve switcher_ keys identical to the Blasto branding app-switcher-v1 locale contract. Preserve canonical product names and use localized accessible labels, search and Help copy. App descriptions come from the vendored Blasto UI kit in the page language.",
     "Ship matching English and Spanish Help articles with stable IDs, localized keywords, categories, citations and fallback excerpts. Explicit help language takes precedence over saved preferences.",
     "Localize all user-facing copy. No hardcoded UI copy.",
     "Localize button progress and result labels, notices, theme names and navigation labels. The vendored Blasto UI kit carries its own English and Spanish strings and follows the page language.",

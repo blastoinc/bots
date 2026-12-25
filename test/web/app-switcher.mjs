@@ -1,29 +1,49 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import { register } from "node:module"
 import { JSDOM } from "jsdom"
 register("../../scripts/loader.mjs", import.meta.url)
-const { switcherHeader, switcherScript } = await import("../../src/app-switcher-ui.ts")
+const { switcherScript, topBar } = await import("../../src/app-switcher-ui.ts")
+const { authSheet } = await import("../../src/shell_ui.ts")
+const { catalogs } = await import("../../src/i18n/messages.ts")
+const { kit } = await import("./kit.mjs")
 
-const names = ["Blasto Bots", "Blasto Vibe", "Blasto Pulse", "Command Center", "Blasto Admin"]
-const ids = ["bots", "vibe", "pulse", "command-center", "admin"]
+const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
+const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
+const descriptions = {
+  en: ["Manage everything in one place", "Choose AI models and run tasks", "Build software with AI",
+    "Find problems worth solving", "Create bots that help your team", "Manage licenses and billing"],
+  es: ["Administre todo en un solo lugar", "Elija modelos de IA y ejecute tareas", "Cree software con IA",
+    "Encuentre problemas por resolver", "Cree bots que ayuden a su equipo", "Administre licencias y facturación"],
+}
 const apps = ["core", "vibe", "bots"].map(id => ({ id, icon_key: id, web_url: "https://" + id + ".test",
   name: "Blasto " + id[0].toUpperCase() + id.slice(1) }))
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const tick = () => new Promise(resolve => setImmediate(resolve))
-async function setup(t, { count = 3, lang = "en", url = "https://bots.test/", urls = {} } = {}) {
-  const catalog = JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales", lang + ".json"), "utf8"))
-  const { window } = new JSDOM('<html lang="' + lang + '"><body>' + switcherHeader(lang, urls, new URL(url).hostname) + '<button id="other">?</button>',
-    { url, runScripts: "outside-only", pretendToBeVisual: true })
+const list = root => Array.from(root.querySelectorAll(".blasto-app-item"), row =>
+  [row.dataset.blastoApp, row.getAttribute("href"), row.querySelector(".blasto-app-item-desc").textContent, row.getAttribute("aria-current")])
+const translate = lang => key => catalogs[lang][key]
+const page = (lang, urls, hostname) => '<html lang="' + lang + '"><body>' +
+  topBar(lang, urls, hostname, { title: '<div class="blasto-topbar-title"></div>', actions: '<button id="other">?</button>' }) + authSheet(translate(lang))
+function browser(t, html, url) {
+  const { window } = new JSDOM(html, { url, runScripts: "outside-only", pretendToBeVisual: true })
   t.after(() => window.close())
-  const { document } = window
   window.HTMLDialogElement.prototype.showModal = function() { this.open = true }
   window.HTMLDialogElement.prototype.close = function() { this.open = false }
+  window.CSS = { escape: String }
+  window.visits = []
+  window.eval(kit)
+  return window
+}
+async function setup(t, { count = 3, lang = "en", url = "https://bots.test/", urls = {}, error, embedded = true } = {}) {
+  const catalog = catalogs[lang]
+  const window = browser(t, page(lang, urls, new URL(url).hostname), url)
+  const { document } = window
   const $ = id => document.getElementById(id)
+  if (!embedded) $("blastoSwitcherApps").remove()
   const visits = []
   window.open = (...args) => visits.push(args)
-  const payload = { current_app: "bots", entitled_apps: apps.slice(3 - count), revision: 1 }
+  const payload = { current_app: "bots", entitled_apps: apps.slice(3 - count), revision: 1, error }
   let calls = 0
   const api = async path => {
     assert.equal(path, "app-switcher")
@@ -32,107 +52,124 @@ async function setup(t, { count = 3, lang = "en", url = "https://bots.test/", ur
     return { switcher: structuredClone(payload) }
   }
   const location = { hostname: new URL(url).hostname, assign: href => visits.push(href) }
-  const controller = window.Function("$", "t", "esc", "api", "location", "document", switcherScript(lang) + "\nreturn appSwitch")(
-    $, key => catalog[key], String, api, location, document)
+  const controller = window.Function("t", "api", "location", "document", switcherScript(lang) + "\nreturn appSwitch")(
+    key => catalog[key], api, location, document)
   controller.identify({ workspace_id: "space", user_id: "user" })
   await tick()
   await tick()
   const key = (key, init) => document.activeElement.dispatchEvent(
     new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }))
-  return { $, document, key, visits, window, controller, payload, calls: () => calls, catalog }
+  return { $, document, key, visits, window, controller, payload, calls: () => calls, catalog,
+    button: $("appSwitch").querySelector("button"), rows: () => Array.from($("appMenu").querySelectorAll(".blasto-app-item")) }
 }
 
-test("the switcher is a five-app menu with a 9-dot button and marks Blasto Bots as current", async t => {
-  for (const count of [0, 1, 3]) {
-    const { $, document, catalog } = await setup(t, { count, url: "https://bots.dev.blasto.dev/" })
-    const button = $("appSwitch").querySelector("button")
+test("the switcher is a six-app menu with a 9-dot button and marks Blasto Bots as current", async t => {
+  for (const lang of ["en", "es"]) for (const count of [0, 1, 3]) {
+    const { $, document, catalog, button, rows } = await setup(t, { count, lang, url: "https://bots.dev.blasto.dev/" })
     assert.equal(button.getAttribute("aria-haspopup"), "menu")
     assert.equal(button.getAttribute("aria-expanded"), "false")
     assert.equal(button.getAttribute("aria-label"), catalog.switcher_aria_label)
-    assert.equal(button.querySelectorAll(".appGrid circle").length, 9)
+    assert.equal(button.querySelectorAll("circle").length, 9)
     button.click()
     assert.equal(button.getAttribute("aria-expanded"), "true")
-    const rows = Array.from($("appRows").children)
-    assert.deepEqual(rows.map(row => row.querySelector("b").textContent), names)
-    assert.deepEqual(rows.map(row => row.querySelector("small").textContent), [
-      catalog.switcher_desc_bots, catalog.switcher_desc_vibe, catalog.switcher_desc_pulse,
-      catalog.switcher_desc_command, catalog.switcher_desc_admin,
-    ])
-    assert.equal(rows[0].getAttribute("aria-current"), "page")
-    assert.equal($("appMenu").hidden, false)
+    assert.equal($("appMenu").getAttribute("aria-label"), catalog.switcher_menu_label)
+    assert.deepEqual(rows().map(row => row.querySelector(".blasto-app-item-name").textContent), names)
+    assert.deepEqual(rows().map(row => row.querySelector(".blasto-app-item-desc").textContent), descriptions[lang])
+    assert.deepEqual(rows().filter(row => row.getAttribute("aria-current") === "page").map(row => row.dataset.blastoApp), ["bots"])
+    assert.equal($("appMenu").querySelectorAll(".blasto-app-item-check").length, 1)
+    assert.equal(rows()[4].querySelector(".blasto-app-item-check").textContent, catalog.switcher_current_badge)
+    assert.deepEqual(list($("sheetApps")), list($("appMenu")), "The slide-out menu lists the same apps")
     document.dispatchEvent(new document.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
     assert.equal($("appMenu").hidden, true)
   }
 })
 
-test("configured URLs win, then sibling origins from the page hostname", async t => {
-  const configured = await setup(t, { count: 0, urls: { vibe: "https://vibe.tenant.test" }, url: "https://bots.blasto.dev/" })
-  configured.$("appSwitch").querySelector("button").click()
-  configured.$("appRows").children[1].click()
-  assert.deepEqual(configured.visits, ["https://vibe.tenant.test"])
-
-  const prod = await setup(t, { count: 0, url: "https://bots.blasto.dev/" })
-  prod.$("appSwitch").querySelector("button").click()
-  prod.$("appRows").children[3].click()
-  assert.deepEqual(prod.visits, ["https://command.blasto.dev"])
-
-  const dev = await setup(t, { count: 0, url: "https://bots.dev.blasto.dev/" })
-  dev.$("appSwitch").querySelector("button").click()
-  dev.$("appRows").children[4].click()
-  assert.deepEqual(dev.visits, ["https://admin.dev.blasto.dev"])
-
-  const local = await setup(t, { count: 0, url: "http://localhost:8787/" })
-  local.$("appSwitch").querySelector("button").click()
-  local.$("appRows").children[2].click()
-  assert.deepEqual(local.visits, ["https://pulse.blasto.dev"])
-  assert.equal(local.document.getElementById("blastoSwitcherHosts"), null)
-  assert.doesNotMatch(switcherScript("en"), /endsWith\('\.dev\.blasto\.dev'\)/)
+test("signed out, refused, offline and empty answers keep all six apps for the environment", async t => {
+  const failures = { "401": { status: 401 }, "403": { status: 403 }, "503": { status: 503 }, offline: new TypeError("Failed to fetch"), empty: null }
+  for (const [host, domain] of [["bots.blasto.dev", "blasto.dev"], ["bots.dev.blasto.dev", "dev.blasto.dev"]])
+    for (const [name, error] of Object.entries(failures)) for (const embedded of [true, false]) {
+      const { $, button, rows } = await setup(t, { count: 0, url: "https://" + host + "/", error, embedded })
+      const expected = ["command", "core", "vibe", "pulse", "bots", "admin"].map(app => "https://" + app + "." + domain)
+      const label = [host, name, embedded].join(" ")
+      assert.equal(button.hidden, false, label)
+      assert.deepEqual(rows().map(row => row.getAttribute("href")), expected, label)
+      assert.deepEqual(list($("sheetApps")).map(row => row[1]), expected, label)
+      assert.equal($("sheetApps").hidden, false, label)
+    }
 })
 
-test("menu follows web order, wraps, restores focus and activates same or new tabs", async t => {
-  const { $, document, key, visits, window } = await setup(t)
-  const button = $("appSwitch").querySelector("button")
-  const rows = $("appRows").children
-  assert.equal(button.getAttribute("aria-expanded"), "false")
+test("configured URLs win, then sibling origins from the page hostname", async t => {
+  const open = async (id, options) => {
+    const { button, rows, window } = await setup(t, { count: 0, ...options })
+    button.click()
+    rows().find(row => row.dataset.blastoApp === id).click()
+    return window.visits
+  }
+  assert.deepEqual(await open("vibe", { urls: { vibe: "https://vibe.tenant.test" }, url: "https://bots.blasto.dev/" }), ["https://vibe.tenant.test/"])
+  assert.deepEqual(await open("command-center", { url: "https://bots.blasto.dev/" }), ["https://command.blasto.dev/"])
+  assert.deepEqual(await open("core", { url: "https://bots.dev.blasto.dev/" }), ["https://core.dev.blasto.dev/"])
+  assert.deepEqual(await open("pulse", { url: "http://localhost:8787/" }), ["https://pulse.blasto.dev/"])
+  assert.deepEqual(await open("bots", { url: "https://bots.blasto.dev/" }), [], "The current app only closes the menu")
+})
+
+test("the menu wraps, restores focus and leaves new tabs to the browser", async t => {
+  const { $, document, key, button, rows, window } = await setup(t)
+  assert.deepEqual(rows().map(row => row.querySelector('img[alt=""]').getAttribute("src")), ids.map(id => "/repo-icons/" + id + ".svg"))
   button.click()
-  assert.equal(button.getAttribute("aria-expanded"), "true")
-  assert.deepEqual(Array.from(rows, r => r.querySelector('img[alt=""]').getAttribute("src")), ids.map(id => "/repo-icons/" + id + ".svg"))
-  assert.equal(rows[0].getAttribute("aria-current"), "page")
   key("ArrowUp")
-  assert.equal(document.activeElement, rows[4])
+  assert.equal(document.activeElement, rows()[5])
   key("Escape")
   assert.equal(document.activeElement, button)
   button.click()
   key("Home")
   key("ArrowDown")
   key(" ")
-  assert.deepEqual(visits, [apps[1].web_url])
+  assert.deepEqual(window.visits, ["https://core.test/"])
+  assert.equal($("appMenu").hidden, true)
   button.click()
-  rows[1].dispatchEvent(new window.MouseEvent("auxclick", { button: 1 }))
-  assert.deepEqual(visits[1], [apps[1].web_url, "_blank", "noopener,noreferrer"])
+  const click = new window.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })
+  rows()[2].dispatchEvent(click)
+  assert.equal(click.defaultPrevented, false)
+  assert.equal(window.visits.length, 1)
+  await wait(5)
+  assert.equal($("appMenu").hidden, true)
   button.click()
   $("other").click()
   assert.equal($("appMenu").hidden, true)
-  button.click()
-  key("Escape")
-  assert.equal(document.activeElement, button)
+})
+
+test("tapping an app in the slide-out menu opens it even though the menu closes", async t => {
+  const { $, document, window } = await setup(t, { url: "https://bots.dev.blasto.dev/", count: 0 })
+  window.BlastoUI.initNavSheet()
+  const sheet = $("navSheet"), menu = $("menu")
+  const tap = (app, init) => {
+    menu.click()
+    assert.equal(sheet.hidden, false)
+    // iPhone Safari drops the link's own navigation once the link is hidden, so the page must open it itself.
+    const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init })
+    sheet.querySelector(`[data-blasto-app="${app}"] .blasto-app-item-name`).dispatchEvent(event)
+    return event
+  }
+  for (const [i, app] of ["command-center", "core", "vibe", "pulse", "admin"].entries()) {
+    assert.equal(tap(app).defaultPrevented, true)
+    assert.equal(sheet.hidden, true)
+    assert.equal(document.documentElement.classList.contains("blasto-scroll-locked"), false)
+    assert.equal(window.visits.length, i + 1, app)
+    assert.equal(window.visits[i], `https://${app === "command-center" ? "command" : app}.dev.blasto.dev/`)
+  }
+  tap("bots")
+  await wait(5)
+  assert.equal(sheet.hidden, true)
+  assert.equal(window.visits.length, 5, "Blasto Bots is already open")
 })
 
 test("language change recreates the quick-jump dialog with the active labels", async t => {
-  const catalogs = {
-    en: JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/en.json"), "utf8")),
-    es: JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/es.json"), "utf8")),
-  }
   let lang = "en"
-  const { window } = new JSDOM('<html lang="en"><body>' + switcherHeader("en", {}, "bots.test") + "</body>",
-    { url: "https://bots.test/", runScripts: "outside-only", pretendToBeVisual: true })
-  t.after(() => window.close())
+  const window = browser(t, page("en", {}, "bots.test"), "https://bots.test/")
   const { document } = window
-  window.HTMLDialogElement.prototype.showModal = function() { this.open = true }
-  window.HTMLDialogElement.prototype.close = function() { this.open = false }
   const $ = id => document.getElementById(id)
-  const controller = window.Function("$", "t", "esc", "api", "location", "document", switcherScript("en") + "\nreturn appSwitch")(
-    $, key => catalogs[lang][key], String, async () => ({ switcher: { current_app: "bots", entitled_apps: apps, revision: 1 } }),
+  const controller = window.Function("t", "api", "location", "document", switcherScript("en") + "\nreturn appSwitch")(
+    key => catalogs[lang][key], async () => ({ switcher: { current_app: "bots", entitled_apps: apps, revision: 1 } }),
     { hostname: "bots.test", assign() {} }, document)
   controller.identify({ workspace_id: "space", user_id: "user" })
   await tick()
@@ -146,6 +183,8 @@ test("language change recreates the quick-jump dialog with the active labels", a
   assert.equal($("appQuery").placeholder, catalogs.es.switcher_search_placeholder)
   assert.equal($("appQuery").getAttribute("aria-label"), catalogs.es.switcher_search_placeholder)
   assert.equal($("appOptions").getAttribute("aria-label"), catalogs.es.switcher_menu_label)
+  assert.equal($("appSwitch").querySelector("button").getAttribute("aria-label"), catalogs.es.switcher_aria_label)
+  for (const id of ["appMenu", "sheetApps"]) assert.deepEqual(list($(id)).map(row => row[2]), descriptions.es)
 })
 
 test("localized modal filters locally, traps focus, wraps and restores prior focus", async t => {
@@ -157,7 +196,7 @@ test("localized modal filters locally, traps focus, wraps and restores prior foc
   assert.equal(document.activeElement, input)
   assert.equal(key("Tab", { shiftKey: true }), false)
   key("ArrowUp")
-  assert.equal(input.getAttribute("aria-activedescendant"), "appOption4")
+  assert.equal(input.getAttribute("aria-activedescendant"), "appOption5")
   input.value = "xyz"
   input.oninput()
   assert.equal($("appOptions").textContent, "No hay aplicaciones coincidentes")
@@ -175,7 +214,7 @@ test("localized modal filters locally, traps focus, wraps and restores prior foc
 })
 
 test("refresh throttles, retains same-session state on outage and unbinds on collapse or logout", async t => {
-  const { $, controller, window, payload, calls } = await setup(t)
+  const { $, controller, window, payload, calls, button, rows } = await setup(t)
   window.dispatchEvent(new window.Event("focus"))
   assert.ok(calls() >= 1)
   payload.error = { status: 503 }
@@ -188,12 +227,13 @@ test("refresh throttles, retains same-session state on outage and unbinds on col
   payload.revision++
   window.dispatchEvent(new window.Event("focus"))
   await tick()
-  $("appSwitch").querySelector("button").click()
-  assert.equal($("appRows").children.length, 5)
+  button.click()
+  assert.equal(rows().length, 6)
   payload.entitled_apps = apps
   payload.revision++
   controller.revision("3")
   controller.clear()
   await tick()
-  assert.equal($("appSwitch").querySelector("button").getAttribute("aria-haspopup"), "menu")
+  assert.equal(button.getAttribute("aria-haspopup"), "menu")
+  assert.equal(rows().length, 6)
 })

@@ -1,6 +1,7 @@
 // Which provider and model runs one bot turn, and who may receive a handoff.
-import { Facts, bool, flag, number, quoted, record, text } from "./facts.blasto";
-import { Alias, migrated, sameFamily } from "./models.blasto";
+import { Facts, bool, flag, itemAt, listSize, number, quoted, record, text } from "./facts.blasto";
+import { Alias, migrated, providerNameOk, sameFamily } from "./models.blasto";
+import { after, before, wordy, yesNo } from "./text.blasto";
 
 export function picked(value: string): string {
     const name = value.trim();
@@ -40,6 +41,141 @@ export function turnRoute(raw: string): string {
         "provider", quoted(provider),
         "auto_model_selection", quoted(smart)
     ]);
+}
+
+// Connected Claude first, else the only provider that can run the job. Empty text leaves the choice to Core.
+export function autoProvider(input: Facts): string {
+    const count = listSize(input, "providers");
+    let only = "";
+    let live: u32 = 0;
+    let i: u32 = 0;
+    while (i < count) {
+        if (itemAt(input, "usable", i) === "yes") {
+            only = itemAt(input, "providers", i);
+            if (["claude", "anthropic"].includes(itemAt(input, "types", i))) return only;
+            live = live + 1;
+        }
+        i = i + 1;
+    }
+    if (live === 1) return only;
+    return live === 0 && count === 1 ? itemAt(input, "providers", 0) : "";
+}
+
+// Replaces "auto" with what Core's catalog says will run. The job pins the result, so the names sent to
+// Core Safety are true. Smart routing still picks the model inside the provider.
+export function turnResolve(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let provider = picked(text(input, "provider"));
+    let model = picked(text(input, "model"));
+    if (provider.length === 0 && model.length > 0) {
+        if (listSize(input, "serving") === 1) provider = itemAt(input, "serving", 0);
+    } else if (provider.length === 0 && picked(text(input, "voice")).length === 0) {
+        // A chosen voice model decides the provider in Core.
+        provider = autoProvider(input);
+    }
+    const smart = text(input, "smart").length > 0 ? text(input, "smart") === "true" : flag(input, "catalog_smart");
+    if (provider.length > 0 && model.length === 0 && !smart) {
+        let i: u32 = 0;
+        while (i < listSize(input, "providers")) {
+            if (itemAt(input, "providers", i) === provider) model = itemAt(input, "defaults", i);
+            i = i + 1;
+        }
+    }
+    return record(["provider", quoted(provider), "model", quoted(model)]);
+}
+
+// Core writes "default" when a provider picks its own model.
+export function named(value: string): string {
+    const name = value.trim();
+    return ["auto", "default"].includes(name.toLowerCase()) ? "" : name;
+}
+
+// The names in X-Blasto-Provider and X-Blasto-Model. What Core reports for a job replaces what the job
+// asked for. A job that named nothing stays unnamed, because Core can still move it to another provider
+// and Core Safety must then screen it in full.
+export function coreRoute(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let provider = named(text(input, "provider"));
+    let model = named(text(input, "model"));
+    if (provider.length === 0 && model.length === 0) return "{}";
+    for (const source of ["resolved_", "result_"]) {
+        const ran = named(text(input, source + "provider"));
+        if (ran.length === 0) continue;
+        const reported = named(text(input, source + "model"));
+        if (reported.length > 0 || (provider.length > 0 && ran !== provider)) model = reported;
+        provider = ran;
+        break;
+    }
+    // Core Safety only recognizes full Claude names.
+    if (["haiku", "sonnet", "opus"].includes(model) && sameFamily("claude", provider)) model = "claude-" + model;
+    // Name nothing when either value cannot be a header.
+    if (provider.length > 0 && !providerNameOk(provider)) return "{}";
+    if (model.length > 0 && (model.length > 200 || !wordy(model, "@.:/-[]"))) return "{}";
+    const parts: string[] = [];
+    if (provider.length > 0) {
+        parts.push("provider");
+        parts.push(quoted(provider));
+    }
+    if (model.length > 0) {
+        parts.push("model");
+        parts.push(quoted(model));
+    }
+    return record(parts);
+}
+
+// A turn is a user message and everything until the next one. When Core Safety refuses any part of a turn,
+// later prompts leave the whole turn out. The turn still running keeps its messages for the other bots.
+// Input lists describe each message in order: sender is its sender_type, blocked is "yes" when the
+// notice is marked safety_blocked, legacy is "yes" when an older notice has only the refusal text,
+// and scheduled is "yes" for a scheduled message. The result lists the indexes to keep.
+export function promptHistory(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const count = listSize(input, "sender");
+    // Long conversations arrive in batches. turn carries the turn count from the batch before, and
+    // refused lists the turns that earlier batches found refused.
+    let turn: float = number(input, "turn");
+    const turns: float[] = [];
+    // Kept as one comma-separated text, so any number of refused turns stays within Blasto's list limit.
+    const earlier = text(input, "refused");
+    let refused = earlier === "" ? "," : "," + earlier + ",";
+    let i: u32 = 0;
+    while (i < count) {
+        if (itemAt(input, "sender", i) === "user") turn = turn + 1.0;
+        turns.push(turn);
+        const notice = itemAt(input, "sender", i) === "system"
+            && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
+        const name = JSON.stringify(turn);
+        if (notice && !refused.includes("," + name + ",")) refused = refused + name + ",";
+        i = i + 1;
+    }
+    if (text(input, "phase") === "find") {
+        return record(["turn", JSON.stringify(turn), "refused", quoted(inner(refused))]);
+    }
+    const last = number(input, "last");
+    const answering = flag(input, "answering");
+    const kept: string[] = [];
+    i = 0;
+    while (i < count) {
+        const notice = itemAt(input, "sender", i) === "system"
+            && (itemAt(input, "blocked", i) === "yes" || itemAt(input, "legacy", i) === "yes");
+        const hidden = refused.includes("," + JSON.stringify(turns[i]) + ",") && !(answering && turns[i] === last)
+            && itemAt(input, "scheduled", i) !== "yes";
+        if (!notice && !hidden) kept.push(indexText(i));
+        i = i + 1;
+    }
+    return record(["turn", JSON.stringify(turn), "kept", quoted(kept.join(","))]);
+}
+
+// Drop the leading and trailing commas of a refused-turn list.
+export function inner(list: string): string {
+    let result = list;
+    if (result.startsWith(",")) result = result.slice(1, i64(result.length));
+    if (result.endsWith(",")) result = result.slice(0, i64(result.length - 1));
+    return result;
+}
+
+export function indexText(i: u32): string {
+    return JSON.stringify(i);
 }
 
 export function handoffRule(raw: string): string {

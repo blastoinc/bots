@@ -52,6 +52,15 @@ export function listSize(facts: Facts, key: string): u32 {
     }
 }
 
+export function itemAt(facts: Facts, key: string, index: u32): string {
+    if (const items = facts.lists.get(key)) {
+        return items[index];
+    } else {
+        const missing: string[] = [];
+        return missing[0];
+    }
+}
+
 export function quoted(value: string): string {
     return JSON.stringify(value);
 }

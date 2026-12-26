@@ -91,6 +91,9 @@ test("R2 files retain legacy content after a backend switch and snapshots preser
   assert.equal(stored.object.storage_backend, "r2")
   await api("settings", "PUT", { foreman_token: "private-token" })
   await api("threads/chief/messages", "POST", { text: "remember" })
+  // Snapshots saved by earlier versions can still hold routing.
+  const old = db.get("team")
+  db.put("team", { ...old, bots: old.bots.map(bot => ({ ...bot, routing: { model: "opus" } })) })
   const { snapshot } = await api("snapshots", "POST")
   assert.doesNotMatch(new TextDecoder().decode(objects.get(snapshot.object_key)), /private-token/)
   assert.deepEqual((await api("snapshots")).snapshots, [snapshot])
@@ -101,6 +104,7 @@ test("R2 files retain legacy content after a backend switch and snapshots preser
   await api(path, "POST", {}, 400)
   db.delete("work/chief")
   await api(path, "POST")
+  assert.ok(db.get("team").bots.length && db.get("team").bots.every(bot => !("routing" in bot)))
   assert.equal((await api("state")).bots[0].files[0].content, "first")
   const { messages } = await api("threads/chief/messages")
   assert.deepEqual(messages.filter(x => x.sender_type === "user").map(x => x.text), ["remember"])

@@ -26,7 +26,7 @@ import {
 } from "./attachments.ts"
 import { defaults, type Settings, type Result, type CoreRoute, callCore, coreRoute, answer, acknowledgeWalkthrough } from "./core-connection.ts"
 import { decision, parseAnswer, type HumanQuestion } from "./answers.ts"
-import { cleanupRemoved } from "./cleanup.ts"
+import { cleanupRemoved, withoutRouting } from "./cleanup.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
 import type { SsoConfig } from "./core-sso.ts"
@@ -1024,7 +1024,7 @@ class Workspace {
       const seq = this.db.get("seq")
       const data: Workspace = JSON.parse(new TextDecoder().decode(await store.get(snapshot)))
       check(data.version === 1, "Unsupported snapshot")
-      data.bots.forEach(bot => { delete bot.routing })
+      const restored = withoutRouting("team", { bots: data.bots, rooms: data.rooms, settings: team.settings })
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
       for (const [key] of this.works()) this.db.delete(key)
@@ -1035,7 +1035,7 @@ class Workspace {
       for (const [key, counts] of data.replies ?? []) this.db.put(key, counts)
       this.db.put("unread", data.unread ?? {})
       this.db.put("seq", data.seq)
-      this.db.put("team", { bots: data.bots, rooms: data.rooms, settings: team.settings })
+      this.db.put("team", restored)
       return ok({ restored: snapshot.id })
     }
     const download = route.match(/^GET \/api\/storage\/objects\/([\w-]+)$/)

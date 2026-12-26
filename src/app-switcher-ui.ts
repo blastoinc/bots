@@ -74,6 +74,7 @@ const appSwitch=(()=>{
     switcher_no_results: copy.switcher_no_results,
     switcher_loading: copy.switcher_loading,
     switcher_error: copy.switcher_error,
+    switcher_desc_core: copy.switcher_desc_core,
   })}
   const host=document.getElementById('appSwitch')
   if(!host)return {identify(){},clear(){},revision(){}}
@@ -86,9 +87,11 @@ const appSwitch=(()=>{
   try{configured=byId(JSON.parse(doc.getElementById('blastoSwitcherApps').textContent))}catch{}
   let cache,scope,language,controller,switcher,last=0,request=0
   // Always all six apps for this environment. Configured and signed-in addresses replace the default ones.
+  // Blasto UI describes the apps. Bots has its own subtitle for Blasto Core.
   function apps(){
     const signedIn=byId(cache?.entitled_apps)
-    return BlastoUI.getDefaultApps().map(app=>({...app,...configured[app.id],...signedIn[app.id]}))
+    return BlastoUI.getDefaultApps().map(app=>({...app,...configured[app.id],...signedIn[app.id],
+      ...(app.id==='core'&&{description:text('switcher_desc_core'),descriptions:undefined})}))
   }
   function render(){
     if(!live())return

@@ -11,9 +11,9 @@ const { kit } = await import("./kit.mjs")
 const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
 const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
 const descriptions = {
-  en: ["Manage everything in one place", "Choose AI models and run tasks", "Build software with AI",
+  en: ["Manage everything in one place", "Settings and connections", "Build software with AI",
     "Find problems worth solving", "Create bots that help your team", "Manage licenses and billing"],
-  es: ["Administre todo en un solo lugar", "Elija modelos de IA y ejecute tareas", "Cree software con IA",
+  es: ["Administre todo en un solo lugar", "Configuración y conexiones", "Cree software con IA",
     "Encuentre problemas por resolver", "Cree bots que ayuden a su equipo", "Administre licencias y facturación"],
 }
 const apps = ["core", "vibe", "bots"].map(id => ({ id, icon_key: id, web_url: "https://" + id + ".test",
@@ -96,6 +96,21 @@ test("signed out, refused, offline and empty answers keep all six apps for the e
       assert.deepEqual(list($("sheetApps")).map(row => row[1]), expected, label)
       assert.equal($("sheetApps").hidden, false, label)
     }
+})
+
+test("Blasto Core has its own subtitle in the menu, slide-out menu and quick jump", async t => {
+  for (const [lang, subtitle] of [["en", "Settings and connections"], ["es", "Configuración y conexiones"]]) {
+    // Signed in, the payload's Core entry must not bring the default subtitle back.
+    for (const count of [0, 3]) {
+      const { $, document, rows, window } = await setup(t, { count, lang, url: "https://bots.blasto.dev/" })
+      const core = root => root.querySelector("[data-blasto-app=core] .blasto-app-item-desc").textContent
+      assert.equal(core($("appMenu")), subtitle)
+      assert.equal(core($("sheetApps")), subtitle)
+      document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))
+      assert.equal($("appOptions").children[1].querySelector(".blasto-app-item-desc").textContent, subtitle)
+      assert.equal(rows()[1].getAttribute("href"), count ? "https://core.test" : "https://core.blasto.dev")
+    }
+  }
 })
 
 test("configured URLs win, then sibling origins from the page hostname", async t => {

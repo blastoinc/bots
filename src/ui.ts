@@ -3,6 +3,7 @@ import { schedulesScript } from "./schedules_ui.ts"
 import { aiKeysScript } from "./ai_keys_ui.ts"
 import { trustDialog, trustScript } from "./trust_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
+import { markdownScript, markdownStyle } from "./markdown.ts"
 import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
 import { ATTACHMENT_POLICY } from "./attachments.ts"
@@ -302,6 +303,7 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
 /* 16px stops iOS Safari zooming on focus. */
 @media(max-width:1023px),(pointer:coarse){.pick select,#nav .side-search input{font-size:16px}}
 @media(pointer:coarse){button,.button,select,#nav .side-search input{min-height:44px}}
+${markdownStyle}
 ${topBarStyle}
 </style></head>
 ${pageBody}
@@ -426,6 +428,9 @@ const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const tech=(text,feature)=>text?'<details class="tech"'+(feature?' data-hidden-feature="'+feature+'"':'')+'><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
 let browserId,browserTimer,browserVersion=0,human=false,viewport,queue=Promise.resolve(),typed='',typeTimer,wheel,wheelTimer
 let state,current,room,timer,version=0,last='',newest='',voice=false,listening,inSettings=false,navQuery='',navFilter='all',parkedFrom='',recents=[],showArchived=false,chatMenuId=''
+${markdownScript}
+// Only bots write Markdown. What a person types stays exactly as typed.
+const messageBody=(text,fromBot)=>fromBot?renderMarkdown(text):'<div>'+esc(text)+'</div>'
 const uploads=${JSON.stringify(ATTACHMENT_POLICY)}
 let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
@@ -1000,7 +1005,7 @@ function select(id){
 function setupChat(){
   const {step,messages,replies,replyLabels,revision,complete}=state.onboarding
   const form=$('setupChat'),input=$('reply'),log=$('log')
-  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><div class="who"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b></div><div>'+esc(m.text)+'</div></div>').join('')
+  log.innerHTML=messages.map(m=>'<div class="bubble '+(m.sender==='You'?'user':'bot')+'"><div class="who"><b>'+esc(m.sender==='You'?t('you'):t('setup'))+'</b></div>'+messageBody(m.text,m.sender!=='You')+'</div>').join('')
   form.hidden=complete
   input.type=step==='token'?'password':'text'
   input.placeholder=step==='token'?t('token'):t('respond')
@@ -1281,7 +1286,7 @@ function plainNote(text){
 }
 function bubble(m,replies=true){
   const stamp=m.created_at?'<small data-hidden-feature="timestamps">'+esc(formatDateTime(m.created_at))+'</small>':''
-  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b><div>'+esc(m.content)+'</div>'+attached(m)+stamp+'</div>'
+  if(m.author)return '<div class="bubble"><span class="badge">'+(m.author.kind==='bot'?t('bot'):t('human'))+'</span> <b>'+esc(m.author.display_name)+'</b>'+messageBody(m.content,m.author.kind==='bot')+attached(m)+stamp+'</div>'
   if(m.sender_type==='system'){
     const text=plainNote(m.text)
     return '<div class="note">'+esc(text)+stamp+(text===m.text?'':tech(m.text))+'</div>'
@@ -1294,7 +1299,7 @@ function bubble(m,replies=true){
   const n=m.reply_count
   // In a group or a handoff the layout alone does not say which bot is speaking.
   const named=m.to||room&&m.sender_type==='bot'
-  return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'><div class="who'+(named?' shown':'')+'">'+icon(bot)+'<b>'+label+'</b></div><div>'+esc(m.text)+'</div>'+
+  return '<div class="bubble '+(c?'tint ':'')+(m.to?'handoff':m.sender_type)+'"'+colors+'><div class="who'+(named?' shown':'')+'">'+icon(bot)+'<b>'+label+'</b></div>'+messageBody(m.text,m.sender_type==='bot')+
     (m.interrupted?'<span class="badge">'+t('stopped')+'</span>':'')+attached(m)+stamp+(m.schedule_name?'<small>'+esc(m.schedule_name)+'</small>':'')+tech(details,'reply-details')+
     // A message that already has replies keeps its link, so nobody loses a thread.
     (replies?'<button class="reply" data-reply="'+m.id+'"'+(n?'':' data-hidden-feature="threads"')+'>'+(n?n+(n===1?t('oneReply'):t('manyReplies')):t('replyThread'))+pill(m.id)+'</button>':'')+'</div>'

@@ -111,7 +111,7 @@ const helpCenter=(()=>{
     const log=$('helpHistory')
     if(view!=='assistant'||!log)return
     log.innerHTML=historyItems.map(m=>'<div class="card"><small>'+t(m.role==='user'?'helpYou':'helpAssistant')+
-      '</small>'+esc(m.content)+
+      '</small>'+(m.role==='assistant'?renderMarkdown(m.content):esc(m.content))+
       (Array.isArray(m.citations)?'<div>'+m.citations.map(c=>'<button data-article="'+esc(c.id)+'">'+esc(c.title)+'</button>').join('')+'</div>':'')+
       tech(m.model&&[m.provider,m.model].filter(Boolean).join(' / '))+'</div>').join('')
     for(const button of log.querySelectorAll('[data-article]'))button.onclick=()=>{

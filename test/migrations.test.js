@@ -65,10 +65,12 @@ const snapshots = "recovery/snapshots"
 const rollback = "recovery/rollback"
 const crash = "recovery/crash-report"
 
-test("Settings includes working JavaScript and Blasto recovery controls", () => {
+test("the chat page leaves recovery controls to the operator", () => {
   const html = render()
   new Function(html.split("<script>").at(-1).split("</script>")[0])
-  for (const label of ["Blasto Bots", "Create Snapshot", "Run Migrations", "Rollback"]) assert.ok(html.includes(label))
+  assert.ok(html.includes("Blasto Bots"))
+  for (const id of ["health", "createSnapshot", "runMigrations", "rollback"])
+    assert.equal(html.includes('id="' + id + '"'), false, id)
   assert.doesNotMatch(html, /Agent Foreman|Foreman Team|blasto333/i)
 })
 

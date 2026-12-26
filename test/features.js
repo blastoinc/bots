@@ -482,7 +482,7 @@ test("errors and user messages are not unread", async (t) => {
 test("browser script parses and only looks up elements that exist", () => {
   const script = html.split("<script>").at(-1).split("</script>")[0]
   new Function(script)
-  for (const id of ["model", "modelInfo", "speedMode", "aiKeysDialog", "voice", "voiceBar", "voiceModel", "voiceInfo", "mic", "aloud", "avatar"])
+  for (const id of ["model", "aiKeysDialog", "language", "helpOpen", "settings", "live", "title"])
     assert.ok(html.includes('id="' + id + '"'), id)
 })
 
@@ -494,21 +494,18 @@ test("the picker keeps offline providers visible and only sends explicit turn ov
     { ...local, provider: "second", status: "online", online: true, connected: true },
     { ...local, provider: "blocked", allowed: false },
   ] }
-  const fields = { model: { value: "auto" }, speedMode: { value: "" } }
+  const fields = { model: { value: "auto" } }
   const script = html.split("<script>").at(-1).split("</script>")[0]
   const helpers = script.slice(script.indexOf("const statusLabel="), script.indexOf("const unreadText="))
-  const turn = script.slice(script.indexOf("function turn(){"), script.indexOf("const Recognition="))
-  const picker = new Function("state", "$", "t", "esc", "deviceZone", "voice",
-    helpers + turn + "return { modelOptions, options, speedOptions, turn }")(
-      state, id => fields[id], key => key, String, () => "UTC", false)
+  const turn = script.slice(script.indexOf("function turn(){"), script.indexOf("// Shows only what the page knows"))
+  const picker = new Function("state", "$", "t", "esc", "deviceZone",
+    helpers + turn + "return { modelOptions, options, turn }")(
+      state, id => fields[id], key => key, String, () => "UTC")
   const choices = picker.options(picker.modelOptions(), "auto")
   assert.match(choices, /codex\|gpt-6-luna[^<]*aiOffline/)
   assert.match(choices, /second\|gpt-6-luna[^<]*aiOnline/)
   assert.doesNotMatch(choices, /blocked/)
   assert.deepEqual(picker.turn(), { timezone: "UTC", model: "auto" })
-  fields.speedMode.value = "speed"
-  assert.deepEqual(picker.turn(), { timezone: "UTC", model: "auto", speed_mode: "speed" })
   fields.model.value = "second|gpt-6-luna"
-  assert.deepEqual(picker.turn(), { timezone: "UTC", model: "gpt-6-luna", provider: "second", smart_routing: false, speed_mode: "speed" })
-  assert.doesNotMatch(picker.speedOptions("fast", ["standard", "fast"]), /value="speed"/)
+  assert.deepEqual(picker.turn(), { timezone: "UTC", model: "gpt-6-luna", provider: "second", smart_routing: false })
 })

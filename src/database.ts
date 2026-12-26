@@ -141,6 +141,14 @@ export class Database {
     throw new DatabaseError(en.databaseUnknown)
   }
 
+  /** Picks Hyperdrive when it is connected, otherwise D1, otherwise built-in storage. */
+  async autoChoose() {
+    if (this.pinned || this.chosen) return
+    const available = this.status().available
+    const provider = available.hyperdrive ? "hyperdrive" : available.d1 ? "d1" : "durable_object"
+    await this.select(standard(provider))
+  }
+
   /** Applies a setup choice. Existing workspace data is copied in the background. */
   async select(choice: Choice) {
     if (this.pinned) throw new DatabaseError(en.databasePinned)

@@ -1194,6 +1194,14 @@ class Workspace {
   }
 
   async fetch(req: Request) {
+    if (this.database) {
+      try {
+        await this.database.autoChoose()
+        if (this.database.chosen && !this.db.get("storage/config"))
+          this.db.put("storage/config", { ...defaultStorage, database: this.database.choice })
+      }
+      catch { /* Keep built-in storage until the installer binding is ready. */ }
+    }
     const lang = requestLanguage(req, this.db)
     const t = translator(lang)
     const url = new URL(req.url)
@@ -1361,11 +1369,12 @@ class Workspace {
       }
       const setup = () => {
         const x = this.db.get<Setup>("onboarding")
-        if (!x) return initial(s, undefined, !!this.database && !this.database.pinned && !this.database.chosen)
+        if (!x) return initial(s)
         for (const p of Object.values(x.providers)) p.model = migrateModel(p.model, aliases)
         // A redeploy can supply previously missing credentials.
         if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
+        if (x.step === "database" || x.step === "routing") x.step = x.providers && Object.keys(x.providers).length ? "team" : "provider"
         return x
       }
       const bot = bots.find((b) => b.id === id)
@@ -1502,11 +1511,6 @@ class Workspace {
           }
           const next = await advance(x, s, d, this.env.AI, lang, this.database, aliases)
           if (next) {
-            if (step === "database" && !d.action && this.database) {
-              const saved = this.db.get<StorageConfig>("storage/config") ?? defaultStorage
-              if (!same(this.database.choice, saved.database))
-                this.db.put("storage/config", { ...saved, database: this.database.choice as StorageConfig["database"] })
-            }
             // Other team edits may have landed during a network call.
             const latest = this.savedTeam()
             const target = (latest ?? team).settings
@@ -1584,7 +1588,7 @@ class Workspace {
         const x = this.db.get<Setup>("onboarding")
         const updated = this.settings(settings)
         if (x && x.step !== "done" && (updated.core_url !== s.core_url || updated.core_token !== s.core_token))
-          this.db.put("onboarding", initial(updated, setup(), x.step === "database"))
+          this.db.put("onboarding", initial(updated, setup()))
         if (language) this.db.put("preferred_language", language)
         if (chat_send_mode) this.db.put("chat_send_mode", chat_send_mode)
         return save({ ok: true })

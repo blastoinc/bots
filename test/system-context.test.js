@@ -221,10 +221,10 @@ test("custom worksheet and disabled learning", async () => {
   assert.deepEqual((await api()).entries, [])
 })
 
-test("browser script parses and exposes planning and context controls", () => {
+test("browser script parses and leaves planning screens out of chat", () => {
   new Function(html.split("<script>").at(-1).split("</script>")[0])
-  for (const label of ["System Context", "Planning Worksheets", "Export Markdown", "Submit &amp; Apply Decisions"])
-    assert.ok(html.includes(label))
+  for (const id of ["systemContext", "plans"])
+    assert.equal(html.includes('id="' + id + '"'), false, id)
 })
 
 test("revision cursor returns changed entries including tombstones", async () => {

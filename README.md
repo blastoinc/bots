@@ -14,21 +14,15 @@ A small shared bot workspace with DMs, rooms, editable Markdown instructions, te
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
 
-Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. The sidebar shows the controls advertised by `GET /api/capabilities` under `capabilities.trust_guardrails` v1. Older installations keep their existing chat flow. Issuing a scoped lease requires the Core owner role.
-
-Use **Dry run** to inspect a draft before sending it. Review pending requests, check daily and monthly usage, and search or export the immutable audit log. **Undo** is available for reversible entries with a Core undo hook. A zero cap freezes the scope. For token or spend caps, configure the corresponding provider-enforced `BLASTO_AI_MAX_TOKENS` and `BLASTO_AI_MAX_SPEND_USD` bounds on Core.
-
-Use **Pause bot** or **Pause all in tenant** to stop work. For a tripped breaker, reset every open rule for that bot, then resume each applicable stop with a reason. Stopped jobs, revoked leases and cancelled approvals stay inactive.
+Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. When a bot needs approval, the chat asks you to approve or deny the action. Approvals and Emergency stop live in Blasto Core. Open Blasto Core from Settings or the app switcher. Older installations keep their existing chat flow.
 
 ## System Context and Planning Worksheets
 
-Open **System Context** in the sidebar to search, edit, pin or forget shared entries. Automatic learning starts enabled. Turn it off under **Learning and peer settings** to stop saving new chat preferences and worksheet decisions. Manual additions still work. Forgetting hides an entry from future context blocks and keeps an inactive record for sync. Existing chat transcripts remain unchanged.
+System Context and Planning Worksheets stay on the API for older clients. The Bots page does not show those screens. Automatic learning starts enabled. Turn it off with `PUT /api/context/learning`. Manual additions still work. Forgetting hides an entry from future context blocks and keeps an inactive record for sync. Existing chat transcripts remain unchanged.
 
-Configure trusted Blasto Core and Blasto Vibe URLs and choose **Save and sync** to exchange all entries, including forgotten records. Blasto Bots sends no browser cookies or admin token to these URLs. Peers that require credentials can initiate sync using a Blasto Bots API key. Send an empty JSON object to `POST /api/context/system/sync` to initiate outbound sync. Supplying entries, a revision or a source service performs a local merge and returns the full snapshot plus changes since the supplied local revision.
+Peers that require credentials can initiate sync using a Blasto Bots API key. Send an empty JSON object to `POST /api/context/system/sync` to initiate outbound sync. Supplying entries, a revision or a source service performs a local merge and returns the full snapshot plus changes since the supplied local revision.
 
-Open **Planning Worksheets** to start from a goal, review recommended choices, add notes and save a draft. **Submit & Apply Decisions** saves the worksheet and adds answered decisions to System Context when learning is enabled. API clients can pass `learn: false` on submission. **Export Markdown** saves pending edits and downloads the summary.
-
-When a bot asks a question, use its reply controls or send a normal chat message. A structured reply starts a new turn with the question in the conversation history.
+API clients can pass `learn: false` on worksheet submission. When a bot asks a question, use its reply controls or send a normal chat message. A structured reply starts a new turn with the question in the conversation history.
 
 ## Deploy to Cloudflare
 
@@ -55,12 +49,12 @@ The dry run only prints the plan. The script saves generated backend credentials
 
 ## Setup chat
 
-After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. The first question offers **Hyperdrive with MySQL (recommended)**, **D1** and **Built-in storage** unless the deployment already sets the database. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar and manage Security during setup.
+After owner sign-in, **#setup** opens until you finish onboarding. Choose a quick reply or type an answer. Setup uses the database the installer or deployment already chose. The Durable Object saves the step, conversation and configuration after each accepted reply. Reopening the app resumes setup, including after a redeploy using the same Durable Object. You can still explore the sidebar during setup.
 
-1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Pinned Worker credentials take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token goes into the same server-side settings as the Settings form. It stays out of the transcript and browser responses.
-2. Optionally choose a primary repo for the active project and a routing policy. Search connected GitHub repositories, create a new one, or enter `owner/repo`. Set **Project** in Settings to target a specific project. **Skip** keeps existing defaults.
-3. Select at least one provider, choose a model or enter a custom ID, and optionally choose a speed mode. Setup merges providers and routing into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
-4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **+ New Bot** to add teammates.
+1. Enter the Blasto Core URL and admin token, or select **Verify** for an existing connection. Pinned Worker credentials take precedence. Pin the URL alongside a pinned token. Setup checks `GET /api/state` with bearer authentication. The masked token stays on the server. It stays out of the transcript and browser responses.
+2. Optionally choose a primary repo for the active project. Search connected GitHub repositories, create a new one, or enter `owner/repo`. **Skip** keeps existing defaults. Blasto Core uses its default routing.
+3. Select at least one provider and choose a model or enter a custom ID. Setup merges providers into Blasto Core's current `/api/config` and updates the project repo list when requested. A successful sync confirms that Blasto Core accepted the configuration. It does not test model access.
+4. Choose **Add provider** or **Finish** to keep your team. New workspaces include Chief of Staff, Engineer and #general. Use **New chat**, then **New bot**, to add teammates.
 
 Open **AI provider keys** to see which key each provider uses. Your personal key takes priority. Clear it to return to the global default if one exists. Owners and administrators can select **Global defaults** when Core grants access. Only Core stores the keys. Bots displays a masked hint. Never paste keys into chat.
 
@@ -176,7 +170,7 @@ For each bot message, the Worker posts `{notification, registrations}` to that r
 
 Every installation requires a signed Blasto Bots manifest and online approval. Configure the [installation secrets](docs/self-hosting.md) before opening Setup. Suspension pauses queued work and returns HTTP 402 until renewal. The following v1 workspace settings remain available inside an authorized installation.
 
-- Set `BLASTO_ADMIN_URL` to your trusted Blasto Admin base URL for online checks and code redemption. Settings → License & Trial accepts a license key or an invitation code and email address. The workspace stores the activated key in its Durable Object.
+- Set `BLASTO_ADMIN_URL` to your trusted Blasto Admin base URL for online checks and code redemption. Settings shows license status. Manage keys and redemption in Blasto Admin. The workspace stores the activated key in its Durable Object.
 - Alternatively, set the Worker secret `BLASTO_LICENSE_KEY` to manage the key through deployment. In the installation owner's default workspace, this overrides any stored key and disables activation and redemption. Other workspaces manage their own keys and verification caches.
 - For offline verification only, omit the Admin URL and set `BLASTO_LICENSE_SIGNING_SECRET` as a Worker secret. Use this only on trusted deployments because the shared HMAC secret can also issue keys.
 - `BLASTO_LICENSE_GRACE_HOURS` defaults to 168. During an Admin outage, a previously approved key remains valid up to this many hours after verification, capped at license expiry. Set it to 0 to disable grace. A denial clears the cached approval.
@@ -185,7 +179,7 @@ The existing authentication gate protects `GET /api/license/status`, `POST /api/
 
 ## Help & Docs
 
-Open **Help & Docs** in the header to search the English or Spanish articles bundled with this release. Select a category to narrow the list. In **Help Assistant**, select a citation to open its article. Desktop menus can append `#help/docs` or `#help/assistant` to the workspace URL. The equivalent query strings are `?help=docs` and `?help=assistant`.
+Open **Help** from the account menu to search the English or Spanish articles bundled with this release. Select a category to narrow the list. In **Help Assistant**, select a citation to open its article. Desktop menus can append `#help/docs` or `#help/assistant` to the workspace URL. The equivalent query strings are `?help=docs` and `?help=assistant`.
 
 The assistant sends up to 24 messages and matching articles to Blasto Core using the workspace connection. Core resolves the AI settings of the account associated with the token. When AI is unavailable, Blasto Bots shows article excerpts. Use **Clear chat** to erase the history in this tab. Signing out clears it too.
 
@@ -234,7 +228,7 @@ Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScrip
 
 ## Blasto Bots remote control
 
-Open **Remote Computer** in the navigation menu. Use **Settings → 1Password & Core Secrets** to manage logins and the connector. The existing owner authentication gate protects these APIs.
+Remote computer sessions and connector secrets are managed in Blasto Core. The existing owner authentication gate protects these APIs.
 
 The Worker uses the workspace Core connection and project for remote actions. Setting `CORE_URL` and `CORE_API_TOKEN` as Worker secrets pins the default workspace connection for both tasks and remote actions. Use HTTPS. A configured backend must implement the corresponding `/api/remote-sessions`, `/api/secrets` and `/api/connectors/1password` routes. Backend failures surface as errors and never silently switch to preview.
 
@@ -325,7 +319,7 @@ The remote bridge expects JSON under the configured URL. It uses GET and POST on
 
 ## Choose a database
 
-Every installation offers the same two standard choices. **Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is supported and fine for many cases.** Built-in Durable Object storage still works, and existing installations keep it until you switch.
+The installer chooses Hyperdrive with MySQL once. The Bots page does not offer a database choice. Setup does not ask. Maintainers can still pin D1 or built-in storage at deployment. Existing installations keep their current database until an operator switches it.
 
 | Choice | `DATABASE_PROVIDER` | Worker binding | Needs |
 | --- | --- | --- | --- |
@@ -333,7 +327,7 @@ Every installation offers the same two standard choices. **Hyperdrive with MySQL
 | D1 | `d1` | `DB` | Nothing else |
 | Built-in storage | `durable_object` | None | Nothing else |
 
-The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) is meant to offer the first two choices and do the rest, so users never handle a database address or key. Maintainers can do it by hand from a checkout. Create the database, add its binding to `wrangler.jsonc` and deploy with one command:
+The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) chooses Hyperdrive with MySQL and does the rest, so users never handle a database address or key. Maintainers can do it by hand from a checkout. Create the database, add its binding to `wrangler.jsonc` and deploy with one command:
 
 ```sh
 DATABASE_URL='mysql://user:password@host:3306/bots' npm run deploy:cloudflare -- --database hyperdrive
@@ -342,17 +336,13 @@ npm run deploy:cloudflare -- --database d1
 
 You can also pass `--mysql-url`. The script asks for the URL without echoing it if you leave it out. Commit the binding that it adds to `wrangler.jsonc`. To create the resources yourself, run `npx wrangler hyperdrive create blasto-bots --connection-string="..." --caching-disabled` or `npx wrangler d1 create blasto-bots` and fill in the commented examples. Keep Hyperdrive caching disabled and use a dedicated MySQL database whose user can create tables, read and write.
 
-There are three places to choose:
-
-- **At deployment**, with `--database` or the `DATABASE_PROVIDER` variable. This fixes the choice, so Setup skips the question.
-- **In #setup**, as the first question. The binding must already be deployed.
-- **Later**, in **Settings → Setup / Storage**. Saving a provider with a deployed binding switches to it and copies the current data.
+The installer chooses Hyperdrive with MySQL once. Maintainers can also pin the choice at deployment with `--database` or the `DATABASE_PROVIDER` variable. Setup does not ask. If nothing is pinned, Bots uses Hyperdrive when it is connected, otherwise D1, otherwise built-in storage.
 
 To run MySQL without Hyperdrive on your own server, see [Self-hosting](docs/self-hosting.md#storage-and-delivery).
 
 ### How data is saved
 
-The app reads from a local working copy (the Durable Object, or SQLite on Node). Each change is recorded there with a durable queue entry, then committed to the selected database in a transaction, normally right after the request. If the database is unreachable, Bots keeps working, retries about every 30 seconds and shows the number of waiting changes in **Setup / Storage**. A change that is still waiting exists only in the working copy.
+The app reads from a local working copy (the Durable Object, or SQLite on Node). Each change is recorded there with a durable queue entry, then committed to the selected database in a transaction, normally right after the request. If the database is unreachable, Bots keeps working and retries about every 30 seconds. A change that is still waiting exists only in the working copy.
 
 An empty installation with `DATABASE_PROVIDER` set restores everything from the database before it serves requests. Until it can connect it returns `503 DATABASE_UNAVAILABLE`. One installation owns a database at a time. After a restore the previous installation can no longer write to it. Use a separate database for each installation. Direct edits to the tables are not read back.
 
@@ -360,7 +350,7 @@ The database holds the same records as the Durable Object, including saved token
 
 ## Independent storage setup
 
-Open **Settings → Setup / Storage**. Choose each provider independently, test the configuration and save. The selections belong to Bots and are independent of Blasto Core and Vibe. Saving a database whose binding is deployed switches to it, as described above. Without the binding, only the settings are saved. Settings saved by earlier versions do not switch anything until you save them again. Object storage settings remain metadata. Saving never provisions resources.
+Storage settings stay on the API for operators and older clients. The Bots page does not offer a database or object storage choice. `GET` and `PUT /api/storage/config` still read and save the configuration. Saving a database whose binding is deployed switches to it. Without the binding, only the settings are saved. Object storage settings remain metadata. Saving never provisions resources.
 
 | Provider | Required fields | Optional fields |
 | --- | --- | --- |
@@ -395,9 +385,9 @@ Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name 
 
 ### Appearance and shared UI
 
-The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Settings and Sign out. Settings holds appearance (System, Light or Dark), language and your account. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Help, Settings and Sign out. Settings holds appearance (System, Light or Dark), language, AI provider keys and your account. License status is shown there. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
 
-Workspace settings, bot editing, Security, Schedules, Shared Spaces, voice mode, message details and other secondary controls are hidden by default. Add `?legacy_ui=1` to the workspace address to show them for one page load, or set `LEGACY_UI_ENABLED` to `true` in `src/shell_ui.ts` to show them for everyone. Hiding changes only the page. APIs, routes and permissions are the same. Sections of this README that mention those controls need the option on.
+The web app keeps chat, sharing inside a chat, and those settings. APIs for older clients stay in place.
 
 Colors, buttons, notices, the top bar, the app switcher and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the `ui` folder from `blastoinc/branding` and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`.
 

@@ -1,6 +1,6 @@
 import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
-import { choices, standard, type Database, type Provider as DatabaseProvider } from "./database.ts"
+import type { Database } from "./database.ts"
 import { rule, recall } from "./blasto-runtime.ts"
 import { callCore, type Settings } from "./core-connection.ts"
 import { chatModels, migrateModel, speedMode, SPEED_MODES, type SpeedMode } from "./models.ts"
@@ -47,12 +47,12 @@ export interface Setup {
 function prompt(x: Setup): [string, string[]] {
   const [, , key, base] = providers[x.choice ?? "Custom"]
   switch (x.step) {
-    case "database": return [en.askDatabase, [...choices, "durable_object"]]
     case "url": return [en.welcome, []]
     case "token": return [en.askToken, []]
     case "verify": return [en.verifyConnection, ["Verify"]]
     case "repo": return [en.askRepo, ["Skip"]]
-    case "routing": return [en.askRouting, ["round_robin", "least_busy", "weighted", "Skip"]]
+    case "database":
+    case "routing":
     case "provider": return [en.askProvider, Object.keys(providers)]
     case "endpoint": return x.choice === "Workers AI"
       ? [en.askAccount, []]
@@ -66,17 +66,16 @@ function prompt(x: Setup): [string, string[]] {
   }
 }
 
-const connect = (s: Settings, ask_database = false) =>
-  recall("setup-start", { ask_database, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
+const connect = (s: Settings) =>
+  recall("setup-start", { ask_database: false, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
 
-export function initial(s: Settings, saved?: Setup, askDatabase = false): Setup {
+export function initial(s: Settings, saved?: Setup, _askDatabase = false): Setup {
   const x: Setup = {
-    step: connect(s, askDatabase),
+    step: connect(s),
     revision: saved ? saved.revision + 1 : 0,
     messages: [],
     providers: saved?.providers ?? {},
     repo: saved?.repo,
-    policy: saved?.policy,
   }
   x.messages.push({ sender: "Setup", text: prompt(x)[0] })
   return x
@@ -85,12 +84,6 @@ export function initial(s: Settings, saved?: Setup, askDatabase = false): Setup 
 function replyLabel(value: string, lang: Language) {
   const t = translator(lang)
   switch (value) {
-    case "hyperdrive": return t("databaseRecommended", { name: t("databaseHyperdrive") })
-    case "d1": return t("databaseD1")
-    case "durable_object": return t("databaseBuiltIn")
-    case "round_robin": return t("roundRobin")
-    case "least_busy": return t("leastBusy")
-    case "weighted": return t("weighted")
     default: return localize(value, lang)
   }
 }
@@ -162,7 +155,7 @@ async function phrase(ai: Ai | undefined, instruction: string) {
 export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en",
                               database?: Database, aliases?: Record<string, string>) {
   if (d.action === "sync") return sync(x, s)
-  if (d.action === "restart") return initial(s, x, !!database && !database.pinned)
+  if (d.action === "restart") return initial(s, x)
   requireValue(d.revision === x.revision, en.changed)
   const value = typeof d.text === "string" ? d.text.trim() : ""
   const reply = prompt(x)[1].find(r =>
@@ -176,9 +169,6 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   requireValue(!error, error ? en[error] : undefined)
   const label = key ? en[key] : reply
   switch (x.step) {
-    case "database":
-      await database!.select(standard(reply as DatabaseProvider))
-      break
     case "url":
       s.core_url = value
       break
@@ -191,9 +181,6 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
       break
     case "repo":
       if (!reply) x.repo = value
-      break
-    case "routing":
-      if (reply !== "Skip") x.policy = reply
       break
     case "provider":
       x.choice = reply as Choice

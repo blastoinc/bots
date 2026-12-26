@@ -210,10 +210,8 @@ test("low-disk warnings use strict 15 percent and 10 GB limits", () => {
   assert.equal(low(9.9, 20), true)
 })
 
-test("UI includes Live Browser and Workers hooks with a valid script", () => {
+test("the chat page leaves live browser and worker controls to Blasto Core", () => {
   for (const id of ["liveBrowser", "browser", "frame", "address", "control", "controlStatus", "quickAction", "actions", "workers"])
-    assert.ok(html.includes('id="' + id + '"'), id)
-  for (const text of ["Take control", "Hand back to AI", "AI controlling", "You have control - AI paused", "Low disk"])
-    assert.ok(html.includes(text), text)
+    assert.equal(html.includes('id="' + id + '"'), false, id)
   new Function(html.split("<script>").at(-1).split("</script>")[0])
 })

@@ -192,7 +192,7 @@ const rules = {
     { name: "prefix", state: "empty", value: "", url: false }, { name: "region", state: "blank", value: "", url: false }],
   [{ name: "bucket", message: "Invalid storage identifier", keep: true }, { name: "region", message: "Required text", keep: false }]]],
   loopback: [[["app.localhost"], "yes"], [["127.0.0.1"], "yes"], [["localhost.evil.test"], "no"], [["evillocalhost"], "no"], [["127.0.0.2"], "no"]],
-  "setup-start": [[{ ask_database: true, has_url: true, has_token: true }, "database"], [{ ask_database: false, has_url: true, has_token: false }, "token"]],
+  "setup-start": [[{ ask_database: true, has_url: true, has_token: true }, "verify"], [{ ask_database: false, has_url: true, has_token: false }, "token"]],
   "setup-step": [[setup, { error: "", next: "token", label: "urlSaved" }], [{ ...setup, step: "model", choice: "Codex", value: "sk-secret" }, { error: "enterModel" }],
     [{ ...setup, step: "endpoint", choice: "Workers AI", value: "a".repeat(32) }, { error: "", next: "model" }], [{ ...setup, step: "done" }, { error: "already" }]],
   "schedule-failure": [[{ source: "core", status: 404 }, { status: 404, key: "scheduleMissing" }], [{ source: "core", status: 401 }, { status: 502, key: "scheduleFailed" }],

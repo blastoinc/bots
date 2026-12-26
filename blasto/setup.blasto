@@ -6,7 +6,6 @@ import { modelNameOk } from "./models.blasto";
 
 export function connectStep(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    if (flag(input, "ask_database")) return "database";
     if (!flag(input, "has_url")) return "url";
     return flag(input, "has_token") ? "verify" : "token";
 }
@@ -36,15 +35,14 @@ export function setupStep(raw: string): string {
     const reply = text(input, "reply");
     const value = text(input, "value");
     const chosen = reply.length > 0;
-    if (current === "database") return step(chosen && flag(input, "has_database") ? "" : "choose", "", "");
     if (current === "url") return step(flag(input, "url_ok") ? "" : "enterUrl", "token", "urlSaved");
     if (current === "token") return step(flag(input, "has_token") ? "" : "enterToken", "repo", "supplied");
     if (current === "verify") return step(chosen ? "" : "choose", "repo", "");
     if (current === "repo") {
-        if (chosen) return step("", "routing", "");
-        return step(ownerRepo(value) ? "" : "enterRepo", "routing", "selectedRepo");
+        if (chosen) return step("", "provider", "");
+        return step(ownerRepo(value) ? "" : "enterRepo", "provider", "selectedRepo");
     }
-    if (current === "routing") return step(chosen ? "" : "choose", "provider", "");
+    if (current === "routing" || current === "database") return step("", "provider", "");
     if (current === "provider") {
         const custom = ["Workers AI", "Ollama", "Custom"].includes(reply);
         return step(chosen ? "" : "choose", custom ? "endpoint" : "model", "");

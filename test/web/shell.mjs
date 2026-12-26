@@ -86,9 +86,8 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
   const $ = id => document.getElementById(id)
   return { window, document, $, calls, errors, toasts: () => Array.from(document.querySelectorAll(".toast-message"), x => x.textContent) }
 }
-/** legacy shows the hidden workspace controls, as LEGACY_UI_ENABLED does. */
-async function workspace(t, { legacy = false, ...options } = {}) {
-  const page = await open(t, { page: html("en", {}, "", legacy), ...options })
+async function workspace(t, options = {}) {
+  const page = await open(t, options)
   await until(() => page.$("newChat"), "sidebar")
   return page
 }
@@ -101,13 +100,12 @@ async function createBot({ $, document }, name) {
   await until(() => $("nav").textContent.includes(name) && !$("composer").hidden, name)
   for (const dialog of document.querySelectorAll("dialog")) dialog.close()
 }
-/** What the page shows with styles applied to hidden features. */
-const shown = element => !element.closest("[hidden]") && (element.ownerDocument.documentElement.hasAttribute("data-legacy-ui") || !element.closest("[data-hidden-feature]"))
+const shown = element => !element.closest("[hidden]")
 
 test("the drawer opens from the menu or the bot name, locks scrolling and returns focus", async t => {
   const { $, document, window, errors } = await workspace(t, { phone: true })
   const sheet = $("navSheet"), menu = $("menu")
-  assert.ok(sheet.contains($("nav")) && sheet.contains($("language")) && sheet.contains($("account")))
+  assert.ok(sheet.contains($("nav")) && sheet.contains($("account")))
   assert.equal(sheet.hidden, true)
   for (const opener of [menu, $("botSwitch")]) {
     opener.focus()
@@ -159,8 +157,7 @@ test("wide screens keep the sidebar in the page and remember when it is collapse
   assert.equal($("navSheet").hidden, false)
   assert.equal($("navSheet").hasAttribute("role"), false)
   assert.equal($("botSwitch").disabled, true)
-  assert.equal($("headerActions").parentElement.className, "blasto-topbar-nav")
-  toggle.click()
+    toggle.click()
   assert.equal(root.dataset.sidebar, "collapsed")
   assert.equal(toggle.getAttribute("aria-expanded"), "false")
   assert.equal(window.localStorage.getItem("blasto.bots.sidebar"), "collapsed")
@@ -193,21 +190,19 @@ test("New chat offers every bot, and recent chats keep IDs only", async t => {
   assert.deepEqual(errors, [])
 })
 
-test("only chat controls show by default, and the flag or ?legacy_ui=1 brings the rest back", async t => {
+test("the chat view keeps only the controls a conversation needs", async t => {
   const page = await workspace(t)
   await createBot(page, "Ada")
   const { $, window, document } = page
-  await until(() => !$("vibe").hidden, "loaded chat")
-  for (const id of ["helpOpen", "language", "settingsGear", "titleRow", "liveBrowser", "edit", "vibe", "pick", "createVibe",
-    "speedMode", "contextMeter", "voice", "voiceBar", "workspace", "settingsNav", "schedules", "aiKeys", "systemContext", "plans",
-    "vibeActivity", "openRemote", "workers", "health", "vcs", "security", "waitlist", "walk", "licenseNav", "trustOpen"]) {
-    assert.ok($(id), id + " stays in the page")
-    assert.equal(shown($(id)), false, id)
+  await until(() => !$("composer").hidden, "loaded chat")
+  for (const id of ["settingsGear", "titleRow", "liveBrowser", "edit", "vibe", "pick", "createVibe",
+    "speedMode", "contextMeter", "voice", "voiceBar", "workspace", "settingsNav", "schedules", "systemContext", "plans",
+    "vibeActivity", "openRemote", "workers", "health", "vcs", "security", "waitlist", "walk", "licenseNav", "trustOpen", "sendOther"]) {
+    assert.equal($(id), null, id)
   }
-  for (const selector of ['[data-open="setup"]', "[data-filter]", "[data-pin]", ".nav-item small", "header [data-blasto-theme-control]"])
-    for (const element of document.querySelectorAll(selector)) assert.equal(shown(element), false, selector)
-  for (const badge of $("nav").querySelectorAll(".badge")) assert.equal(shown(badge), false, "badge")
+  assert.doesNotMatch(html("en"), /legacy_ui|data-hidden-feature|data-legacy-ui/)
   for (const id of ["logout", "newChat", "navSearch", "account", "draft", "attach", "model", "send"]) assert.equal(shown($(id)), true, id)
+  assert.ok($("helpOpen"))
   assert.equal(shown($("appSwitch").querySelector("button")), true)
   assert.equal($("appMenu").hidden, true)
 
@@ -217,21 +212,9 @@ test("only chat controls show by default, and the flag or ?legacy_ui=1 brings th
     document.body.append(box)
     return box
   }
-  const plain = draw({ meta: { model: "claude-opus-5-6", provider: "claude", speed: "standard" } })
-  for (const element of plain.querySelectorAll("small,.tech,.reply")) assert.equal(shown(element), false)
-  assert.equal(plain.querySelector(".who").classList.contains("shown"), false)
-  assert.equal(shown(draw({ reply_count: 2 }).querySelector(".reply")), true, "A message with replies keeps its thread link")
+  assert.equal(draw({ reply_count: 2 }).querySelector(".reply") !== null, true, "A message with replies keeps its thread link")
   assert.equal(draw({ to: "Bea" }).querySelector(".who").classList.contains("shown"), true, "A handoff says who is speaking")
-
-  const css = html("en")
-  assert.match(css, /:root:not\(\[data-legacy-ui\]\) \[data-hidden-feature\]\{display:none!important\}/)
-  assert.match(css, /<html lang="en" dir="ltr">/)
-  assert.match(html("en", {}, "", true), /<html lang="en" dir="ltr" data-legacy-ui>/)
-  const legacy = await workspace(t, { page: css, url: "https://bots.test/?legacy_ui=1" })
-  assert.ok(legacy.document.documentElement.hasAttribute("data-legacy-ui"))
-  legacy.$("settings").click()
-  assert.equal(legacy.$("settingsNav").hidden, false)
-  assert.equal(shown(legacy.$("security")), true)
+  assert.match(html("en"), /<html lang="en" dir="ltr">/)
 })
 
 test("Settings shows only appearance, language, sending and account, and signs out", async t => {
@@ -242,8 +225,8 @@ test("Settings shows only appearance, language, sending and account, and signs o
   assert.equal($("accountMenu").hidden, true)
   const home = $("settingsHome"), rows = Array.from(home.children)
   assert.ok($("modal").open && $("modal").contains(home))
-  assert.equal(rows.length, 4)
-  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.sendModeLabel, en.accountName][i])))
+  assert.equal(rows.length, 6)
+  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.aiKeys, en.accountName, en.licenseTitle, en.moreInCore][i])))
   assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
   const language = $("prefLanguage")
   language.value = "es"
@@ -257,50 +240,45 @@ test("Settings shows only appearance, language, sending and account, and signs o
   assert.deepEqual(errors, [])
 })
 
-test("Help links open while the Help button is hidden", async t => {
+test("Help links open from the address", async t => {
   for (const hash of ["#help/docs", "#help/assistant"]) {
     const { $, document, errors } = await workspace(t, { url: "https://bots.test/" + hash })
-    assert.equal(shown($("helpOpen")), false)
+    assert.ok($("helpOpen"))
     await until(() => document.querySelector("dialog[open]"), hash)
     assert.deepEqual(errors, [])
   }
 })
 
 test("settings keeps an unsent draft and restores chat navigation", async t => {
-  const page = await workspace(t, { legacy: true })
+  const page = await workspace(t)
   const { $, window } = page
   await createBot(page, "Ada")
   $("draft").value = "Keep this draft"
-  $("settingsGear").click()
+  $("settings").click()
   await until(() => $("settingsHome"), "Settings view")
-  assert.equal($("nav").hidden, true)
-  $("backToChat").click()
+  $("modal").close()
   await until(() => !$("composer").hidden, "chat restored")
-  assert.equal($("nav").hidden, false)
   assert.equal($("draft").value, "Keep this draft")
   const wide = window.matchMedia("(min-width: 1024px)")
   wide.matches = false
   wide.onchange()
   assert.equal($("navSheet").hidden, true, "A narrower window turns the sidebar into a drawer")
-  assert.ok($("sheetTools").contains($("headerActions")))
   assert.equal($("draft").value, "Keep this draft")
 })
 
-test("the unread filter follows live unread counts", async t => {
+test("unread counts appear on the chat list", async t => {
   let unread = { total: 0, threads: {}, replies: {} }
-  const page = await workspace(t, { legacy: true, reply: ({ path }) =>
+  const page = await workspace(t, { reply: ({ path }) =>
     path === "/api/state/unread" ? Response.json(unread) : undefined })
   const { $ } = page
   for (const name of ["Ada", "Bea"]) await createBot(page, name)
   const ada = Array.from($("nav").querySelectorAll("[data-open]")).find(b => b.textContent.includes("Ada"))
   const bea = Array.from($("nav").querySelectorAll("[data-open]")).find(b => b.textContent.includes("Bea"))
   ada.click()
-  await until(() => !$("composer").hidden, "direct chat")
-  $("nav").querySelector("[data-filter=unread]").click()
-  assert.equal($("nav").querySelector(`[data-open="${bea.dataset.open}"]`), null)
+  await until(() => !$("composer").hidden, "Ada chat")
   unread = { total: 1, threads: { [bea.dataset.open]: 1 }, replies: {} }
-  for (let i = 0; i < 80 && !$("nav").querySelector(`[data-open="${bea.dataset.open}"]`); i++) await wait(100)
-  assert.ok($("nav").querySelector(`[data-open="${bea.dataset.open}"]`), "Unread chat appears without changing filters")
+  for (let i = 0; i < 80 && !$("nav").querySelector(`[data-unread="${bea.dataset.open}"]`)?.textContent; i++) await wait(100)
+  assert.equal($("nav").querySelector(`[data-unread="${bea.dataset.open}"]`).textContent, "1")
 })
 
 test("appearance follows the Core profile, saves changes and reports a local save", async t => {
@@ -325,14 +303,15 @@ test("appearance follows the Core profile, saves changes and reports a local sav
 })
 
 test("a bot form shows unsaved, saving and saved states and guards against losing changes", async t => {
-  const { $, window, calls, toasts } = await workspace(t, { legacy: true })
-  $("newbots").click()
+  const { $, window, calls, toasts } = await workspace(t)
+  $("newChat").click()
+  $("pickNewBot").click()
   const form = $("panel").querySelector("form")
   form.elements.name.value = "Ada"
   form.elements.name.dispatchEvent(new window.Event("input", { bubbles: true }))
   assert.equal(form.dataset.formState, "dirty")
   window.answer = false
-  $("workers").click()
+  $("newChat").click()
   assert.equal($("panel").hidden, false, "Declining keeps the form")
   const save = form.querySelector(".primary")
   save.click()
@@ -364,24 +343,17 @@ test("failed work explains itself, and Retry never repeats a dispatch the server
   assert.equal(calls.filter(c => c.method === "POST" && c.path.endsWith("/messages")).length, 2)
 })
 
-test("panels open at once and keep a failed load with a retry", async t => {
-  let fail = true
-  const { $ } = await workspace(t, { reply: ({ path }) =>
-    path === "/api/schedules" ? fail ? Response.json({ error: "Down" }, { status: 503 }) : Response.json({ schedules: [] }) : undefined })
-  $("schedules").click()
+test("settings opens at once", async t => {
+  const { $ } = await workspace(t)
+  $("settings").click()
   assert.equal($("modal").open, true)
-  const strip = await until(() => $("modal").querySelector('.status-strip[data-kind=danger]'), "failed state")
-  assert.match(strip.textContent, /Down/)
-  fail = false
-  strip.querySelector(".link-btn").click()
-  await until(() => $("newSchedule"), "schedules")
-  assert.match($("scheduleList").textContent, new RegExp(en.scheduleEmpty))
+  await until(() => $("settingsHome"), "settings")
 })
 
 test("every sidebar page and panel opens without a script error", async t => {
-  const { $, errors, window } = await workspace(t, { legacy: true })
+  const { $, errors, window } = await workspace(t)
   window.addEventListener("error", event => errors.push(event.error))
-  for (const id of ["schedules", "systemContext", "plans", "vibeActivity", "vcs", "walk", "waitlist", "settings", "aiKeys", "workers", "health", "security", "openRemote", "helpOpen"]) {
+  for (const id of ["settings", "helpOpen"]) {
     $(id).click()
     await wait(60)
     assert.deepEqual(errors, [], id)
@@ -412,7 +384,6 @@ test("every Bots page has the same top bar and app switcher, signed in or out", 
       assert.equal(button.querySelectorAll("circle").length, 9, name)
       assert.ok(header.contains(button), name)
       assert.equal(shown(button), true, name)
-      assert.equal($("appSwitch").closest("[data-hidden-feature]"), null, name)
       assert.deepEqual(Array.from(header.children, x => x.className.replace("icon-btn ", "")), ["blasto-topbar-menu", "blasto-app-switcher",
         "blasto-topbar-brand", "blasto-topbar-title", "blasto-topbar-spacer", "blasto-topbar-actions", "blasto-topbar-account"], name)
       assert.equal(header.querySelector(".blasto-topbar-name").textContent, "Blasto Bots", name)
@@ -496,10 +467,6 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
     return copy.textContent
   }
   const jargon = /claude|opus|token|%|HTTP|JSON|Traceback/i
-  await until(() => /91,808/.test($("contextUsage").textContent), "context usage")
-  assert.equal($("contextMeter").open, false)
-  assert.equal($("contextLabel").textContent, en.details)
-  assert.doesNotMatch(visible($("contextMeter")), jargon)
 
   const note = text => ({ id: text, sender: "System", sender_type: "system", text, created_at: now })
   const draw = m => {
@@ -508,7 +475,7 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
     return box
   }
   const reply = draw({ id: "b1", sender: "Ada", sender_type: "bot", text: "Done", created_at: now, meta, schedule_name: "Morning brief" })
-  assert.match(reply.querySelector("details.tech").textContent, /claude-opus-5-6/)
+  assert.equal(reply.querySelector("details.tech"), null)
   assert.doesNotMatch(visible(reply), jargon)
   assert.match(visible(reply), /Morning brief/)
   for (const [raw, plain] of [
@@ -593,7 +560,7 @@ async function replying(t, name = "Ada") {
     }
   } })
   await createBot(page, name)
-  await until(() => !page.$("sendOther").hidden, "send choices")
+  await until(() => page.$("send").dataset.label === en.queue, "queue button")
   const send = async button => {
     const before = page.calls.length
     page.$("draft").value = "Next step"
@@ -603,34 +570,20 @@ async function replying(t, name = "Ada") {
   return { page, chat, send }
 }
 
-test("while a bot replies, the main button follows the preference and the other is one click away", async t => {
-  const { page: { $, window, errors, calls }, chat, send } = await replying(t)
+test("while a bot replies, a new message always waits in the queue", async t => {
+  const { page: { $, errors }, chat, send } = await replying(t)
   assert.equal($("send").disabled, false)
-  assert.deepEqual([$("send").dataset.label, $("send").ariaLabel, $("sendOther").textContent], [en.queue, en.queue, en.steer])
+  assert.deepEqual([$("send").dataset.label, $("send").ariaLabel], [en.queue, en.queue])
   assert.equal((await send($("send"))).body.send_mode, "queue")
   await until(() => !$("send").disabled && $("draft").value === "" && !$("send").dataset.state, "first send", 500)
-  assert.equal((await send($("sendOther"))).body.send_mode, "steer")
   assert.equal($("log").textContent.includes("Write a plan"), true, "The history stays")
-  assert.equal($("composer").querySelector("button:not([type])"), $("send"), "Enter anywhere in the composer uses the main button")
-
-  $("account").click()
-  $("settings").click()
-  const mode = $("prefSendMode")
-  assert.equal(mode.value, "queue")
-  mode.value = "steer"
-  mode.dispatchEvent(new window.Event("change"))
-  await until(() => calls.some(c => c.path === "/api/settings" && c.method === "PUT"), "save")
-  assert.deepEqual(calls.find(c => c.path === "/api/settings" && c.method === "PUT").body, { chat_send_mode: "steer" })
-  await until(() => $("send").dataset.label === en.steer && $("sendOther").textContent === en.queue, "swapped buttons", 500)
-
   chat.thinking = false
-  await until(() => $("sendOther").hidden, "one send button", 500)
-  assert.equal($("send").dataset.label, undefined)
+  await until(() => $("send").dataset.label === undefined, "one send button", 500)
   assert.equal($("send").ariaLabel, en.send)
   assert.deepEqual(errors, [])
 })
 
-test("queued messages show in order and can be steered or removed", async t => {
+test("queued messages show in order and can be removed", async t => {
   const { page: { $, calls, errors }, chat } = await replying(t)
   assert.equal($("queued").hidden, true)
   const at = new Date().toISOString()
@@ -642,10 +595,8 @@ test("queued messages show in order and can be steered or removed", async t => {
   $("queued").querySelector("[data-unqueue=q0]").click()
   await until(() => rows().length === 2, "removed", 500)
   assert.deepEqual(rows()[0], [en.nextUp, "two"])
-  $("queued").querySelector("[data-steer=q2]").click()
-  await until(() => rows().length === 1, "steered", 500)
   const changes = calls.filter(c => c.path.includes("/queue/")).map(c => [c.method, c.path.split("/").at(-1), c.body])
-  assert.deepEqual(changes, [["DELETE", "q0", undefined], ["POST", "q2", { send_mode: "steer" }]])
+  assert.deepEqual(changes, [["DELETE", "q0", undefined]])
   assert.match($("log").textContent, /Write a plan/)
   assert.deepEqual(errors, [])
 })
@@ -669,14 +620,13 @@ test("a reply thread offers the same choices and queue", async t => {
   chat.queued = [{ id: "q1", text: "later", created_at: new Date().toISOString() }]
   window.openThread("u1")
   const form = await until(() => $("panel").querySelector("form"), "thread")
-  const [send, other] = form.lastChild.children
-  await until(() => !other.hidden, "thread choices", 500)
-  assert.deepEqual([send.textContent, other.textContent], [en.queue, en.steer])
+  const send = form.lastChild.querySelector("button")
+  await until(() => send.textContent === en.queue || send.dataset.label === en.queue, "thread queue", 500)
   assert.match(form.querySelector(".queued").textContent, /later/)
   form.querySelector("textarea").value = "Now"
-  other.click()
+  send.click()
   const { body } = await until(() => calls.find(c => c.method === "POST" && c.body?.parent_id === "u1"), "reply")
-  assert.deepEqual([body.text, body.send_mode], ["Now", "steer"])
+  assert.deepEqual([body.text, body.send_mode], ["Now", "queue"])
   assert.deepEqual(errors, [])
 })
 

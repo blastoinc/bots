@@ -1,0 +1,41 @@
+// Chat job shape, Core job answers and plain-language notes for failed turns.
+import { Facts, flag, quoted, record, text } from "./facts.blasto";
+import { mentions } from "./text.blasto";
+
+// Core accepts code, research or plan. Research writes report.md, so chat uses code.
+export function chatJob(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return record([
+        "kind", quoted("code"),
+        "work_type", quoted(flag(input, "voice") ? "voice" : "chat"),
+        "bot_id", quoted(text(input, "bot_id"))
+    ]);
+}
+
+export function jobAnswer(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const status = text(input, "status");
+    if (["waiting", "queued", "running"].includes(status)) return "wait";
+    if (status === "completed" || status === "review") return flag(input, "has_report") ? "report" : "noreport";
+    if (status === "needs_human" && flag(input, "has_question")) return "question";
+    const detail = (status + " " + text(input, "detail")).toLowerCase();
+    if (mentions(detail, ["oauth", "not logged in", "not signed in", "login required", "please log in",
+        "please sign in", "unauthorized", "unauthenticated", "invalid_grant"])) return "auth";
+    return "failed";
+}
+
+// Saved system notes. Safety copy stays as written. Technical dumps become a short note.
+export function chatNote(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const value = input[0] ?? "";
+    const lower = value.toLowerCase();
+    if (lower.includes("safety reasons") || lower.includes("motivos de seguridad")
+        || lower.includes("safety check") || lower.includes("comprobación de seguridad")) return "keep";
+    if (mentions(lower, ["oauth", "not logged in", "not signed in", "login required", "please log in",
+        "please sign in", "unauthorized", "unauthenticated"])) return "auth";
+    if (value.startsWith("{") || value.startsWith("[") || value.startsWith("<")
+        || lower.includes("exit code") || lower.includes("is not valid json")
+        || lower.startsWith("blasto core blocked") || lower.startsWith("blasto core failed")
+        || lower.startsWith("blasto core error") || lower.startsWith("blasto runtime failed")) return "failed";
+    return "keep";
+}

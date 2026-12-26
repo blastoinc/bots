@@ -92,12 +92,28 @@ for (const [name, fail] of Object.entries({
   assert.equal(prompts.length, 1, "The job is never sent again")
 })
 
+test("saved Core job dumps are rewritten when the thread is read", async t => {
+  const { api, map } = setup(t)
+  const dump = "Blasto Core blocked exit code 1: {\"stderr\":\"Not logged in\"}"
+  map.set("msg/chief/0000000000000001", { id: "legacy", thread: "chief", sender: "System", sender_type: "system", text: dump, created_at: new Date().toISOString() })
+  assert.equal((await api(chief)).messages.at(-1).text, en.noteAuth)
+  assert.equal((await api(chief, "GET", undefined, 200, "es")).messages.at(-1).text, es.noteAuth)
+  map.set("msg/chief/0000000000000001", { id: "legacy", thread: "chief", sender: "System", sender_type: "system",
+    text: "Blasto Core blocked exit code 1: worker failed", created_at: new Date().toISOString() })
+  assert.equal((await api(chief)).messages.at(-1).text, en.noteWorker)
+  map.set("msg/chief/0000000000000001", { id: "legacy", thread: "chief", sender: "System", sender_type: "system",
+    text: en.trust_safety_blocked, created_at: new Date().toISOString() })
+  assert.equal((await api(chief)).messages.at(-1).text, en.trust_safety_blocked)
+})
+
 test("a refusal and a failed job still end the turn at once", async t => {
   const { api, core, pass, texts, start } = setup(t)
   for (const [answer, text] of [[http(401), en.badToken], [http(403), en.badToken],
     [http(403, { code: "safety_blocked" }), en.trust_safety_blocked],
     [http(503, { code: "safety_attestation_required" }), en.trust_safety_attestation_required],
-    [job("failed", { error: "crashed" }), "Blasto Core failed crashed"]]) {
+    [job("failed", { error: "crashed" }), en.noteWorker],
+    [job("blocked", { error: "exit code 1: {\"stderr\":\"Not logged in\"}" }), en.noteAuth],
+    [job("blocked", { error: "exit code 1: worker failed" }), en.noteWorker]]) {
     await start()
     core.job = answer
     await pass(2000)

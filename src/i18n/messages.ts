@@ -1,3 +1,4 @@
+import { decide } from "../blasto-runtime.ts"
 import en from "./locales/en.json" with { type: "json" }
 import es from "./locales/es.json" with { type: "json" }
 import type { Language } from "./languages.ts"
@@ -37,5 +38,8 @@ export function localize(text: string, lang: Language) {
     if (text.startsWith(prefix) && text.endsWith(suffix))
       return translator(lang)(id, { [name]: text.slice(prefix.length, text.length - suffix.length) })
   }
+  const note = decide("chat-note", [text])
+  if (note === "auth") return catalogs[lang].noteAuth
+  if (note === "failed") return catalogs[lang].noteWorker
   return text
 }

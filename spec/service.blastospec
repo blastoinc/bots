@@ -124,6 +124,16 @@
       "severity": "must"
     },
     {
+      "id": "core-job-model",
+      "rule": "Every Core request of a chat turn names the resolved provider and model in X-Blasto-Provider and X-Blasto-Model: the dry run, leases, approvals, POST /api/tasks/submit, GET /api/jobs/{id} and redaction. Follow-ups, handoffs, voice turns and approved retries do the same. The submit headers come from the provider and model of the job body, so they never disagree. Never send auto or default. blasto/turns.blasto resolves them. A turn without a provider or model uses the connected Claude provider, else the only provider that can run it. Otherwise it names none, so Core chooses. A concrete voice_model also leaves the provider to Core. A stated model adds its provider when exactly one online provider serves it. The configured default model is added only when smart routing is off. A job read starts with the names of the submitted job and then uses resolved, or result_provider and result_model, from Core. A job that named nothing stays unnamed. Schedule requests name only what the saved task states, because Core picks a provider for each run. Polling a scheduled job for delivery names no provider or model, because the schedule may have been edited since that run and the run does not record its own route, so Core Safety screens that read in full. Never forward these headers from a caller. Without names Core Safety screens in full.",
+      "severity": "must"
+    },
+    {
+      "id": "refused-turn-history",
+      "rule": "A turn is a user message and everything until the next user message. When Core Safety refuses any request of a turn with safety_blocked, keep its messages in the chat and mark the system notice with safety_blocked true. Leave the whole turn, including the notice, out of every later prompt, dry run and context_usage. This covers summaries, attachments, a refused parent of a reply thread and copies in linked Vibe entries. Forget System Context entries that were learned only from the refused message. Scheduled results stay. Other bots in the same turn still receive the current message. Notices saved before the field existed are recognized by their stored text. Other errors, including safety_attestation_required, never remove a message.",
+      "severity": "must"
+    },
+    {
       "id": "database-setup-choice",
       "rule": "Setup offers hyperdrive (MySQL, binding HYPERDRIVE) and d1 (binding DB) as the standard database choices and recommends hyperdrive because it is more reliable. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node connects to MySQL with STORAGE_BACKEND=mysql and DATABASE_URL. Saved provider metadata never switches the database on upgrade. One installation owns a database at a time, and every write checks that ownership. An empty pinned installation restores before serving and otherwise returns HTTP 503 with code DATABASE_UNAVAILABLE. Never log connection strings or driver messages.",
       "severity": "must"
@@ -1213,7 +1223,7 @@
         },
         {
           "method": "GET", "path": "/api/threads/{id}/messages", "auth": "bearer_or_session",
-          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments. interrupted true marks a reply the user stopped, with the text written so far. steered true marks the message that stopped it."}, "thinking": {"type": "boolean", "description": "True while a reply is expected, also after poll_timeout_s while Core still has the job."}, "queued": {"type": "array", "required": false, "description": "Messages waiting for the current reply, oldest first, each with id, text, created_at and optional attachments. Omitted when empty."}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
+          "response_fields": {"messages": {"type": "array", "description": "Messages may include attachments. safety_blocked is true on the system notice of a turn that Core Safety refused. interrupted true marks a reply the user stopped, with the text written so far. steered true marks the message that stopped it."}, "thinking": {"type": "boolean", "description": "True while a reply is expected, also after poll_timeout_s while Core still has the job."}, "queued": {"type": "array", "required": false, "description": "Messages waiting for the current reply, oldest first, each with id, text, created_at and optional attachments. Omitted when empty."}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
           "notes": "Flat JSON. Optional parent_id query. context_usage is the usage of the last turn and is omitted before the first one."
         },
         {
@@ -1222,7 +1232,7 @@
             "text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."},
             "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."},
             "parent_id": {"type": "string", "required": false},
-            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing."},
+            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing, then connected Claude or the only provider."},
             "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."},
             "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."},
             "speed_mode": {"type": "string", "required": false, "description": "Override the bot's mode for this turn with standard, fast or speed."},
@@ -2984,270 +2994,3 @@
         {
           "method": "POST",
           "path": "/api/tasks/submit",
-          "required_request_fields": [
-            "prompt",
-            "title",
-            "kind",
-            "provider"
-          ],
-          "required_response_fields": [
-            "task_ids"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/api/jobs/{id}",
-          "required_response_fields": [
-            "task_id",
-            "status"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/api/github/repos"
-        }
-      ],
-      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them. When a user steers, call POST /api/jobs/{id}/stop once for the stopped job. If that fails or is unsupported, ignore the job and its result. Read optional message events from GET /api/jobs/{id} to keep the text written so far. Without them, post a short note that the reply was stopped. When a status check fails or takes too long, follow the job-status-checks invariant."
-    },
-    {
-      "service": "core",
-      "interface": "core.voice.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "voice_presets",
-        "voice_overrides"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/voice-models"
-        }
-      ],
-      "fallback_behavior": "Use the client's built-in voice list and show which voice is in use."
-    },
-    {
-      "service": "core",
-      "interface": "core.workers.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "worker_telemetry",
-        "live_browser"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/nodes/{id}/telemetry"
-        },
-        {
-          "method": "GET",
-          "path": "/api/browser/session"
-        },
-        {
-          "method": "POST",
-          "path": "/api/browser/session"
-        }
-      ],
-      "fallback_behavior": "Show telemetry and the live browser as unavailable; never imply a takeover or hand back succeeded."
-    },
-    {
-      "service": "core",
-      "interface": "core.context.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "system_learned_context",
-        "bidirectional_sync",
-        "context_pin",
-        "context_forget"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/context/system"
-        },
-        {
-          "method": "POST",
-          "path": "/api/context/system/sync"
-        },
-        {
-          "method": "POST",
-          "path": "/api/context/system/{id}/pin"
-        },
-        {
-          "method": "DELETE",
-          "path": "/api/context/system/{id}"
-        }
-      ],
-      "fallback_behavior": "Show context as unsynced and retry pin and forget later; never report them as applied."
-    },
-    {
-      "service": "vibe",
-      "interface": "vibe.workspace.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "health",
-        "chat",
-        "code"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/health",
-          "required_response_fields": [
-            "ok"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/api/chat",
-          "required_request_fields": [
-            "projectId",
-            "flow",
-            "model",
-            "message"
-          ],
-          "required_response_fields": [
-            "reply",
-            "model",
-            "family",
-            "speed"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/api/code",
-          "required_request_fields": [
-            "projectId",
-            "flow",
-            "model",
-            "message"
-          ],
-          "required_response_fields": [
-            "reply",
-            "model",
-            "family",
-            "speed"
-          ]
-        }
-      ],
-      "fallback_behavior": "Report that Blasto Vibe is unavailable and keep the user's draft."
-    },
-    {
-      "service": "vibe",
-      "interface": "vibe.vcs.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "vcs_github",
-        "vcs_bitbucket",
-        "vcs_origin",
-        "pipelines",
-        "pulls"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines",
-          "required_response_fields": [
-            "pipelines"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls",
-          "required_response_fields": [
-            "pulls"
-          ]
-        }
-      ],
-      "fallback_behavior": "Show source control as unavailable, not as an empty list, and disable rerun, comment and merge."
-    },
-    {
-      "service": "core",
-      "interface": "core.tenants.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "per_user_tenant_isolation",
-        "opt_in_system_wide_bot_scope",
-        "shared_human_bot_spaces"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/tenants/me"
-        },
-        {
-          "method": "GET",
-          "path": "/api/spaces"
-        },
-        {
-          "method": "POST",
-          "path": "/api/spaces"
-        }
-      ],
-      "fallback_behavior": "Deny access that cannot be verified and keep bots tenant-scoped; never widen scope or report a space change as saved."
-    },
-    {
-      "service": "core",
-      "interface": "core.email.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "cloudflare_send_email",
-        "email_preferences"
-      ],
-      "required_endpoints": [
-        {
-          "method": "POST",
-          "path": "/api/email/send"
-        },
-        {
-          "method": "GET",
-          "path": "/api/email/preferences"
-        },
-        {
-          "method": "PUT",
-          "path": "/api/email/preferences"
-        }
-      ],
-      "fallback_behavior": "Show email as unavailable; never report a message as sent or a preference as saved."
-    },
-    {
-      "service": "core",
-      "interface": "core.onboarding.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "guided_setup_wizard",
-        "architecture_walkthrough"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/onboarding/status"
-        }
-      ],
-      "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable. If Core walkthrough progress is missing or fails, skip the client acknowledgment and keep startup and login working."
-    },
-    {
-      "service": "vibe",
-      "interface": "vibe.collaboration.v1",
-      "api_version": "v1",
-      "required_capabilities": [
-        "bot_activity_updates",
-        "bot_item_marking"
-      ],
-      "required_endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/projects/{id}/activity"
-        },
-        {
-          "method": "POST",
-          "path": "/api/projects/{id}/activity"
-        },
-        {
-          "method": "POST",
-          "path": "/api/projects/{id}/marks"
-        }
-      ],
-      "fallback_behavior": "Report that Blasto Vibe is unavailable; never report an activity update or mark as posted."
-    }
-  ]
-}

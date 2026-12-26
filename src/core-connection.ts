@@ -1,6 +1,6 @@
 import { en, translator } from "./i18n/messages.ts"
 import type { SpeedMode } from "./models.ts"
-import { recall } from "./blasto-runtime.ts"
+import { decide, recall } from "./blasto-runtime.ts"
 
 export const defaults = {
   vibe_url: "",
@@ -122,14 +122,17 @@ export async function acknowledgeWalkthrough(s: Settings) {
 }
 
 export function answer(job: Result) {
-  if (job.status === "waiting" || job.status === "running") return null
-  if (job.status === "completed" || job.status === "review") {
-    if (job.report?.trim()) return job.report
-    throw Error(en.noReport)
-  }
-  throw Error(
-    ["Blasto Core", job.status || en.invalidJob, (typeof job.human_question === "string" ? job.human_question : job.human_question?.question) || job.error]
-      .filter(Boolean)
-      .join(" "),
-  )
+  const question = typeof job.human_question === "string" ? job.human_question : job.human_question?.question
+  const detail = [question, job.error].filter(Boolean).join(" ")
+  const next = decide("job-answer", {
+    status: job.status ?? "",
+    detail,
+    has_report: !!job.report?.trim(),
+    has_question: !!question,
+  })
+  if (next === "wait") return null
+  if (next === "report") return job.report!
+  if (next === "noreport") throw Error(en.noReport)
+  if (next === "question") throw Error(question)
+  throw Error(next === "auth" ? en.noteAuth : en.noteWorker)
 }

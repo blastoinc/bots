@@ -6,6 +6,7 @@ const { App, API_VERSION } = await import("../src/app.ts")
 const { parseDirectives, recipients, payload } = await import("../src/team.ts")
 const { starters } = await import("../src/seed.ts")
 const { answer } = await import("../src/core-connection.ts")
+const { en } = await import("../src/i18n/messages.ts")
 
 function setup(env = {}) {
   const map = new Map()
@@ -259,7 +260,9 @@ test("research payload includes identity, files, history, teammates and routing"
   bot.routing = { difficulty: "high", model: "M1", provider: "p" }
   bot.files.push({ name: "context.md", content: "detail" })
   const body = payload(bot, bots, [{ text: "hello" }])
-  assert.equal(body.kind, "research")
+  assert.equal(body.kind, "code")
+  assert.equal(body.work_type, "chat")
+  assert.equal(body.bot_id, bot.id)
   assert.deepEqual([body.difficulty, body.provider, body.model], ["high", "p", "M1"])
   for (const part of [
     bot.name,
@@ -338,6 +341,8 @@ test("Blasto Core errors become system messages", async (t) => {
   assert.match(messages[1].text, /503/)
   assert.throws(() => answer({ status: "needs_human", human_question: { question: "Clarify?" } }), /Clarify/)
   assert.throws(() => answer({ status: "completed", events: ["no report"] }), /no report/)
+  assert.throws(() => answer({ status: "blocked", error: "Not logged in · OAuth token expired" }), new RegExp(en.noteAuth.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+  assert.throws(() => answer({ status: "blocked", error: "exit code 1: {\"error\":\"boom\"}" }), new RegExp(en.noteWorker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
 })
 test("a poll deadline keeps the job and says that it is still in line", async (t) => {
   let now = 5000, job = { status: "waiting" }
@@ -1056,7 +1061,7 @@ test("public waitlist validates before proxying both CORS routes", async () => {
 const routed = (routing, options) => {
   const [bot] = starters().bots
   bot.routing = routing
-  const { kind, title, prompt, ...rest } = JSON.parse(JSON.stringify(payload(bot, [bot], [], options)))
+  const { kind, title, prompt, work_type, bot_id, ...rest } = JSON.parse(JSON.stringify(payload(bot, [bot], [], options)))
   assert.doesNotMatch(prompt, /Routing hints/)
   return rest
 }
@@ -1241,7 +1246,7 @@ test("messages and bots accept provider and smart_routing while older requests s
     await step()
     wait(2500)
     await step()
-    const { kind, title, prompt, ...rest } = tasks().at(-1).body
+    const { kind, title, prompt, work_type, bot_id, ...rest } = tasks().at(-1).body
     return rest
   }
   const auto = { difficulty: "auto" }

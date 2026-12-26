@@ -481,8 +481,10 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
   assert.doesNotMatch(visible(reply), jargon)
   assert.match(visible(reply), /Morning brief/)
   for (const [raw, plain] of [
-    ["Blasto Core returned HTTP 502", en.noteFailed], ["Blasto Core failed Traceback: KeyError", en.noteFailed],
-    ["Unexpected token '<', \"<html>\" is not valid JSON", en.noteFailed], [es.http.replace("{{status}}", "500"), en.noteFailed],
+    ["Blasto Core returned HTTP 502", en.noteFailed], ["Blasto Core failed Traceback: KeyError", en.noteWorker],
+    ["Blasto Core blocked exit code 1: {\"error\":\"Not logged in\"}", en.noteAuth],
+    ["Blasto Core blocked exit code 1: worker failed", en.noteWorker],
+    ["Unexpected token '<', \"<html>\" is not valid JSON", en.noteWorker], [es.http.replace("{{status}}", "500"), en.noteFailed],
     [en.timedOut, en.noteSlow], ["The operation was aborted due to timeout", en.noteSlow], [en.noReport, en.noteNoReply],
     [en.offline, en.noteOffline], [en.badToken, en.noteAccess], ["Maximum hop limit reached (4).", en.noteHandoffs],
     ["Vibe sync failed. Retry with event ID 12", en.noteVibe],
@@ -634,7 +636,7 @@ test("a reply thread offers the same choices and queue", async t => {
 
 test("chat status copy is plain in both languages", () => {
   const keys = Object.keys(en).filter(key => /^note[A-Z]/.test(key))
-  assert.equal(keys.length, 7)
+  assert.equal(keys.length, 9)
   for (const catalog of [en, es])
     for (const key of [...keys, "thinking", "readingFiles", "askingBot", "stillWorking", "checkingConnection", "connectionRetry", "details",
       "steer", "steering", "queue", "queued", "nextUp", "stopped", "replyStopped", "sendModeHelp"])

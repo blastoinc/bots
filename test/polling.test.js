@@ -97,7 +97,9 @@ test("a refusal and a failed job still end the turn at once", async t => {
   for (const [answer, text] of [[http(401), en.badToken], [http(403), en.badToken],
     [http(403, { code: "safety_blocked" }), en.trust_safety_blocked],
     [http(503, { code: "safety_attestation_required" }), en.trust_safety_attestation_required],
-    [job("failed", { error: "crashed" }), "Blasto Core failed crashed"]]) {
+    [job("failed", { error: "crashed" }), en.noteWorker],
+    [job("blocked", { error: "exit code 1: {\"stderr\":\"Not logged in\"}" }), en.noteAuth],
+    [job("blocked", { error: "exit code 1: worker failed" }), en.noteWorker]]) {
     await start()
     core.job = answer
     await pass(2000)

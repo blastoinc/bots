@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import { register } from "node:module"
 
 register("../scripts/loader.mjs", import.meta.url)
-const { catalogs, translator } = await import("../src/i18n/messages.ts")
+const { catalogs, translator, localize } = await import("../src/i18n/messages.ts")
 const { normalizeLanguage, languageFromAcceptLanguage } = await import("../src/i18n/languages.ts")
 const { localeFor, atTimeWord } = await import("../src/i18n/locale-format.ts")
 const { formatDate, formatTime, formatDateTime, formatRelativeTime } = await import("../src/i18n/datetime.ts")
@@ -186,4 +186,14 @@ test("saved setup prompts and labels switch language without changing reply valu
   assert.equal(next.step, "provider")
   assert.equal(view(next, "es").messages.at(-1).text, catalogs.es.askProvider)
   assert.equal(view(next, "en").messages.at(-1).text, catalogs.en.askProvider)
+})
+
+test("legacy Core job dumps become short notes in both languages", () => {
+  const dump = "Blasto Core blocked exit code 1: {\"stderr\":\"worker failed\"}"
+  assert.equal(localize(dump, "en"), catalogs.en.noteWorker)
+  assert.equal(localize(dump, "es"), catalogs.es.noteWorker)
+  assert.equal(localize("Blasto Core blocked Not logged in. OAuth token expired.", "en"), catalogs.en.noteAuth)
+  assert.equal(localize("Blasto Core blocked Not logged in. OAuth token expired.", "es"), catalogs.es.noteAuth)
+  assert.equal(localize(catalogs.en.trust_safety_blocked, "en"), catalogs.en.trust_safety_blocked)
+  assert.equal(localize(catalogs.en.trust_safety_blocked, "es"), catalogs.es.trust_safety_blocked)
 })

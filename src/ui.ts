@@ -871,7 +871,9 @@ function drawQueue(host,items=[],path,parent,refresh){
   host.querySelectorAll('[data-unqueue]').forEach(b=>onAction(b,'delete',()=>change(b.dataset.unqueue,'DELETE'),{pendingLabel:'…',successLabel:'✓',toast:false}))
 }
 const plainNotes={offline:'noteOffline',badToken:'noteAccess',timedOut:'noteSlow',noReport:'noteNoReply',maxHops:'noteHandoffs',noTask:'noteFailed',http:'noteFailed'}
-const rawError=/^(Blasto Core (failed|error|cancelled|canceled|expired|timeout|timed_out|needs_human|Invalid job)\b|Blasto runtime failed|[{[<]|\w*Error:)|is not valid JSON|^(fetch failed|Failed to fetch|Load failed|NetworkError|Network connection lost)/
+const rawError=/^(Blasto Core (failed|error|blocked|cancelled|canceled|expired|timeout|timed_out|needs_human|Invalid job)\b|Blasto runtime failed|[{[<]|\w*Error:)|is not valid JSON|exit code|^(fetch failed|Failed to fetch|Load failed|NetworkError|Network connection lost)/i
+const authError=/oauth|not logged in|not signed in|login required|please log in|please sign in|unauthorized|unauthenticated/i
+const safetyNote=/safety reasons|motivos de seguridad|safety check|comprobaci[oó]n de seguridad/i
 // Rewords known technical notes. Any other text stays as sent, including safety and crisis messages.
 function plainNote(text){
   for(const [key,plain] of Object.entries(plainNotes))for(const catalog of Object.values(catalogs)){
@@ -880,7 +882,9 @@ function plainNote(text){
   }
   if(text.startsWith('Vibe sync failed.'))return t('noteVibe')
   if(/aborted due to timeout/.test(text))return t('noteSlow')
-  return rawError.test(text)?t('noteFailed'):text
+  if(safetyNote.test(text))return text
+  if(authError.test(text))return t('noteAuth')
+  return rawError.test(text)?t('noteWorker'):text
 }
 function bubble(m,replies=true){
   const stamp=''

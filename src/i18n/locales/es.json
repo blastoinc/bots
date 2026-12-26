@@ -326,6 +326,7 @@
   "skip": "Omitir",
   "custom": "Personalizado",
   "finish": "Finalizar",
+  "addProvider": "Añadir proveedor",
   "askModel": "¿Qué modelo debo sincronizar?",
   "modelKey": "Configure {{key}} en el servidor de Blasto Core antes de ejecutar tareas. No comparta la clave en el chat. ¿Qué modelo debo sincronizar?",
   "modelKeyChoice": "Configure {{key}} en Blasto Core o abra Claves de proveedores de IA para administrar su clave. No comparta claves en el chat. ¿Qué modelo debo sincronizar?",

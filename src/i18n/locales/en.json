@@ -326,6 +326,7 @@
   "skip": "Skip",
   "custom": "Custom",
   "finish": "Finish",
+  "addProvider": "Add provider",
   "askModel": "Which model should I sync?",
   "modelKey": "Set {{key}} on the Blasto Core machine before running tasks. Keep the key out of chat. Which model should I sync?",
   "modelKeyChoice": "Set {{key}} on Blasto Core or open AI provider keys to manage your key. Keep keys out of chat. Which model should I sync?",

@@ -186,4 +186,7 @@ test("saved setup prompts and labels switch language without changing reply valu
   assert.equal(next.step, "provider")
   assert.equal(view(next, "es").messages.at(-1).text, catalogs.es.askProvider)
   assert.equal(view(next, "en").messages.at(-1).text, catalogs.en.askProvider)
+  const team = view({ ...setup, step: "team" }, "es")
+  assert.deepEqual(team.replies, ["Finish", "Add provider"])
+  assert.deepEqual(team.replyLabels, ["Finalizar", "Añadir proveedor"])
 })

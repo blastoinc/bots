@@ -1,0 +1,24 @@
+// Retired feature records that a clean-slate install must drop.
+import { yesNo } from "./text.blasto";
+
+export function namedKey(key: string, name: string): boolean {
+    return key === name || key.endsWith("/" + name);
+}
+
+export function underPrefix(key: string, prefix: string): boolean {
+    return key.startsWith(prefix) || key.includes("/" + prefix);
+}
+
+export function retiredKey(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const key = input[0] ?? "";
+    return yesNo(namedKey(key, "system_context") || namedKey(key, "storage/config") || namedKey(key, "chat_send_mode")
+        || namedKey(key, "connector") || underPrefix(key, "worksheet/") || underPrefix(key, "remote/")
+        || underPrefix(key, "remote-alias/") || underPrefix(key, "login/") || underPrefix(key, "frame/"));
+}
+
+export function stripRouting(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const key = input[0] ?? "";
+    return yesNo(namedKey(key, "team") && (input[1] ?? "") === "yes");
+}

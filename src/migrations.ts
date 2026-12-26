@@ -247,7 +247,7 @@ export class MigrationEngine {
           if (dry) throw preview
           if (pending.length) this.event("migrated", "Applied migrations", snapshot, { count: pending.length })
           if (this.safeMode) this.kv.delete("recovery/safe")
-          cleanupRemoved(this.kv)
+          cleanupRemoved(this.kv, true)
         })
       } catch (e) {
         if (e !== preview) throw e

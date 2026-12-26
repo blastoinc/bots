@@ -1,4 +1,5 @@
 import { recall } from "./blasto-runtime.ts"
+import { cleanupRemoved } from "./cleanup.ts"
 import { d1, mysql, type Driver, type Statement } from "./drivers.ts"
 import { en, type Key } from "./i18n/messages.ts"
 
@@ -279,7 +280,11 @@ export class Database {
         part = Number(row.part)
         text += row.v
       }
-      if (rows.length < 20) return save()
+      if (rows.length < 20) {
+        save()
+        cleanupRemoved(this.local, true)
+        return
+      }
     }
   }
 

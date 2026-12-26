@@ -1152,13 +1152,13 @@ class Workspace {
   }
 
   async fetch(req: Request) {
-    cleanupRemoved(this.db)
     if (this.database) {
       try {
         await this.database.autoChoose()
       }
       catch { /* Keep built-in storage until the installer binding is ready. */ }
     }
+    cleanupRemoved(this.db)
     const lang = requestLanguage(req, this.db)
     const t = translator(lang)
     const url = new URL(req.url)

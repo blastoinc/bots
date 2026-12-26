@@ -80,7 +80,7 @@ export function gatePath(raw: string): string {
     return "other";
 }
 
-// Signed-in browsers load the app. Otherwise try Core once, unless this visit already signed out, failed or checked.
+// Signed-in browsers load the app. Otherwise try Core once, unless this browser signed out or a check just found no Core session.
 export function ssoHome(raw: string): string {
     const input: Facts = JSON.parse(raw);
     if (flag(input, "signed_in")) return "app";
@@ -96,6 +96,16 @@ export function ssoCallback(raw: string): string {
     if (error === "access_denied") return "denied";
     if (error.length > 0) return "failed";
     return flag(input, "has_code") ? "continue" : "missing";
+}
+
+// Seconds to wait before the next silent check. Only a finished check that found no Core session starts the wait.
+// "0" ends it and "keep" leaves it alone, so a started or failed check never blocks the next one.
+export function ssoCooldown(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const outcome = input[0] ?? "";
+    if (outcome === "checked") return "90";
+    if (outcome === "signed_in" || outcome === "signed_out") return "0";
+    return "keep";
 }
 
 // Read-only Core users may still ask for help, choose a theme and manage their own provider key.

@@ -1,4 +1,4 @@
-import { switcherHeader, switcherScript, switcherStyle } from "./app-switcher-ui.ts"
+import { switcherScript, topBar, topBarStyle } from "./app-switcher-ui.ts"
 import { schedulesScript } from "./schedules_ui.ts"
 import { aiKeysScript } from "./ai_keys_ui.ts"
 import { trustDialog, trustScript } from "./trust_ui.ts"
@@ -7,8 +7,8 @@ import { remoteDialogs, remoteScript } from "./remote_ui.ts"
 import { fields } from "./storage_config.ts"
 import { ATTACHMENT_POLICY } from "./attachments.ts"
 import { labels } from "./database.ts"
-import { actionScript, baseStyle, glyph, kitScript, LEGACY_UI_ENABLED, legacyAttribute, navScript, navSheet, pageBody, pageHead, themeScript } from "./shell_ui.ts"
-import { catalogs, translator } from "./i18n/messages.ts"
+import { actionScript, authSheet, baseStyle, glyph, kitScript, LEGACY_UI_ENABLED, legacyAttribute, navScript, navSheet, pageBody, pageHead, themeScript } from "./shell_ui.ts"
+import { catalogs, translator, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { INTL_LOCALES } from "./i18n/locale-format.ts"
 import { dateTimeOptions } from "./i18n/datetime.ts"
@@ -63,10 +63,7 @@ small{display:block}
 @media(max-width:639px){.repo-picker .row,.repo-create{width:100%}}
 
 /* Sidebar: a column on desktop, a drawer below 1024px */
-#navSheet{grid-area:1/1/3/2;position:relative;z-index:20;inset:auto;width:auto;max-height:none;min-width:0;display:flex;flex-direction:column;overflow:visible;padding:10px;background:var(--blasto-bg-sunken);border-right:1px solid var(--line);border-radius:0;box-shadow:none;animation:none}
-#navSheet .brand{display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:8px;padding-left:7px}
-.brand img{flex:none}
-.brand>span{flex:1;min-width:0;overflow:hidden;font:600 18px/1.2 var(--serif);letter-spacing:-.01em;white-space:nowrap}
+#navSheet{grid-area:2/1;position:relative;z-index:20;inset:auto;width:auto;max-height:none;min-width:0;display:flex;flex-direction:column;overflow:visible;padding:10px;background:var(--blasto-bg-sunken);border-right:1px solid var(--line);border-radius:0;box-shadow:none;animation:none}
 #sheetClose{display:none}
 #nav,#settingsNav{flex:1;min-height:0;display:flex;flex-direction:column}
 #settingsNav{overflow:auto}
@@ -106,13 +103,12 @@ small{display:block}
 .face{width:28px;height:28px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600}
 #accountMenu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:30;min-width:208px;padding:6px;background:var(--blasto-surface-raised);border:1px solid var(--line);border-radius:14px;box-shadow:var(--blasto-shadow-overlay)}
 
-/* Top bar: menu, bot name and new chat */
-.blasto-topbar{grid-area:1/2;position:static;gap:4px;padding-left:24px;padding-right:24px;border:0;-webkit-backdrop-filter:none;backdrop-filter:none}
-.blasto-topbar .topbar-title{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
+/* Top bar: the page title is the open bot, and opens the drawer on small screens */
+.blasto-topbar{grid-area:1/1/2/-1}
 #botSwitch{display:inline-flex;gap:4px;max-width:100%;min-height:44px;padding:0;border:0;background:none;font:inherit;color:inherit;opacity:1;cursor:default}
 #botSwitch .t{flex:0 1 auto}
 #botSwitch .i{width:16px;height:16px;color:var(--muted)}
-#menu,#newChatTop,#botSwitch .i{display:none}
+#newChatTop,#botSwitch .i{display:none}
 
 /* Conversation */
 main{grid-area:2/2;gap:0;min-width:0;min-height:0}
@@ -255,8 +251,9 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
 #settingsHome .sect .pad{padding:14px 18px}
 
 @media(min-width:1024px){
- :root[data-sidebar=collapsed] #navSheet :is(.brand>img,.brand>span,.side-search,.nav-group,.recent,.filters){display:none}
- :root[data-sidebar=collapsed] #navSheet .brand{padding:0}
+ :root[data-sidebar=collapsed] #navSheet :is(.side-search,.nav-group,.recent,.filters){display:none}
+ :root[data-sidebar=collapsed] #navSheet .brand{justify-content:center;padding:0}
+ .blasto-topbar #botSwitch{min-height:0}
  :root[data-sidebar=collapsed] #navSheet .t{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
  :root[data-sidebar=collapsed] :is(#nav .nav-item,#account){padding:0;justify-content:center}
 }
@@ -269,14 +266,16 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
  body{grid-template-columns:minmax(0,1fr)}
  /* Stay out of the first paint until the script has turned the sidebar into a drawer. */
  #navSheet:not([data-blasto-ready]){display:none}
- #navSheet{position:fixed;inset:0 auto 0 0;z-index:210;width:min(304px,84vw);padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));border:0;box-shadow:var(--blasto-shadow-overlay)}
+ #navSheet{position:fixed;inset:0 auto 0 0;z-index:210;width:min(304px,84vw);padding:max(8px,env(safe-area-inset-top)) 8px 0 max(8px,env(safe-area-inset-left));overflow-y:auto;border:0;box-shadow:var(--blasto-shadow-overlay)}
+ /* The app list and the chats scroll together. The account stays in reach. */
+ #navSheet>*,#nav{flex:none}
+ #navList{overflow:visible}
+ #accountBox{position:sticky;bottom:0;margin-top:auto;padding:8px 0 max(8px,env(safe-area-inset-bottom));background:var(--blasto-bg-sunken)}
  #sidebarToggle{display:none}
- #sheetClose,#menu,#newChatTop{display:inline-grid}
+ #sheetClose,#newChatTop{display:inline-grid}
  #botSwitch .i{display:block}
  #botSwitch{cursor:pointer}
- .blasto-topbar,main{grid-column:1}
- .blasto-topbar{padding:max(6px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 6px max(8px,env(safe-area-inset-left))}
- .blasto-topbar .topbar-title{text-align:center;font-size:16px}
+ main{grid-column:1}
  #panel,#browser{position:fixed;inset:0;z-index:120;width:auto;border:0;padding:max(18px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
 }
 @media(max-width:1023px) and (prefers-reduced-motion:no-preference){
@@ -303,18 +302,17 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
 /* 16px stops iOS Safari zooming on focus. */
 @media(max-width:1023px),(pointer:coarse){.pick select,#nav .side-search input{font-size:16px}}
 @media(pointer:coarse){button,.button,select,#nav .side-search input{min-height:44px}}
-${switcherStyle}
+${topBarStyle}
 </style></head>
 ${pageBody}
-${navSheet(t)}
-<header class="blasto-topbar">
-<button type="button" class="icon-btn" id="menu" aria-controls="navSheet" aria-label="${t("menu")}">${glyph("menu")}</button>
-<h1 class="topbar-title"><button type="button" id="botSwitch" aria-controls="navSheet"><span class="t" id="topTitle">Blasto Bots</span>${glyph("down")}</button></h1>
-<button type="button" class="icon-btn" id="newChatTop" aria-label="${t("newChat")}" title="${t("newChat")}">${glyph("compose")}</button>
+${topBar(lang, urls, hostname, {
+    title: `<h1 class="blasto-topbar-title"><button type="button" id="botSwitch" aria-controls="navSheet"><span class="t" id="topTitle">${t("chats")}</span>${glyph("down")}</button></h1>`,
+    actions: `<button type="button" class="icon-btn" id="newChatTop" aria-label="${t("newChat")}" title="${t("newChat")}">${glyph("compose")}</button>
 <button type="button" class="icon-btn" id="chatMenuBtn" hidden aria-haspopup="menu" aria-expanded="false" aria-label="${t("chatActions")}" title="${t("chatActions")}">${glyph("more")}</button>
-${switcherHeader(lang, urls, hostname)}
-<nav class="blasto-topbar-nav" data-hidden-feature="header"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button type="button" class="icon-btn" id="settingsGear" aria-label="${t("settings")}" title="${t("settings")}">${glyph("settings")}</button></div></nav>
-<button id="logout" data-hidden-feature="header">${t("logout")}</button></header>
+<nav class="blasto-topbar-nav" data-hidden-feature="header"><div id="headerActions" class="headerActions"><button id="helpOpen" aria-label="${t("helpOpen")}">? <span>${t("helpOpen")}</span></button>${switcher(lang)}<div data-blasto-theme-control></div><button type="button" class="icon-btn" id="settingsGear" aria-label="${t("settings")}" title="${t("settings")}">${glyph("settings")}</button></div></nav>`,
+    account: `<button type="button" id="logout" class="btn btn-ghost">${t("logout")}</button>`,
+  })}
+${navSheet(t)}
 <main>
 <section class="stack" id="chatPane">
 <div class="row" id="titleRow" data-hidden-feature="chat-tools"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
@@ -2606,22 +2604,27 @@ const authHead = `${pageHead}
 <style>
 ${baseStyle}
 body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;margin:0;font-size:16px}
-.blasto-topbar{position:static;border:0}
-.blasto-topbar-nav #language{border-color:transparent;background:none;color:var(--muted)}
+.blasto-topbar #language{border-color:transparent;background:none;color:var(--muted)}
 .auth-card{width:min(380px,calc(100% - 40px));margin:auto;padding:24px 0 max(72px,env(safe-area-inset-bottom));text-align:center}
 .auth-card>img{display:block;margin:0 auto 20px}
-h1{margin:0 0 28px;font:500 30px/1.2 var(--serif);letter-spacing:-.01em}
+.auth-card h1{margin:0 0 28px;font:500 30px/1.2 var(--serif);letter-spacing:-.01em}
 .auth-card label{display:block;margin:12px 0;color:var(--muted);font-size:14px;text-align:left}
 .auth-card input,.auth-card select{display:block;width:100%;margin-top:6px;border-radius:12px;font-size:16px}
 .auth-card form>button,.auth-card .primary{width:100%;min-height:44px;margin:12px 0}
 summary{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--muted);font-size:14px;cursor:pointer}
-a:not(.primary){display:inline-flex;align-items:center;min-height:44px}
-${switcherStyle}
+.auth-card a:not(.primary){display:inline-flex;align-items:center;min-height:44px}
+${topBarStyle}
 ${authErrorCss}
 </style></head>
 ${pageBody}`
-const authBar = (lang: Language, urls: Record<string, string> = {}, hostname = "") =>
-  `<header class="blasto-topbar">${switcherHeader(lang, urls, hostname)}<div class="blasto-topbar-nav">${switcher(lang)}<div data-blasto-theme-control data-hidden-feature="header"></div></div></header>`
+const authBar = (lang: Language, title: Key, urls: Record<string, string>, hostname: string) => topBar(lang, urls, hostname, {
+  title: `<div class="blasto-topbar-title">${translator(lang)(title)}</div>`,
+  actions: `${switcher(lang)}<div data-blasto-theme-control data-hidden-feature="header"></div>`,
+}) + authSheet(translator(lang))
+const authScript = (lang: Language) => `${switcherScript(lang)}
+BlastoUI.initTheme()
+BlastoUI.initNavSheet()
+matchMedia('(min-width: 1024px)').addEventListener('change',BlastoUI.closeNavSheet)`
 const authLogo = '<img src="/repo-icons/bots.svg" alt="Blasto Bots" width="44" height="44">'
 const authErrorBanner = (message = "") => {
   const text = message.trim()
@@ -2638,7 +2641,7 @@ export function loginPage(setup: boolean, github: boolean, lang: Language = "en"
   const widget = (action: string) => turnstileWidget(siteKey, action)
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
 ${authHead}
-${authBar(lang, urls, hostname)}
+${authBar(lang, setup ? "createOwner" : "login", urls, hostname)}
 <main class="auth-card">
 ${authLogo}
 <h1>${setup?t('createOwner'):t('login')}</h1>
@@ -2672,8 +2675,7 @@ ${widget("waitlist")}
 ${kitScript}
 ${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}
 <script>
-${switcherScript(lang)}
-BlastoUI.initTheme()
+${authScript(lang)}
 document.getElementById('language').onchange=e=>{
   document.cookie='bots_language='+e.target.value+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
   location.reload()
@@ -2741,7 +2743,7 @@ export function ssoPage(lang: Language, message = "", leave = "", urls: Record<s
   const t = translator(lang)
   return `<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
 ${authHead}
-${authBar(lang, urls, hostname)}
+${authBar(lang, "login", urls, hostname)}
 <main class="auth-card">
 ${authLogo}
 <h1>${t("login")}</h1>
@@ -2750,8 +2752,7 @@ ${authErrorBanner(message)}
 ${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}</main>
 ${kitScript}
 <script>
-${switcherScript(lang)}
-BlastoUI.initTheme()
+${authScript(lang)}
 const signIn=document.getElementById('signIn')
 signIn.classList.add('btn','btn-primary')
 // The browser leaves for Blasto Core, so the pending state lasts until the page closes.
@@ -2771,12 +2772,11 @@ export function billingLocked(lang: Language, renewUrl: string, urls: Record<str
   const t = translator(lang)
   return `<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
 ${authHead}
-${authBar(lang, urls, hostname)}
+${authBar(lang, "billingLocked", urls, hostname)}
 <main class="auth-card">${authLogo}<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
 <a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main>
 ${kitScript}
 <script>
-${switcherScript(lang)}
-BlastoUI.initTheme()
+${authScript(lang)}
 </script></body></html>`
 }

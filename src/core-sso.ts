@@ -1,5 +1,5 @@
 // Optional sign-in through Blasto Core. Active only when CORE_SSO_URL is set.
-import { BlastoRuntimeError, decide, rule } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, decide, recall, rule } from "./blasto-runtime.ts"
 import { cookie, digest, equal, noStore, random } from "./auth.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
@@ -51,7 +51,12 @@ const stateName = (origin: string) => secure(origin) ? "__Host-blasto-sso-state"
 const stateCookie = (origin: string, value = "") => cookie(stateName(origin), value, value ? 300 : 0, secure(origin))
 export const autoName = (origin: string) => secure(origin) ? "__Host-blasto-sso-auto" : "blasto_sso_auto"
 export const signedOutName = (origin: string) => secure(origin) ? "__Host-blasto-sso-out" : "blasto_sso_out"
-const autoCookie = (origin: string, value = "") => cookie(autoName(origin), value, value ? 300 : 0, secure(origin))
+/** Applies the Blasto rule for how long this browser waits before the next silent Core check. */
+export function noteSilentCheck(origin: string, response: Response, outcome: "checked" | "signed_in" | "signed_out") {
+  const wait = recall("sso-cooldown", [outcome])
+  if (wait !== "keep")
+    response.headers.append("Set-Cookie", cookie(autoName(origin), wait === "0" ? "" : "1", Number(wait), secure(origin)))
+}
 export const signedOutCookie = (origin: string, value = "") => cookie(signedOutName(origin), value, value ? lifetime : 0, secure(origin))
 function coreUrl(env: SsoConfig) {
   try {
@@ -194,16 +199,14 @@ export async function startLogin(request: Request, env: SsoConfig, silent = fals
       .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""),
   })
   if (silent) params.set("prompt", "none")
-  const response = new Response(null, { status: 302, headers: {
+  return new Response(null, { status: 302, headers: {
     ...noStore, Location: coreUrl(env) + "/authorize?" + params,
     "Set-Cookie": stateCookie(origin, [state, nonce, verifier, silent ? "none" : ""].join(".")),
   } })
-  if (silent) response.headers.append("Set-Cookie", autoCookie(origin, "1"))
-  return response
 }
 
 export function clearSsoVisit(origin: string, response: Response) {
-  response.headers.append("Set-Cookie", autoCookie(origin))
+  noteSilentCheck(origin, response, "signed_in")
   response.headers.append("Set-Cookie", signedOutCookie(origin))
   return response
 }
@@ -221,7 +224,7 @@ export async function handleCallback(request: Request, db: SyncKvStorage, env: S
     const next = decide("sso-callback", { silent, error: error ?? "", has_code: !!code })
     if (next === "checked") {
       response = new Response(null, { status: 302, headers: { ...noStore, Location: "/?sso=checked" } })
-      response.headers.append("Set-Cookie", autoCookie(origin, "1"))
+      noteSilentCheck(origin, response, next)
     } else {
       if (next === "denied") throw new SsoError("ssoDenied", 403)
       if (next === "failed") throw new SsoError("ssoFailed", 403)
@@ -237,7 +240,6 @@ export async function handleCallback(request: Request, db: SyncKvStorage, env: S
   } catch (error) {
     if (!(error instanceof SsoError)) throw error
     response = signInPage(request, db, env, error)
-    response.headers.append("Set-Cookie", autoCookie(origin, "1"))
   }
   response.headers.append("Set-Cookie", stateCookie(origin))
   return response

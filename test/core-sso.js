@@ -380,7 +380,7 @@ test("Core can finish sign-in silently when Bots has no local session", async ()
   const c = client()
   const { response, query } = await c.silent()
   assert.equal(query.get("prompt"), "none")
-  assert.match(response.headers.getSetCookie().join("\n"), /(?:__Host-blasto-sso-auto|blasto_sso_auto)=1/)
+  assert.doesNotMatch(response.headers.getSetCookie().join("\n"), /sso-auto/, "A started check leaves no marker")
   const done = await c.callback({ code: "test-code", state: query.get("state") })
   assert.equal(done.status, 302)
   assert.equal(done.headers.get("location"), "/")
@@ -425,4 +425,68 @@ test("silent Core sign-in falls back to the card after logout, refusal or a miss
   const loaded = await c.send("/")
   assert.equal(loaded.status, 200)
   assert.doesNotMatch(await loaded.text(), /id="signIn"/)
+})
+
+const marker = "__Host-blasto-sso-auto"
+const markers = response => response.headers.getSetCookie().filter(value => value.startsWith(marker + "="))
+
+test("only a silent check that finds no Core session starts the short wait", async () => {
+  for (const error of ["login_required", "interaction_required", "consent_required"]) {
+    const c = client()
+    // Leaving during the check, or opening two tabs, must not block the next one.
+    for (let i = 0; i < 2; i++) assert.deepEqual(markers((await c.silent()).response), [])
+    const { query } = await c.silent()
+    const missed = await c.callback({ error, state: query.get("state") })
+    assert.equal(missed.headers.get("location"), "/?sso=checked")
+    assert.deepEqual(markers(missed), [marker + "=1; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=90"])
+    assert.equal((await c.send("/")).status, 200, "The sign-in card, without another redirect")
+    c.jar.delete(marker)
+    assert.equal((await c.silent()).query.get("prompt"), "none", "Core is asked again after the wait")
+  }
+})
+
+test("outages, refusals and expired attempts do not start the wait", async t => {
+  const c = client()
+  for (const error of ["access_denied", "server_error"]) {
+    const { query } = await c.silent()
+    const refused = await c.callback({ error, state: query.get("state") })
+    assert.equal(refused.status, 403)
+    assert.deepEqual(markers(refused), [])
+  }
+  await c.silent()
+  assert.deepEqual(markers(await c.callback({ error: "login_required", state: "wrong" })), [])
+  const { query } = await c.silent()
+  c.core.down = true
+  const outage = await c.callback({ code: "test-code", state: query.get("state") })
+  assert.equal(outage.status, 503)
+  assert.deepEqual(markers(outage), [])
+  c.core.down = false
+
+  const advance = clock(t)
+  await c.login()
+  advance(15001)
+  c.core.down = true
+  const home = await c.send("/")
+  assert.equal(home.status, 503)
+  assert.deepEqual(markers(home), [])
+})
+
+test("every successful sign-in ends the wait", async () => {
+  const cleared = [marker + "=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"]
+  const c = client()
+  const miss = async () => {
+    c.jar.clear()
+    const { query } = await c.silent()
+    await c.callback({ error: "login_required", state: query.get("state") })
+    assert.equal(c.jar.get(marker), "1")
+  }
+  await miss()
+  assert.deepEqual(markers(await c.login()), cleared)
+  assert.ok(!c.jar.has(marker))
+  await miss()
+  assert.deepEqual(markers(await c.send("/api/login", post({ username: "ada", password: "test password" }))), cleared)
+  assert.ok(!c.jar.has(marker))
+  c.jar.clear()
+  const { query } = await c.silent()
+  assert.deepEqual(markers(await c.callback({ code: "test-code", state: query.get("state") })), cleared)
 })

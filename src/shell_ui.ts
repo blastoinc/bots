@@ -236,12 +236,18 @@ function connection(error){
 window.onunhandledrejection=e=>notify(String(e.reason?.message||e.reason||t('failed')),'error')
 `
 
+const sheetBrand = (t: (key: Key) => string, tools = "") => `<div class="brand"><img src="/repo-icons/bots.svg" alt="" width="26" height="26"><span>Blasto Bots</span>
+${tools}<button type="button" class="icon-btn" id="sheetClose" data-blasto-nav-close aria-label="${t("close")}">${glyph("close")}</button></div>
+<div id="sheetApps" data-blasto-app-list></div>`
+
+/** The drawer on pages people see before the app opens. */
+export const authSheet = (t: (key: Key) => string) => `<aside id="navSheet" class="blasto-nav-sheet" hidden aria-label="${t("menu")}">
+${sheetBrand(t)}</aside>`
+
 /** One sidebar. It sits beside the chat on desktop and becomes a drawer with a backdrop on iPad and phones. */
 export const navSheet = (t: (key: Key) => string) => `<aside id="navSheet" class="blasto-nav-sheet" aria-label="${t("chats")}">
-<div class="brand"><img src="/repo-icons/bots.svg" alt="" width="26" height="26"><span>Blasto Bots</span>
-<button type="button" class="icon-btn" id="sidebarToggle" aria-controls="nav" aria-expanded="true" aria-label="${t("toggleSidebar")}" title="${t("toggleSidebar")}">${glyph("panel")}</button>
-<button type="button" class="icon-btn" id="sheetClose" data-blasto-nav-close aria-label="${t("close")}">${glyph("close")}</button></div>
-<div id="sheetApps"></div>
+${sheetBrand(t, `<button type="button" class="icon-btn" id="sidebarToggle" aria-controls="nav" aria-expanded="true" aria-label="${t("toggleSidebar")}" title="${t("toggleSidebar")}">${glyph("panel")}</button>
+`)}
 <nav id="nav" aria-label="${t("chats")}"></nav>
 <nav id="settingsNav" data-hidden-feature="settings" hidden aria-label="${t("settings")}"></nav>
 <div id="sheetTools" data-hidden-feature="header"></div>

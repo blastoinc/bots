@@ -4,7 +4,7 @@ import { register } from "node:module"
 import { JSDOM, VirtualConsole } from "jsdom"
 register("../../scripts/loader.mjs", import.meta.url)
 const { html, loginPage, ssoPage, billingLocked } = await import("../../src/ui.ts")
-const { js } = await import("../../src/blasto-ui.ts")
+const { kit } = await import("./kit.mjs")
 const { App } = await import("../../src/app.ts")
 const { catalogs } = await import("../../src/i18n/messages.ts")
 const { en, es } = catalogs
@@ -32,6 +32,8 @@ function memory() {
   }
 }
 
+const appIds = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
+
 /** Opens a page against the real app, with a phone or desktop viewport. */
 async function open(t, { page = html("en"), url = "https://bots.test/", phone = false, reply = () => undefined } = {}) {
   const app = new App(memory(), {}, async () => { throw Error("offline") })
@@ -39,11 +41,12 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
   let closed = false
   const virtualConsole = new VirtualConsole()
   virtualConsole.on("jsdomError", error => { if (error.type !== "not implemented" && !/Not implemented|stylesheet/.test(error.message)) errors.push(error) })
-  const dom = new JSDOM(page.replace(/<script src="\/blasto-ui\.js[^>]*><\/script>/, () => "<script>" + js + "</script>")
+  const dom = new JSDOM(page.replace(/<script src="\/blasto-ui\.js[^>]*><\/script>/, () => "<script>" + kit + "</script>")
     .replace(/<link rel="stylesheet"[^>]*>/, ""), {
     url, runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
     beforeParse(window) {
       const media = new Map()
+      window.visits = []
       window.matchMedia = query => {
         if (!media.has(query)) {
           const list = { matches: query.includes("min-width") && !phone, addEventListener(type, fn) { if (type === "change") list.onchange = fn } }
@@ -133,26 +136,19 @@ test("the drawer opens from the menu or the bot name, locks scrolling and return
   assert.deepEqual(errors, [])
 })
 
-test("the phone top bar keeps the app switcher visible and easy to tap", async t => {
-  const { $, document } = await workspace(t, { phone: true })
+test("the phone menu is first in the top bar and its drawer opens the other apps", async t => {
+  const { $, document, window } = await workspace(t, { phone: true })
   const header = document.querySelector("header.blasto-topbar")
-  const button = $("appSwitch").querySelector("button")
-  const items = Array.from(header.querySelectorAll("button,select,a")).filter(shown)
-  assert.deepEqual(items, [$("menu"), $("botSwitch"), $("newChatTop"), button])
-  assert.equal(shown(button), true)
-  assert.equal(button.getAttribute("aria-label"), en.switcher_aria_label)
-  assert.equal(button.querySelectorAll("circle").length, 9)
-  assert.equal($("appSwitch").closest("[data-hidden-feature]"), null)
-  assert.equal($("appSwitch").closest(".blasto-topbar-nav"), null)
-  assert.match(html("en"), /#appSwitch \.appMark\{width:44px;min-width:44px;height:44px;min-height:44px/)
-  assert.match(html("en"), /@media\(max-width:430px\)\{[\s\S]*#appSwitch \.appMark\{width:44px;min-width:44px;height:44px;min-height:44px\}/)
-  button.click()
-  assert.equal($("appMenu").hidden, false)
-  assert.equal($("appRows").children.length, 5)
-  assert.equal($("appRows").children[0].getAttribute("aria-current"), "page")
+  assert.equal(header.firstElementChild, $("menu"))
+  assert.deepEqual(Array.from(header.querySelectorAll("button,select,a")).filter(x => shown(x) && !x.closest("#appSwitch")),
+    [$("menu"), header.querySelector(".blasto-topbar-brand"), $("botSwitch"), $("newChatTop"), $("logout")])
   $("menu").click()
-  assert.equal($("sheetApps").querySelectorAll("a").length, 5)
-  assert.equal($("sheetApps").querySelector("a").getAttribute("aria-current"), "page")
+  const apps = Array.from($("sheetApps").querySelectorAll("a"))
+  assert.deepEqual(apps.map(app => app.dataset.blastoApp), appIds)
+  assert.equal(apps[4].getAttribute("aria-current"), "page")
+  apps[2].click()
+  assert.deepEqual(window.visits, ["https://vibe.blasto.dev/"], "Closing the drawer keeps the navigation")
+  assert.equal($("navSheet").hidden, true)
   $("newChatTop").click()
   assert.equal($("log").querySelector("h2").textContent, en.chooseBot)
 })
@@ -202,7 +198,7 @@ test("only chat controls show by default, and the flag or ?legacy_ui=1 brings th
   await createBot(page, "Ada")
   const { $, window, document } = page
   await until(() => !$("vibe").hidden, "loaded chat")
-  for (const id of ["helpOpen", "language", "settingsGear", "logout", "titleRow", "liveBrowser", "edit", "vibe", "pick", "createVibe",
+  for (const id of ["helpOpen", "language", "settingsGear", "titleRow", "liveBrowser", "edit", "vibe", "pick", "createVibe",
     "speedMode", "contextMeter", "voice", "voiceBar", "workspace", "settingsNav", "schedules", "aiKeys", "systemContext", "plans",
     "vibeActivity", "openRemote", "workers", "health", "vcs", "security", "waitlist", "walk", "licenseNav", "trustOpen"]) {
     assert.ok($(id), id + " stays in the page")
@@ -211,7 +207,7 @@ test("only chat controls show by default, and the flag or ?legacy_ui=1 brings th
   for (const selector of ['[data-open="setup"]', "[data-filter]", "[data-pin]", ".nav-item small", "header [data-blasto-theme-control]"])
     for (const element of document.querySelectorAll(selector)) assert.equal(shown(element), false, selector)
   for (const badge of $("nav").querySelectorAll(".badge")) assert.equal(shown(badge), false, "badge")
-  for (const id of ["newChat", "navSearch", "account", "draft", "attach", "model", "send"]) assert.equal(shown($(id)), true, id)
+  for (const id of ["logout", "newChat", "navSearch", "account", "draft", "attach", "model", "send"]) assert.equal(shown($(id)), true, id)
   assert.equal(shown($("appSwitch").querySelector("button")), true)
   assert.equal($("appMenu").hidden, true)
 
@@ -397,7 +393,7 @@ test("every sidebar page and panel opens without a script error", async t => {
   }
 })
 
-test("every Bots page shows the app switcher on desktop and phone", async t => {
+test("every Bots page has the same top bar and app switcher, signed in or out", async t => {
   const pages = [
     ["app", html("en"), true],
     ["login", loginPage(false, false, "en"), false],
@@ -406,7 +402,7 @@ test("every Bots page shows the app switcher on desktop and phone", async t => {
   ]
   for (const phone of [false, true]) {
     for (const [name, page, signedIn] of pages) {
-      const { $, document, calls } = await open(t, { page, phone, reply: ({ path }) =>
+      const { $, document, window, calls } = await open(t, { page, phone, reply: ({ path }) =>
         path === "/api/app-switcher" ? Response.json({ error: "unauthorized" }, { status: 401 }) : undefined })
       const header = document.querySelector("header.blasto-topbar")
       assert.ok(header, name)
@@ -417,19 +413,31 @@ test("every Bots page shows the app switcher on desktop and phone", async t => {
       assert.ok(header.contains(button), name)
       assert.equal(shown(button), true, name)
       assert.equal($("appSwitch").closest("[data-hidden-feature]"), null, name)
-      assert.equal($("appSwitch").closest(".blasto-topbar-nav"), null, name)
+      assert.deepEqual(Array.from(header.children, x => x.className.replace("icon-btn ", "")), ["blasto-topbar-menu", "blasto-app-switcher",
+        "blasto-topbar-brand", "blasto-topbar-title", "blasto-topbar-spacer", "blasto-topbar-actions", "blasto-topbar-account"], name)
+      assert.equal(header.querySelector(".blasto-topbar-name").textContent, "Blasto Bots", name)
       // A bare nav selector would also restyle the top bar.
       assert.doesNotMatch(page, /(?:^|[,{;\s])nav,aside\{/)
       assert.match(page, /\.blasto-topbar-nav\{[^}]*padding:0/)
       if (signedIn) {
         assert.equal($("logout").textContent, en.logout, name)
-        assert.equal(header.lastElementChild, $("logout"), name)
+        assert.equal(header.lastElementChild.lastElementChild, $("logout"), name)
         assert.ok($("accountMenu").contains($("signOut")), name)
       } else assert.equal($("logout"), null, name)
       button.click()
       assert.equal($("appMenu").hidden, false, name)
-      assert.equal($("appRows").children.length, 5, name)
-      assert.equal($("appRows").children[0].getAttribute("aria-current"), "page", name)
+      const list = root => Array.from(root.querySelectorAll("a"), x => [x.dataset.blastoApp, x.getAttribute("href"), x.getAttribute("aria-current")])
+      assert.deepEqual(list($("appMenu")).map(([id]) => id), appIds, name)
+      assert.deepEqual(list($("appMenu")).filter(row => row[2]).map(([id]) => id), ["bots"], name)
+      assert.deepEqual(list($("sheetApps")), list($("appMenu")), name)
+      if (phone) {
+        $("menu").click()
+        assert.equal($("navSheet").hidden, false, name)
+        assert.ok($("navSheet").contains($("sheetApps")), name)
+        $("sheetApps").querySelector("[data-blasto-app=core]").click()
+        assert.deepEqual(window.visits, ["https://core.blasto.dev/"], name)
+        assert.equal($("navSheet").hidden, true, name)
+      }
       // Finish the first unread poll so a closed page does not touch the document.
       if (signedIn) await until(() => calls.some(c => c.path === "/api/state/unread"), name)
     }

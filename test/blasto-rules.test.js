@@ -144,6 +144,9 @@ const rules = {
     [{ silent: true, error: "server_error", has_code: false }, "failed"],
     [{ silent: false, error: "", has_code: true }, "continue"],
     [{ silent: false, error: "", has_code: false }, "missing"]],
+  // A started, failed or refused check leaves the marker alone. Only a finished check without a Core session sets it.
+  "sso-cooldown": [[["checked"], "90"], [["signed_in"], "0"], [["signed_out"], "0"],
+    ...["started", "continue", "denied", "failed", "missing", ""].map(outcome => [[outcome], "keep"])],
   attempts: [[[now, now - 1, now - 900_000], { blocked: false, recent: [now - 1] }], [[now, ...Array(5).fill(now - 1)], { blocked: true }]],
   "gate-path": [[["/api/setup"], "managed"], [["/api/worksheets/a"], "structured"], [["/api/worksheetsx"], "other"]],
   "sso-permit": [[permit, "no"], [{ ...permit, method: "GET" }, "yes"], [{ ...permit, path: "/api/help/ask" }, "yes"],

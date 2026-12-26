@@ -23,6 +23,7 @@ import { entryMerge, entryOk, entryRefused, learnCategories } from "./memory.bla
 import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
+import { backoff, jobCheck, lateNote, turnRotate, workBusy } from "./polling.blasto";
 import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
 
 function dispatch(op: string, input: string): string {
@@ -142,6 +143,9 @@ function dispatch(op: string, input: string): string {
     if (op === "queue-action") return queueAction(input);
     if (op === "stopped-reply") return stoppedReply(input);
     if (op === "next-step") return nextStep(input);
+    if (op === "job-check") return jobCheck(input);
+    if (op === "work-busy") return workBusy(input);
+    if (op === "turn-rotate") return turnRotate(input);
     return "!unknown";
 }
 
@@ -190,14 +194,23 @@ test(dispatch("send-mode", "[\"\",\"\"]") === "queue");
 test(dispatch("send-mode", "[\"\",\"steer\"]") === "steer");
 test(dispatch("send-mode", "[\"queue\",\"steer\"]") === "queue");
 test(dispatch("send-mode", "[\"later\",\"steer\"]") === "");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "busy");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"steer\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "steer");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":19},\"lists\":{}}") === "queue");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "full");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "busy");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"steer\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "steer");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":19},\"lists\":{}}") === "queue");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "full");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":true},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "steer");
 test(dispatch("schedule-send", "{\"flags\":{},\"texts\":{\"action\":\"send\"},\"numbers\":{},\"lists\":{}}") === "create");
 test(dispatch("schedule-send", "{\"flags\":{},\"texts\":{\"action\":\"queue\"},\"numbers\":{},\"lists\":{}}") === "turn");
 test(dispatch("next-step", "{\"flags\":{},\"texts\":{},\"numbers\":{\"turns\":1,\"queued\":2},\"lists\":{}}") === "turn");
 test(dispatch("next-step", "{\"flags\":{},\"texts\":{},\"numbers\":{\"turns\":0,\"queued\":2},\"lists\":{}}") === "queued");
+test(backoff(0.0) === 2000.0);
+test(backoff(1.0) === 2000.0);
+test(backoff(3.0) === 8000.0);
+test(backoff(5.0) === 30000.0);
+test(backoff(9000.0) === 30000.0);
+test(lateNote("running") === "replyRunning");
+test(lateNote("queued") === "replyQueued");
+test(lateNote("") === "replySlow");
 
 test(replyBudget(1) === 0);
 test(replyBudget(8191) === 4095);

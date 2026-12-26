@@ -339,19 +339,25 @@ test("Blasto Core errors become system messages", async (t) => {
   assert.throws(() => answer({ status: "needs_human", human_question: { question: "Clarify?" } }), /Clarify/)
   assert.throws(() => answer({ status: "completed", events: ["no report"] }), /no report/)
 })
-test("a poll deadline stops the turn and clears thinking", async (t) => {
-  let now = 5000
+test("a poll deadline keeps the job and says that it is still in line", async (t) => {
+  let now = 5000, job = { status: "waiting" }
   t.mock.method(Date, "now", () => now)
-  t.mock.method(globalThis, "fetch", async () => Response.json({ task_ids: ["job"] }))
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(url.pathname.includes("/jobs/") ? job : { task_ids: ["job"] }))
   const { api, step } = setup(env)
   await api("settings", "PUT", { poll_timeout_s: 1 })
   await api(thread, "POST", { text: "@Engineer hello" })
   await step()
   now += 1001
   await step()
-  const result = await api(thread)
+  let result = await api(thread)
+  assert.equal(result.thinking, true)
+  assert.match(result.messages.at(-1).text, /still waiting in line/)
+  job = { status: "completed", report: "Hello" }
+  now += 5000
+  await step()
+  result = await api(thread)
   assert.equal(result.thinking, false)
-  assert.match(result.messages.at(-1).text, /timed out/)
+  assert.equal(result.messages.at(-1).text, "Hello")
 })
 
 const { gate } = await import("../src/auth.ts")

@@ -73,6 +73,7 @@ class TrustError extends Error {
 
 // Core Safety can respond before Core adds a version or evaluates a trust decision.
 export function safetyFailure(e: unknown) {
+  if (e instanceof TrustError && (e.code === "safety_blocked" || e.code === "safety_attestation_required")) return e
   if (!(e instanceof CoreError) || !e.safetyCode || !object(e.body)) return
   const { category, safe_response } = e.body
   return new TrustError(e.status, e.safetyCode, { category, safe_response })

@@ -19,7 +19,9 @@ const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys
   reason: "missing", reason_length: 0, scope: "bot", scope_id: "text", bot_id: "missing", limits_ok: true,
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
 const permit = { method: "POST", path: "/api/chat", personal_key: false, write: false }
-const outgoing = { busy: false, mode: "", queued: 0 }
+const outgoing = { busy: false, late: false, mode: "", queued: 0 }
+const poll = { source: "job", http: 0, refused: false, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
+const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
 const pick = { provider: "", model: "", voice: "", smart: "true", catalog_smart: true, providers: ["gemini", "main"],
   types: ["gemini", "claude"], usable: ["yes", "yes"], defaults: ["", "claude-opus-5-6"], serving: [] }
@@ -232,7 +234,8 @@ const rules = {
   "send-mode": [[["", ""], "queue"], [["", "steer"], "steer"], [["queue", "steer"], "queue"], [["steer", ""], "steer"],
     [["Steer", "steer"], ""], [["later", "queue"], ""], [["", "corrupt"], "queue"]],
   "send-action": [[outgoing, "send"], [{ ...outgoing, mode: "steer" }, "send"], [{ ...outgoing, mode: "later" }, "invalid"],
-    [{ ...outgoing, busy: true }, "busy"], [{ ...outgoing, busy: true, mode: "later" }, "invalid"],
+    [{ ...outgoing, busy: true }, "busy"], [{ ...outgoing, busy: true, late: true }, "steer"],
+    [{ ...outgoing, busy: true, late: true, mode: "queue" }, "queue"], [{ ...outgoing, busy: true, mode: "later" }, "invalid"],
     [{ ...outgoing, busy: true, mode: "steer", queued: 20 }, "steer"], [{ ...outgoing, busy: true, mode: "queue", queued: 19 }, "queue"],
     [{ ...outgoing, busy: true, mode: "queue", queued: 20 }, "full"]],
   "schedule-send": [[{ action: "send" }, "create"], [{ action: "queue" }, "turn"], [{ action: "steer" }, "turn"]],
@@ -241,6 +244,34 @@ const rules = {
     [{ method: "POST", mode: "queue", found: true }, "invalid"], [{ method: "POST", mode: "", found: true }, "invalid"],
     [{ method: "GET", mode: "", found: true }, "missing"], [{ method: "PUT", mode: "steer", found: true }, "missing"]],
   "stopped-reply": [[{ received: true }, "partial"], [{ received: false }, "note"]],
+  "work-busy": [[{ late: false }, "yes"], [{ late: true }, "no"]],
+  "turn-rotate": [[{ late: false }, "keep"], [{ late: true }, "rotate"]],
+  "job-check": [
+    [poll, { action: "wait", late: false, note: "", seen: "running", failures: 0, delay: 2000 }],
+    ...["waiting", "queued"].map(status => [{ ...poll, status }, { action: "wait", seen: status }]),
+    ...["completed", "review", "needs_human", "failed", "blocked", ""].map(status => [{ ...poll, status }, { action: "read" }]),
+    ...["deleted", "cancelled", "canceled", "stopped"].map(status => [{ ...poll, status }, { action: "gone" }]),
+    ...[404, 410].map(http => [refusal(http), { action: "gone" }]),
+    ...[408, 429, 500, 502, 503, 504, 524].map(http => [refusal(http), { action: "wait", failures: 1, delay: 2000 }]),
+    ...[302, 400, 401, 403, 409].map(http => [refusal(http), { action: "fail" }]),
+    [refusal(503, { refused: true }), { action: "fail" }],
+    [{ ...poll, source: "moved" }, { action: "expire", late: false, note: "" }],
+    // Failed checks back off, never past the deadline, and one good check starts over.
+    ...[[0, 2000], [1, 4000], [2, 8000], [3, 16000], [4, 30000], [900, 30000]].map(([failures, delay]) =>
+      [{ ...poll, source: "network", seen: "waiting", failures }, { action: "wait", seen: "waiting", failures: failures + 1, delay }]),
+    [{ ...poll, source: "network", failures: 4, remaining: 700 }, { delay: 700 }],
+    [{ ...poll, failures: 9 }, { failures: 0, delay: 2000 }],
+    // The deadline adds one note that says what is known, then checks slow down for up to a day.
+    [{ ...poll, remaining: 0 }, { action: "wait", late: true, note: "replyRunning", delay: 5000 }],
+    [{ ...poll, status: "queued", remaining: -1 }, { note: "replyQueued" }],
+    [{ ...poll, source: "network", seen: "waiting", remaining: -1 }, { action: "wait", late: true, note: "replyQueued" }],
+    [refusal(503, { remaining: -1 }), { action: "wait", late: true, note: "replySlow" }],
+    [{ ...poll, remaining: -600000, late: true }, { action: "wait", note: "", delay: 30000 }],
+    [{ ...poll, remaining: -86399999, late: true }, { action: "wait", delay: 60000 }],
+    [{ ...poll, remaining: -86400000, late: true }, { action: "expire", note: "" }],
+    [{ ...poll, source: "network", remaining: -86400000, late: true }, { action: "expire" }],
+    [{ ...poll, status: "completed", remaining: -90000000, late: true }, { action: "read" }],
+  ],
   "next-step": [[{ turns: 1, queued: 1 }, "turn"], [{ turns: 0, queued: 1 }, "queued"], [{ turns: 0, queued: 0 }, "done"]],
 }
 

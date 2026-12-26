@@ -1,0 +1,69 @@
+// What one status check of a Core job means, and when to check again.
+import { Facts, bool, flag, number, quoted, record, text } from "./facts.blasto";
+
+// read: the job has a result. wait: it is still in line or running. retry: this check failed, the job may be fine.
+// gone: the job was removed or cancelled. fail: Core refused the check.
+export function checked(input: Facts): string {
+    const source = text(input, "source");
+    if (source === "network") return "retry";
+    if (source === "http") {
+        const status = number(input, "http");
+        if (flag(input, "refused")) return "fail";
+        if (status === 404.0 || status === 410.0) return "gone";
+        return status === 408.0 || status === 429.0 || status >= 500.0 ? "retry" : "fail";
+    }
+    const status = text(input, "status");
+    if (["waiting", "queued", "running"].includes(status)) return "wait";
+    return ["deleted", "cancelled", "canceled", "stopped"].includes(status) ? "gone" : "read";
+}
+
+// Failed checks back off from 2 to 30 seconds.
+export function backoff(failures: float): float {
+    let delay = 2000.0;
+    let i = 1.0;
+    while (i < failures && delay < 30000.0) {
+        delay = delay * 2.0;
+        i = i + 1.0;
+    }
+    return Math.min(delay, 30000.0);
+}
+
+export function lateNote(status: string): string {
+    if (status === "running") return "replyRunning";
+    return status === "waiting" || status === "queued" ? "replyQueued" : "replySlow";
+}
+
+// The deadline never ends a job that Core may still finish. It adds one note, then checks slow down
+// from 5 to 60 seconds for up to 24 hours. A job on another Core connection cannot be checked.
+export function jobCheck(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const found = text(input, "source") === "moved" ? "expire" : checked(input);
+    const failures = found === "retry" ? number(input, "failures") + 1.0 : 0.0;
+    const remaining = number(input, "remaining");
+    const late = remaining <= 0.0;
+    const open = found === "wait" || found === "retry";
+    let delay = backoff(failures);
+    if (late) delay = Math.max(delay, Math.min(60000.0, Math.max(5000.0, Math.floor(-remaining / 20.0))));
+    else delay = Math.min(delay, remaining);
+    const status = found === "wait" ? text(input, "status") : text(input, "seen");
+    return record([
+        "action", quoted(open ? (remaining <= -86400000.0 ? "expire" : "wait") : found),
+        "late", bool(open && late),
+        "note", quoted(open && late && !flag(input, "late") ? lateNote(status) : ""),
+        "seen", quoted(status),
+        "failures", JSON.stringify(failures),
+        "delay", JSON.stringify(delay)
+    ]);
+}
+
+// A reply past its deadline does not hold up settings, edits or removals.
+export function workBusy(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "late") ? "no" : "yes";
+}
+
+// The other bots in a group do not wait for a reply that is past its deadline.
+export function turnRotate(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "late") ? "rotate" : "keep";
+}

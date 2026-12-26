@@ -1,7 +1,7 @@
 import { invoke } from "./blasto-runtime.ts"
 import { discover, previewRoute, trustFailure, type ActionContext } from "./trust.ts"
 import { callCore, type Settings } from "./core-connection.ts"
-import { backends, type StorageConfig } from "./storage.ts"
+import { backends } from "./storage.ts"
 
 export const contract = {
   api_version: "1",
@@ -99,14 +99,6 @@ export function core(settings: Settings) {
         if (failure) throw failure
       }
       return { ok: false, worker_id, status: "offline" }
-    },
-    async configureStorage(config: StorageConfig): Promise<{ ok: boolean }> {
-      try {
-        const result = await call("/api/storage/config", config, "PUT")
-        return { ok: result.ok === true || result.backend === config.backend }
-      } catch {
-        return { ok: false }
-      }
     },
   }
 }

@@ -30,7 +30,7 @@ const upload = { extension: ".png", sent: "image/png", category: "image", size: 
   accepted: ["image/png"], blocked_extensions: [".exe"], blocked_types: ["text/html"] }
 const merge = { provider: "github", mergeable: "true", more: false, blocking: [], verdict: "", draft: false, merged: false,
   state: "open", mergeable_state: "clean" }
-const setup = { step: "url", reply: "", value: "", choice: "", url_ok: true, has_token: false, has_database: false, has_providers: false }
+const setup = { step: "url", reply: "", value: "", choice: "", url_ok: true, has_token: false, has_providers: false }
 const chat = { before: true, after: false, count: "", unit: "", hour: "", minute: "", period: "" }
 const job = { same_schedule: true, same_run: true, same_owner: true, same_bot: true, same_workspace: true,
   same_conversation: true, kind: "bots", status: "done" }
@@ -204,7 +204,7 @@ const rules = {
     [{ pinned: false, chosen: false, hyperdrive: false, d1: false }, "durable_object"],
     [{ pinned: true, chosen: false, hyperdrive: true, d1: false }, ""],
     [{ pinned: false, chosen: true, hyperdrive: true, d1: false }, ""]],
-  "setup-start": [[{ ask_database: true, has_url: true, has_token: true }, "verify"], [{ ask_database: false, has_url: true, has_token: false }, "token"]],
+  "setup-start": [[{ has_url: true, has_token: true }, "verify"], [{ has_url: true, has_token: false }, "token"]],
   "setup-resume": [[{ step: "database", has_url: false, has_token: false, has_providers: false }, "url"],
     [{ step: "database", has_url: true, has_token: true, has_providers: false }, "verify"],
     [{ step: "routing", has_url: true, has_token: true, has_providers: false }, "provider"],

@@ -1,6 +1,5 @@
 import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
-import type { Database } from "./database.ts"
 import { rule, recall } from "./blasto-runtime.ts"
 import { callCore, type Settings } from "./core-connection.ts"
 import { chatModels, migrateModel, speedMode, SPEED_MODES, type SpeedMode } from "./models.ts"
@@ -64,7 +63,7 @@ function prompt(x: Setup): [string, string[]] {
 }
 
 const connect = (s: Settings) =>
-  recall("setup-start", { ask_database: false, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
+  recall("setup-start", { has_url: !!s.core_url, has_token: !!s.core_token }) as Step
 
 export function resume(x: Setup, s: Settings): Setup {
   const step = x.step as string
@@ -74,7 +73,7 @@ export function resume(x: Setup, s: Settings): Setup {
   return x
 }
 
-export function initial(s: Settings, saved?: Setup, _askDatabase = false): Setup {
+export function initial(s: Settings, saved?: Setup): Setup {
   const x: Setup = {
     step: connect(s),
     revision: saved ? saved.revision + 1 : 0,
@@ -158,7 +157,7 @@ async function phrase(ai: Ai | undefined, instruction: string) {
 }
 
 export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en",
-                              database?: Database, aliases?: Record<string, string>) {
+                              aliases?: Record<string, string>) {
   if (d.action === "sync") return sync(x, s)
   if (d.action === "restart") return initial(s, x)
   requireValue(d.revision === x.revision, en.changed)
@@ -169,7 +168,7 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   const token = typeof d.token === "string" ? d.token.trim() : ""
   const { error, next, label: key } = rule<{ error: keyof typeof en | ""; next: Step; label: keyof typeof en | "" }>("setup-step", {
     step: x.step, reply: reply ?? "", value, choice: x.choice ?? "", url_ok: validUrl(value), has_token: !!token || !!s.core_token,
-    has_url: !!s.core_url, has_database: !!database, has_providers: Object.keys(x.providers).length > 0,
+    has_url: !!s.core_url, has_providers: Object.keys(x.providers).length > 0,
   })
   requireValue(!error, error ? en[error] : undefined)
   const label = key ? en[key] : reply

@@ -1428,7 +1428,7 @@ class Workspace {
             if (step === "token") d.token = value
             else d.text = value
           }
-          const next = await advance(x, s, d, this.env.AI, lang, this.database, aliases)
+          const next = await advance(x, s, d, this.env.AI, lang, aliases)
           if (next) {
             // Other team edits may have landed during a network call.
             const latest = this.savedTeam()

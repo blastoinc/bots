@@ -13,6 +13,7 @@ const env = { GITHUB_TOKEN: "gh-secret", BITBUCKET_TOKEN: "bb-secret", ORIGIN_TO
 function setup(t, config = env) {
   const db = new Map()
   db.put = db.set
+  db.list = ({ prefix = "" } = {}) => [...db].filter(([key]) => key.startsWith(prefix))
   const app = new App(db, config, assert.fail)
   const calls = []
   let reply

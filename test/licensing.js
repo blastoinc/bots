@@ -19,7 +19,8 @@ function sign(payload) {
 }
 function storage() {
   const map = new Map()
-  return { get: key => structuredClone(map.get(key)), put: (k,v) => map.set(k,structuredClone(v)), delete: k => map.delete(k), map }
+  return { get: key => structuredClone(map.get(key)), put: (k,v) => map.set(k,structuredClone(v)), delete: k => map.delete(k),
+    list: ({ prefix = "" } = {}) => [...map].filter(([key]) => key.startsWith(prefix)), map }
 }
 const key = sign(trial)
 const verified = { ...trial, valid: true, ok: true, status: "active" }

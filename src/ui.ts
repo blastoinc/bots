@@ -1270,7 +1270,7 @@ function inspect(bot={}){
   if(!leaveForms($('panel')))return
   editor(t('newBot'),input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions),async d=>{
-      const saved=await api('bots','POST',{name:d.name,role:d.role,system_instructions:d.system_instructions,routing:{difficulty:'auto',smart_routing:true}})
+      const saved=await api('bots','POST',{name:d.name,role:d.role,system_instructions:d.system_instructions})
       await load(saved.id)
     },null,true,'create')
 }

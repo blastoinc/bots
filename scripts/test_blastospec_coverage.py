@@ -72,8 +72,7 @@ if (path === "/api/after") {}
 
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["GET /healthz", "/api/workers", "/api/email/**", "/api/vcs/*", "POST /api/trust/approvals/{}/approve",
-                      "/api/secrets/match", "/api/connectors/1password/vaults"]:
+        for route in ["GET /healthz", "/api/workers", "/api/email/**", "/api/vcs/*", "POST /api/trust/approvals/{}/approve"]:
             with self.subTest(route):
                 self.assertTrue(routes.get(route, "").endswith(".blasto"))
 

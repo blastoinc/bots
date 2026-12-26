@@ -16,6 +16,8 @@ function fixture(t, steps = migrations) {
     get: key => JSON.parse(db.prepare("SELECT value FROM kv WHERE key=?").get(key)?.value ?? "null") ?? undefined,
     put: (key, value) => db.prepare("INSERT OR REPLACE INTO kv VALUES (?,?)").run(key, JSON.stringify(value)),
     delete: key => db.prepare("DELETE FROM kv WHERE key=?").run(key),
+    list: ({ prefix = "" } = {}) => db.prepare("SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key")
+      .all(prefix + "%").map(row => [row.key, JSON.parse(row.value)]),
   }
   const storage = {
     kv,
@@ -76,13 +78,13 @@ test("the chat page leaves recovery controls to the operator", () => {
 
 sqlite("dry run rolls back real DDL, boot snapshots once and repeat runs are idempotent", async t => {
   const { db, api, engine, reload } = fixture(t)
-  assert.deepEqual((await api(run, { dry_run: true })).versions, [1, 2])
+  assert.deepEqual((await api(run, { dry_run: true })).versions, [1, 2, 3])
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='recovery_history'").get(), undefined)
   assert.equal((await api("health")).schema_version, 0)
   assert.deepEqual((await api(snapshots)).snapshots, [])
   await engine.boot()
   const health = await api("health")
-  assert.equal(health.schema_version, 2)
+  assert.equal(health.schema_version, 3)
   assert.equal(health.safe_mode, false)
   assert.equal(health.recovery_status, "healthy")
   for (const m of health.applied) assert.match(m.checksum, /^[a-f0-9]{64}$/)
@@ -110,7 +112,7 @@ sqlite("live leases exclude another runner, expired leases can be reclaimed", as
 })
 
 sqlite("failed step reverts the batch and restores state, safe mode persists until a successful retry", async t => {
-  const steps = [...migrations, { version: 3, name: "broken", sql: "INSERT INTO missing VALUES (1)" }]
+  const steps = [...migrations, { version: 4, name: "broken", sql: "INSERT INTO missing VALUES (1)" }]
   const { api, engine, db, kv, reload } = fixture(t, steps)
   kv.put("team", team)
   await api(run, { dry_run: true }, 409)
@@ -216,6 +218,27 @@ sqlite("a snapshot from incompatible migration code cannot be promoted", async t
   steps[0].sql += " "
   assert.match((await api(rollback, { snapshot_id }, 409)).error, /checksum/)
   assert.deepEqual(kv.get("team"), team)
+})
+
+sqlite("retired feature keys are removed once and stay gone", async t => {
+  const { engine, kv, api } = fixture(t)
+  kv.put("system_context", { entries: [{ id: "n1" }], peers: [] })
+  kv.put("worksheet/a", { id: "a" })
+  kv.put("storage/config", { database: { provider: "d1" } })
+  kv.put("remote/s1", { id: "s1" })
+  kv.put("remote-alias/s1", "s1")
+  kv.put("chat_send_mode", "steer")
+  kv.put("team", { bots: [{ id: "chief", routing: { model: "opus" } }], rooms: [], settings: {} })
+  kv.put("tenant/ada/project/system_context", { entries: [] })
+  kv.put("tenant/ada/project/team", { bots: [{ id: "chief", routing: { provider: "claude" } }], rooms: [], settings: {} })
+  await engine.boot()
+  for (const key of ["system_context", "worksheet/a", "storage/config", "remote/s1", "remote-alias/s1", "chat_send_mode", "tenant/ada/project/system_context"])
+    assert.equal(kv.get(key), undefined, key)
+  assert.equal("routing" in kv.get("team").bots[0], false)
+  assert.equal("routing" in kv.get("tenant/ada/project/team").bots[0], false)
+  kv.put("chat_send_mode", "queue")
+  await api(run, {})
+  assert.equal(kv.get("chat_send_mode"), undefined)
 })
 
 sqlite("explicit rollback keeps expanded schema and provides an undo snapshot", async t => {

@@ -3,7 +3,7 @@ import { en, translator } from "./i18n/messages.ts"
 import type { Pointer } from "./storage.ts"
 import type { Context } from "./vibe.ts"
 import type { AttachmentRef } from "./attachments.ts"
-import type { Entry } from "./system-context.ts"
+import type { Entry } from "./answers.ts"
 import { buildContext, headings, type ContextFile } from "./context-budget.ts"
 import { describe, usable, type CoreCatalog, type ModelInfo, type SpeedMode } from "./models.ts"
 import type { Settings } from "./core-connection.ts"
@@ -18,7 +18,7 @@ export interface Bot {
   role: string
   system_instructions: string
   files: { id: string; name: string; content: string; object?: Pointer }[]
-  routing: {
+  routing?: {
     difficulty: "auto" | "low" | "medium" | "high"
     provider?: string
     model?: string
@@ -39,7 +39,7 @@ export interface Message {
   schedule_name?: string
   schedule_id?: string
   schedule_run_id?: string
-  human_question?: import("./worksheets.ts").HumanQuestion
+  human_question?: import("./answers.ts").HumanQuestion
   id: string
   thread: string
   sender_type: "user" | "bot" | "system"
@@ -140,27 +140,27 @@ export function handoff(bots: Bot[], from: Bot, to: string, hop: number, limit: 
 
 // Apply profile defaults only at use time. Editing a bot must never pin an inherited selection.
 export function withDefaults(bot: Bot, settings: Settings): Bot {
-  const { routing } = bot
   const { inherit, model, provider }: { inherit: boolean, model: string, provider: string } = JSON.parse(recall("turn-defaults", {
-    model: routing.model ?? "", provider: routing.provider ?? "",
+    model: "", provider: "",
     default_model: settings.default_model ?? "", default_provider: settings.default_provider ?? "",
   }))
   return { ...bot, routing: {
-    ...routing,
+    difficulty: "auto",
     ...(inherit && { model: model || undefined, provider: provider || undefined }),
-    speed_mode: routing.speed_mode ?? settings.speed_mode,
+    speed_mode: settings.speed_mode,
   } }
 }
 
-// Core selects the model unless the message or the bot names a provider or model.
+// Core selects the model unless the message names a provider or model.
 export function routeTurn(routing: Bot["routing"], options: TurnOptions) {
+  const current = routing ?? { difficulty: "auto" as const }
   const { model, provider, auto_model_selection }: Record<string, string> = JSON.parse(recall("turn-route", {
     model: options.model ?? "", provider: options.provider ?? "", smart: String(options.smart_routing ?? ""),
-    bot_model: routing.model ?? "", bot_provider: routing.provider ?? "", bot_smart: String(routing.smart_routing ?? ""),
+    bot_model: current.model ?? "", bot_provider: current.provider ?? "", bot_smart: String(current.smart_routing ?? ""),
   }))
-  const speed_mode = options.speed_mode ?? routing.speed_mode
+  const speed_mode = options.speed_mode ?? current.speed_mode
   return {
-    difficulty: routing.difficulty, provider: provider || undefined, model: model || undefined,
+    difficulty: current.difficulty, provider: provider || undefined, model: model || undefined,
     ...(speed_mode && { speed_mode }),
     ...(auto_model_selection && { auto_model_selection: auto_model_selection === "true" }),
   }
@@ -218,7 +218,7 @@ const byteLength = (text: string) => new TextEncoder().encode(text).length
 export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context,
                          context: Partial<TurnContext> = {}, notes = "") {
   const { workspace_id = bot.workspace_id ?? "default", entries, attachments = [], catalog } = context
-  const routing = resolveTurn(routeTurn(bot.routing, options), options.voice, catalog)
+  const routing = resolveTurn(routeTurn(bot.routing ?? { difficulty: "auto" }, options), options.voice, catalog)
   const files = bot.files.map((f): { file: ContextFile; job: JobFile } => {
     const id = f.id ?? f.name, size_bytes = byteLength(f.content)
     return {

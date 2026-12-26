@@ -1,6 +1,5 @@
 import type { Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
-import type { Database } from "./database.ts"
 import { rule, recall } from "./blasto-runtime.ts"
 import { callCore, type Settings } from "./core-connection.ts"
 import { chatModels, migrateModel, speedMode, SPEED_MODES, type SpeedMode } from "./models.ts"
@@ -32,13 +31,12 @@ function suggested(choice: Choice): string[] {
   }
 }
 type Provider = { type: string; model: string; speed_mode?: SpeedMode; options: { base_url?: string; api_key_env?: string } }
-type Step = "database" | "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endpoint" | "model" | "team" | "done"
+type Step = "url" | "token" | "verify" | "repo" | "provider" | "endpoint" | "model" | "team" | "done"
 export interface Setup {
   step: Step
   revision: number
   messages: { sender: string; text: string; instruction?: string }[]
   repo?: string
-  policy?: string
   choice?: Choice
   endpoint?: string
   providers: Record<string, Provider>
@@ -51,8 +49,6 @@ function prompt(x: Setup): [string, string[]] {
     case "token": return [en.askToken, []]
     case "verify": return [en.verifyConnection, ["Verify"]]
     case "repo": return [en.askRepo, ["Skip"]]
-    case "database":
-    case "routing":
     case "provider": return [en.askProvider, Object.keys(providers)]
     case "endpoint": return x.choice === "Workers AI"
       ? [en.askAccount, []]
@@ -67,16 +63,17 @@ function prompt(x: Setup): [string, string[]] {
 }
 
 const connect = (s: Settings) =>
-  recall("setup-start", { ask_database: false, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
+  recall("setup-start", { has_url: !!s.core_url, has_token: !!s.core_token }) as Step
 
 export function resume(x: Setup, s: Settings): Setup {
+  const step = x.step as string
   x.step = recall("setup-resume", {
-    step: x.step, has_url: !!s.core_url, has_token: !!s.core_token, has_providers: Object.keys(x.providers).length > 0,
+    step, has_url: !!s.core_url, has_token: !!s.core_token, has_providers: Object.keys(x.providers).length > 0,
   }) as Step
   return x
 }
 
-export function initial(s: Settings, saved?: Setup, _askDatabase = false): Setup {
+export function initial(s: Settings, saved?: Setup): Setup {
   const x: Setup = {
     step: connect(s),
     revision: saved ? saved.revision + 1 : 0,
@@ -133,7 +130,7 @@ async function sync(x: Setup, s: Settings) {
     const old = config.providers[name]
     config.providers[name] = { ...old, ...p, options: { ...(old && (old.type ?? name) === p.type ? old.options : {}), ...p.options } }
   }
-  await remote(s, "/api/config", { ...config, ...(x.policy && { policy: x.policy }) })
+  await remote(s, "/api/config", config)
   if (x.repo) {
     const data = await remote<{ active_project: string; projects: { id: string; repos: string[] }[] }>(s, "/api/projects")
     const project = data.projects.find(p => p.id === (s.core_project || data.active_project))
@@ -160,7 +157,7 @@ async function phrase(ai: Ai | undefined, instruction: string) {
 }
 
 export async function advance(x: Setup, s: Settings, d: Record<string, unknown>, ai?: Ai, lang: Language = "en",
-                              database?: Database, aliases?: Record<string, string>) {
+                              aliases?: Record<string, string>) {
   if (d.action === "sync") return sync(x, s)
   if (d.action === "restart") return initial(s, x)
   requireValue(d.revision === x.revision, en.changed)
@@ -171,7 +168,7 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   const token = typeof d.token === "string" ? d.token.trim() : ""
   const { error, next, label: key } = rule<{ error: keyof typeof en | ""; next: Step; label: keyof typeof en | "" }>("setup-step", {
     step: x.step, reply: reply ?? "", value, choice: x.choice ?? "", url_ok: validUrl(value), has_token: !!token || !!s.core_token,
-    has_url: !!s.core_url, has_database: !!database, has_providers: Object.keys(x.providers).length > 0,
+    has_url: !!s.core_url, has_providers: Object.keys(x.providers).length > 0,
   })
   requireValue(!error, error ? en[error] : undefined)
   const label = key ? en[key] : reply

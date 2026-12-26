@@ -21,7 +21,6 @@ export function starters(): { bots: Bot[]; rooms: Room[] } {
     role,
     system_instructions,
     files: [],
-    routing: { difficulty: "auto" },
   }))
   return { bots, rooms: [{ id: "general", name: "#general", members: bots.map((b) => b.id) }] }
 }

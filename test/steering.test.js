@@ -73,33 +73,6 @@ function setup(t, { trust = false, bindings = {} } = {}) {
     finish: async (id, report) => { jobs.set(id, { status: "completed", report }); await step() } }
 }
 
-test("the send preference defaults to queue, persists per user and rejects unknown values", async t => {
-  const { api, client, db, step } = setup(t)
-  assert.equal((await api("state")).settings.chat_send_mode, "queue")
-  assert.equal(db.get("chat_send_mode"), undefined, "Reading never writes")
-  assert.deepEqual(await api("settings", "PUT", { chat_send_mode: "steer" }), { ok: true, chat_send_mode: "steer" })
-  assert.equal((await api("state")).settings.chat_send_mode, "steer")
-  for (const value of ["later", "STEER", 1, true, ["steer"]])
-    assert.equal((await api("settings", "PUT", { chat_send_mode: value }, 400)).error, en.sendModeInvalid)
-  assert.equal((await api("state")).settings.chat_send_mode, "steer")
-
-  const ada = client("ada"), grace = client("grace")
-  await ada("settings", "PUT", { chat_send_mode: "steer" })
-  assert.equal((await ada("state")).settings.chat_send_mode, "steer")
-  assert.equal((await grace("state")).settings.chat_send_mode, "queue")
-
-  // It can change while a bot is replying, and alongside other settings when none is.
-  await api(chief, "POST", { text: "Hi" })
-  await step()
-  await api("settings", "PUT", { chat_send_mode: "" })
-  assert.equal((await api("state")).settings.chat_send_mode, "queue")
-  await grace("settings", "PUT", { chat_send_mode: "steer", max_hops: 3 })
-  const { settings } = await grace("state")
-  assert.deepEqual([settings.chat_send_mode, settings.max_hops], ["steer", 3])
-  await grace("settings", "PUT", { max_hops: 4 })
-  assert.equal((await grace("state")).settings.chat_send_mode, "steer")
-})
-
 test("clients that send no mode keep the refusal, and unknown modes are refused", async t => {
   const { api, texts } = setup(t)
   await api(chief, "POST", { text: "one", send_mode: "steer" })

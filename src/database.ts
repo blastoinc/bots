@@ -1,4 +1,5 @@
 import { recall } from "./blasto-runtime.ts"
+import { cleanupRemoved } from "./cleanup.ts"
 import { d1, mysql, type Driver, type Statement } from "./drivers.ts"
 import { en, type Key } from "./i18n/messages.ts"
 
@@ -220,6 +221,8 @@ export class Database {
       this.local.put(installationKey, id)
       this.local.put(stateKey, choice)
       this.local.delete(restoringKey)
+      // This installation owns the database now, so the tracked store also removes retired records there.
+      cleanupRemoved(this.kv, true)
       // Resume restored work.
       await this.wake(Date.now() + 1000)
     } else {
@@ -279,7 +282,10 @@ export class Database {
         part = Number(row.part)
         text += row.v
       }
-      if (rows.length < 20) return save()
+      if (rows.length < 20) {
+        save()
+        return
+      }
     }
   }
 

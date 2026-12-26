@@ -178,7 +178,7 @@ test("chat creates a schedule and polls jobs without dispatching a second turn o
 
 test("schedule overrides respect model compatibility and inherit speed from the bot", async t => {
   const { api, calls } = setup(t)
-  await api("bots/chief", "PUT", { routing: { model: "claude-opus-4-6", provider: "claude", speed_mode: "fast" } })
+  await api("settings", "PUT", { default_model: "claude-opus-4-6", default_provider: "claude", speed_mode: "fast" })
   await api(route, "POST", { trigger, task: { prompt: "Check mail", model: "gpt-5" } }, 201)
   assert.deepEqual(calls.at(-1).body.task, { prompt: "Check mail", kind: "research", model: "gpt-6.2-sol", speed_mode: "fast" })
   assert.equal(calls.at(-1).headers["X-Blasto-Provider"], undefined)

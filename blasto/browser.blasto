@@ -1,0 +1,7 @@
+// Viewport sizes accepted for live browser sessions.
+import { yesNo } from "./text.blasto";
+
+export function viewportOk(raw: string): string {
+    const size: float[] = JSON.parse(raw);
+    return yesNo(size.length === 2 && size.every(n => n >= 200.0 && n <= 4096.0 && Math.floor(n) === n));
+}

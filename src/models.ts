@@ -89,13 +89,13 @@ export function providerName(value: unknown) {
   return value
 }
 
-export function describe(model: string, difficulty: Bot["routing"]["difficulty"] = "auto"): ModelInfo {
+export function describe(model: string, difficulty: NonNullable<Bot["routing"]>["difficulty"] = "auto"): ModelInfo {
   const { family, speed } = label(model, difficulty)
   return { model, family, speed }
 }
 
 export function botModel(bot: Bot, override = "auto") {
-  return describe(override === "auto" ? bot.routing.model || "auto" : override, bot.routing.difficulty)
+  return describe(override === "auto" ? bot.routing?.model || "auto" : override, bot.routing?.difficulty ?? "auto")
 }
 
 const list = (models: string[], extra: (string | undefined)[]) =>

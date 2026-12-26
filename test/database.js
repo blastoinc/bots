@@ -104,6 +104,23 @@ for (const { name, provider, binding, skip, create, offline } of targets) {
     assert.deepEqual(c.local.get("team"), owned.team)
   })
 
+  test(name + " saves the cleanup of restored retired records", { skip }, async t => {
+    const { start, driver } = await setup(t)
+    const team = { bots: [{ id: "chief", routing: { model: "opus" } }], rooms: [], settings: {} }
+    const a = await start({ ...owned, team, system_context: { entries: [] }, "remote/s1": 1, "tenant/ada/remote/team": team })
+    await a.database.select(choice)
+    await a.database.flush()
+
+    const b = await start({}, true)
+    await b.database.ready()
+    await b.database.flush()
+    assert.equal(b.database.status().pending_writes, 0)
+    const [rows] = await driver.batch([["SELECT k,v FROM bots_kv"]])
+    const clean = { ...team, bots: [{ id: "chief" }] }
+    assert.deepEqual(Object.fromEntries(rows.map(({ k, v }) => [k, decode(v)])),
+      { ...owned, team: clean, "tenant/ada/remote/team": clean })
+  })
+
   test(name + " saves edits and deletions made while a write is in progress", { skip }, async t => {
     const { start } = await setup(t)
     const a = await start(owned)
@@ -263,8 +280,7 @@ test("setup uses the connected database and does not ask for a choice", sqlite, 
   const { api, database } = await application(t, { DB: fakeD1() })
   const { onboarding } = await api("state")
   assert.equal(onboarding.step, "url")
-  const { config, database_status } = await api("storage/config")
-  assert.deepEqual(config.database, { provider: "d1", binding: "DB" })
+  const { database_status } = await api("storage/status")
   assert.deepEqual([database_status.active, database_status.recommended], ["d1", "hyperdrive"])
   assert.match((await api("setup/walkthrough")).steps[1].label, /D1/)
   await api("onboarding", "POST", { action: "restart" })
@@ -273,15 +289,11 @@ test("setup uses the connected database and does not ask for a choice", sqlite, 
   assert.equal(database.status().pending_writes, 0)
 })
 
-test("a pinned database skips the setup question and stays editable elsewhere", sqlite, async t => {
+test("a pinned database skips the setup question", sqlite, async t => {
   const { api, database } = await application(t, { DATABASE_PROVIDER: "d1", DB: fakeD1() })
   await database.ready()
   assert.equal((await api("state")).onboarding.step, "url")
-  const { config } = await api("storage/config")
-  assert.equal(config.database.provider, "d1")
-  await api("storage/config", "PUT", { ...config, object_storage: { provider: "local" } })
-  const failure = await api("storage/config", "PUT", { database: { provider: "durable_object" } }, 400)
-  assert.equal(failure.error, en.databasePinned)
+  assert.equal((await api("storage/status")).database_status.active, "d1")
 })
 
 test("saved provider metadata never activates a database on upgrade", sqlite, async t => {
@@ -289,13 +301,10 @@ test("saved provider metadata never activates a database on upgrade", sqlite, as
   const { api, database, env } = await application(t, {}, { ...owned, "storage/config": saved })
   assert.equal(await database.ready(), true)
   assert.equal(database.status().active, "durable_object")
-  // Without the binding, saving still records the settings.
-  const pending = await api("storage/config", "PUT", { database: saved.database })
-  assert.deepEqual([pending.config, pending.database_status.active], [saved, "durable_object"])
+  await api("state")
+  assert.equal(database.kv.get("storage/config"), undefined)
   env.DB = fakeD1()
   assert.equal(database.status().active, "durable_object")
-  const active = await api("storage/config", "PUT", { database: saved.database })
-  assert.equal(active.database_status.active, "d1")
 })
 
 test("requests wait for a new installation's database and alarms save pending writes", sqlite, async t => {

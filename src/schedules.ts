@@ -6,7 +6,7 @@ import { localeFor } from "./i18n/locale-format.ts"
 import type { Language } from "./i18n/languages.ts"
 import type { Context } from "./sharing.ts"
 import { actionContext, redactJob, safetyFailure, trustFeatures, trustResponse } from "./trust.ts"
-import { object } from "./system-context.ts"
+import { object } from "./answers.ts"
 import { routeTurn, withDefaults, type Bot, type Room } from "./team.ts"
 import { SPEED_MODES } from "./models.ts"
 import { decide, recall, rule } from "./blasto-runtime.ts"
@@ -73,8 +73,8 @@ function input(data: Raw, bot: Bot, context: Context, current?: Schedule) {
     if (typeof prompt !== "string" || !prompt.trim()) invalid()
     if (task.speed_mode !== undefined && !SPEED_MODES.includes(task.speed_mode)) invalid()
     if (["provider", "model"].some(k => task[k] != null && typeof task[k] !== "string")) invalid()
-    const routing = current ? { difficulty: bot.routing.difficulty, model: base.model, provider: base.provider,
-      speed_mode: base.speed_mode } : bot.routing
+    const routing = current ? { difficulty: bot.routing?.difficulty ?? "auto", model: base.model, provider: base.provider,
+      speed_mode: base.speed_mode } : bot.routing ?? { difficulty: "auto" }
     const { model, provider, speed_mode } = routeTurn(routing, {
       model: task.model, provider: task.provider, speed_mode: task.speed_mode,
     })

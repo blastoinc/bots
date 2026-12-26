@@ -194,7 +194,7 @@ test("CORE failures never retry on the public URL", async t => {
     throw Error("offline")
   } }
   const request = setup({ ...env, CORE }).client("default")
-  for (const path of ["trust/approvals", "schedules", "remote-sessions"]) {
+  for (const path of ["trust/approvals", "schedules", "browser/sessions"]) {
     const result = await request(path, "GET", undefined, 403)
     assert.equal(result.code, "safety_attestation_required")
   }
@@ -216,7 +216,8 @@ test("bot and file CRUD, room membership cleanup and no reseeding", async () => 
   const { api } = setup()
   const bot = await api("bots", "POST", { name: "Writer" })
   const path = "bots/" + bot.id
-  assert.equal(bot.routing.difficulty, "auto")
+  assert.equal(bot.active_model.model, "auto")
+  assert.equal("routing" in bot, false)
   await api(path, "PUT", { role: "Editing" })
   const f = await api(path + "/files", "POST", { name: "notes", content: "hello" })
   await api(path + "/files/" + f.id, "PUT", { content: "new" })
@@ -826,7 +827,7 @@ test("task alarms notify a verified owner without forwarding private job data", 
   await task({ status: "failed", error: "private error" })
   assert.equal(sent.length, 3)
   assert.match(sent[0].text, /milestone/)
-  assert.match(sent[1].text, /Planning Worksheet/)
+  assert.match(sent[1].text, /bot conversation/)
   assert.match(sent[2].text, /Worker health/)
   assert.ok(!JSON.stringify(sent).includes("private"))
 })
@@ -1148,6 +1149,8 @@ test("the scoped catalog keeps offline choices and applies Core aliases before t
   const team = starters()
   team.bots[0].routing = { difficulty: "auto", model: "gpt-5", provider: "codex" }
   db.put("team", { ...team, settings: { default_model: "custom-legacy" } })
+  db.put("system_context", { entries: [] })
+  db.put("chat_send_mode", "steer")
   const before = writes()
   const calls = []
   t.mock.method(globalThis, "fetch", async url => {
@@ -1169,14 +1172,18 @@ test("the scoped catalog keeps offline choices and applies Core aliases before t
   assert.equal(catalog.models[1].status, "offline")
   assert.equal(catalog.models[1].speed_mode, "fast")
   assert.deepEqual(catalog.models[1].speed_modes, ["standard", "fast"])
-  assert.equal(state.bots[0].routing.model, "gpt-6.3-astra")
+  assert.equal("routing" in state.bots[0], false)
+  assert.equal(state.bots[0].active_model.model, "my-current")
   assert.equal(state.bots[1].active_model.model, "my-current")
   assert.equal(state.settings.default_model, "my-current")
-  assert.equal(writes(), before)
+  assert.equal(db.get("system_context"), undefined)
+  assert.equal(db.get("chat_send_mode"), undefined)
+  assert.equal("routing" in db.get("team").bots[0], false)
+  assert.equal(db.get("team").settings.default_model, "custom-legacy")
   assert.equal(calls.filter(path => path === "/api/ai/models").length, 1)
   assert.ok(!calls.includes("/api/config"))
   await api("settings", "PUT", { max_hops: 4 })
-  assert.equal(db.get("team").bots[0].routing.model, "gpt-6.3-astra")
+  assert.equal("routing" in db.get("team").bots[0], false)
   assert.equal(db.get("team").settings.default_model, "my-current")
 })
 
@@ -1193,8 +1200,8 @@ test("legacy bot and profile selections migrate on read and persist on the next 
   const ada = client("ada", "project")
   const before = writes()
   const state = await ada("state")
-  assert.deepEqual(state.bots[0].routing, { difficulty: "high", model: "claude-opus-5-6", smart_routing: false })
-  assert.equal(state.bots[1].routing.model, undefined)
+  assert.equal("routing" in state.bots[0], false)
+  assert.equal(state.bots[0].active_model.model, "gemini-4-neon")
   assert.equal(state.bots[1].active_model.model, "gemini-4-neon")
   assert.equal(state.settings.default_model, "gemini-4-neon")
   assert.equal(state.settings.voice_model, settings.voice_model)
@@ -1202,16 +1209,17 @@ test("legacy bot and profile selections migrate on read and persist on the next 
   assert.equal(state.providers[0].status, "offline")
   assert.equal((await api()).settings.default_model, "auto")
   assert.equal(db.get(key).settings.chat_model, "gemini-2.5-flash")
-  assert.equal(writes(), before)
   await ada("onboarding", "POST", { revision: 2, text: "Finish" })
   assert.equal(db.get("tenant/ada/project/onboarding").providers.openai.model, "gpt-6-luna")
   await ada("bots/chief", "PUT", { pinned: true })
-  assert.equal(db.get(key).bots[0].routing.model, "claude-opus-5-6")
+  assert.equal("routing" in db.get(key).bots[0], false)
   assert.equal(db.get(key).settings.default_model, "gemini-4-neon")
   reload()
   assert.equal((await ada("state")).settings.default_model, "gemini-4-neon")
   assert.equal((await ada("threads/engineer/context")).context_usage.model, "gemini-4-neon")
-  assert.equal((await ada("bots", "POST", { name: "Reviewer", routing: { model: "grok-3" } })).routing.model, "grok-4.7")
+  const created = await ada("bots", "POST", { name: "Reviewer", routing: { model: "grok-3" } })
+  assert.equal("routing" in created, false)
+  assert.equal(created.active_model.model, "gemini-4-neon")
   await ada("settings", "PUT", { model: "claude-3-5-haiku" })
   assert.equal(db.get(key).settings.default_model, "claude-haiku-5-5")
   assert.equal((await client("ada")("state")).settings.default_model, "auto")
@@ -1238,7 +1246,7 @@ test("state keeps its suggestions when Core is offline, older or malformed", asy
   assert.equal(state.providers.length, 2)
 })
 
-test("messages and bots accept provider and smart_routing while older requests still work", async t => {
+test("messages accept provider and smart_routing while older requests still work", async t => {
   const { api, step, tasks, client, calls, wait } = routingCore(t, () => Response.json({ model_catalog: { providers: served } }))
   const path = "threads/chief/messages"
   const send = async data => {
@@ -1257,23 +1265,17 @@ test("messages and bots accept provider and smart_routing while older requests s
   assert.deepEqual(await send({ smart_routing: false }), { ...auto, provider: "claude", auto_model_selection: false })
   assert.deepEqual(await send({ provider: "router", model: "shared/opus" }), { ...auto, provider: "router", model: "shared/opus" })
 
-  // Once the catalog is known, a bare model gets a provider that serves it, preferring the bot's own.
+  // Once the catalog is known, a bare model gets a provider that serves it.
   await api()
   assert.deepEqual(await send({ model: "shared/opus" }), { ...auto, provider: "claude", model: "shared/opus" })
   assert.deepEqual(await send({ model: "gpt-6-luna" }), { ...auto, model: "gpt-6-luna" })
-  const legacy = await api("bots/chief", "PUT", { routing: { difficulty: "low", provider: "router", model: "" } })
-  assert.deepEqual(legacy.routing, { difficulty: "low", provider: "router", model: "" })
-  assert.deepEqual(await send({ model: "shared/opus" }), { difficulty: "low", provider: "router", model: "shared/opus" })
-
-  const saved = await api("bots/chief", "PUT", { routing: { provider: "", smart_routing: false } })
-  assert.equal(saved.routing.smart_routing, false)
-  assert.equal((await api("bots/chief", "PUT", { routing: { difficulty: "high" } })).routing.smart_routing, false)
-  assert.equal("smart_routing" in (await api("bots/chief", "PUT", { routing: { smart_routing: null } })).routing, false)
+  const ignored = await api("bots/chief", "PUT", { routing: { difficulty: "low", provider: "router", model: "" } })
+  assert.equal("routing" in ignored, false)
+  assert.deepEqual(await send({ model: "shared/opus" }), { ...auto, provider: "claude", model: "shared/opus" })
 
   const owner = client("default")
   for (const bad of [{ provider: "a b" }, { provider: 1 }, { smart_routing: "yes" }])
     await owner(path, "POST", { text: "Hi", ...bad }, 400)
-  await owner("bots/chief", "PUT", { routing: { smart_routing: "yes" } }, 400)
   assert.ok(calls.every(c => !("X-Blasto-User-Id" in c.headers)))
 })
 

@@ -144,10 +144,6 @@ test("a refused message stays in the chat but never reaches a later prompt", asy
   let { messages } = await api(chief)
   assert.equal(messages.at(-1).text, catalogs.en.trust_safety_blocked)
   assert.equal(messages.at(-1).safety_blocked, true)
-  // Notes learned from the message are forgotten with it.
-  const notes = db.get("system_context").entries
-  assert.equal(notes.length, 2)
-  assert.ok(notes.every(e => !e.active))
 
   await say("What is the weather?")
   messages = (await api(chief)).messages
@@ -160,17 +156,12 @@ test("a refused message stays in the chat but never reaches a later prompt", asy
   assert.ok(prompt().includes("What is the weather?"))
 })
 
-test("a refused message that repeats itself leaves no note, and an earlier note survives a refused repeat", async t => {
-  const { say, prompt, db } = setup(t, { providers: [provider("ollama")], submit: blockSecret })
-  const notes = () => db.get("system_context").entries.map(e => [e.content, e.active])
+test("a refused message stays out of later prompts", async t => {
+  const { say, prompt } = setup(t, { providers: [provider("ollama")], submit: blockSecret })
   await say("I prefer tea. I prefer tea.\nRemember that i prefer  TEA. " + secret)
-  assert.deepEqual(notes(), [["I prefer tea.", false]])
   await say("What is the weather?")
-  assert.doesNotMatch(prompt(), /prefer tea/i)
-
+  assert.doesNotMatch(prompt(), new RegExp(secret))
   await say("I prefer coffee.")
-  await say("I prefer coffee. I prefer coffee. " + secret)
-  assert.deepEqual(notes(), [["I prefer tea.", false], ["I prefer coffee.", true]])
   await say("Anything else?")
   assert.ok(prompt().includes("I prefer coffee."))
 })

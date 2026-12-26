@@ -13,7 +13,6 @@ export function under(path: string, root: string): boolean {
 
 // Match whole path segments. The host extracts IDs and checks access.
 export function workspaceRoute(path: string): string {
-    if (under(path, "/api/context/system") || under(path, "/api/worksheets")) return "planning";
     if (path === "/api/health" || path === "/api/workers" || path === "/api/capabilities") return "discovery";
     if (under(path, "/api/setup/walkthrough") || under(path, "/api/email")
         || under(path, "/api/notifications/email") || under(path, "/api/invites")) return "setup";

@@ -481,10 +481,8 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
   assert.doesNotMatch(visible(reply), jargon)
   assert.match(visible(reply), /Morning brief/)
   for (const [raw, plain] of [
-    ["Blasto Core returned HTTP 502", en.noteFailed], ["Blasto Core failed Traceback: KeyError", en.noteWorker],
-    ["Blasto Core blocked exit code 1: {\"error\":\"Not logged in\"}", en.noteAuth],
-    ["Blasto Core blocked exit code 1: worker failed", en.noteWorker],
-    ["Unexpected token '<', \"<html>\" is not valid JSON", en.noteWorker], [es.http.replace("{{status}}", "500"), en.noteFailed],
+    ["Blasto Core returned HTTP 502", en.noteFailed], ["Blasto Core failed Traceback: KeyError", en.noteFailed],
+    ["Unexpected token '<', \"<html>\" is not valid JSON", en.noteFailed], [es.http.replace("{{status}}", "500"), en.noteFailed],
     [en.timedOut, en.noteSlow], ["The operation was aborted due to timeout", en.noteSlow], [en.noReport, en.noteNoReply],
     [en.offline, en.noteOffline], [en.badToken, en.noteAccess], ["Maximum hop limit reached (4).", en.noteHandoffs],
     ["Vibe sync failed. Retry with event ID 12", en.noteVibe],
@@ -494,7 +492,7 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
     assert.equal(box.querySelector("details.tech small").textContent, raw, "The original stays available")
   }
   for (const text of [crisis, en.trust_safety_blocked, en.trust_approval_required, en.trust_uncertain, en.removed,
-    en.replyRunning, en.replyQueued, en.replySlow, en.replyExpired, en.jobGone]) {
+    en.replyRunning, en.replyQueued, en.replySlow, en.replyExpired, en.jobGone, en.noteAuth, en.noteWorker]) {
     const box = draw(note(text))
     assert.ok(visible(box).startsWith(text), text)
     assert.equal(box.querySelector("details"), null)

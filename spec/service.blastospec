@@ -1844,7 +1844,7 @@
           "auth": "bearer_or_session",
           "notes": "Implemented alias of POST /api/vcs/github/repos."
         },
-        {"method": "GET", "path": "/api/workers", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "capabilities": {"type": "object"}, "core_connected": {"type": "boolean"}, "workers": {"type": "array"}, "summary": {"type": "object"}, "message": {"type": "string"}}, "notes": "Implemented. Flat JSON. Worker telemetry and a fleet summary from Core. Without Core, or with a Core that does not report workers, workers is empty and message says why."},
+        {"method": "GET", "path": "/api/workers", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "capabilities": {"type": "object"}, "core_connected": {"type": "boolean"}, "workers": {"type": "array"}, "summary": {"type": "object"}, "message": {"type": "string"}}, "notes": "Implemented. Flat JSON. Worker telemetry and a fleet summary from Core. Without Core, or with a Core that does not report workers, workers is empty and message says why."}
       ]
     },
     {

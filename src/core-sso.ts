@@ -276,6 +276,19 @@ function fromCore(token: string, env: SsoConfig) {
   }
 }
 
+// Requests that arrive together share one question to Core. Each one still checks the answer against its own session.
+const asking = new WeakMap<SyncKvStorage, Map<string, ReturnType<typeof introspect>>>()
+function confirmSession(db: SyncKvStorage, env: SsoConfig, http: typeof fetch, sid: string) {
+  const running = asking.get(db) ?? new Map<string, ReturnType<typeof introspect>>()
+  asking.set(db, running)
+  let answer = running.get(sid)
+  if (!answer) {
+    answer = introspect(env, http, sid).finally(() => running.delete(sid))
+    running.set(sid, answer)
+  }
+  return answer
+}
+
 /** Accepts a local session token or a Core access token. Confirms it with Core at most every 15 seconds. */
 export async function validateSession(db: SyncKvStorage, token: string, env: SsoConfig, http = fetch): Promise<Session | null> {
   const key = sessionPrefix + await digest(token)
@@ -293,7 +306,7 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
   if (state === "end") return end()
   if (state === "fresh") return session
   // An outage throws and keeps the session, so nobody gets in and nobody is signed out.
-  const found = await introspect(env, http, session.core_sid)
+  const found = await confirmSession(db, env, http, session.core_sid)
   // Another request may have signed out in the meantime.
   if (!db.get(key)) return null
   if (!found || found.user.sub !== session.sub || !allowed(found.user) || revoked(db, session.core_sid)) return end()

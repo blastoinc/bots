@@ -62,6 +62,12 @@ export function workBusy(raw: string): string {
     return flag(input, "late") ? "no" : "yes";
 }
 
+// How many milliseconds an open page waits between reads. active: a bot is replying. idle: nothing is running.
+// hidden: the tab is in the background, where the page reads only the unread counts for its title.
+export function chatPolling(): string {
+    return record(["active", "1500", "idle", "6000", "hidden", "60000"]);
+}
+
 // The other bots in a group do not wait for a reply that is past its deadline.
 export function turnRotate(raw: string): string {
     const input: Facts = JSON.parse(raw);

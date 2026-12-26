@@ -170,7 +170,7 @@
     },
     {
       "id": "theme-preference",
-      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads the versioned /blasto-ui.css. src/theme_ui.ts holds the only color tokens. Light is Warm Light: ivory #FAF9F5 and #F5F4EE, white cards, ink #141413 and a coral accent. Dark is Focused Dark: charcoal #1A1A19 and #141413, raised #262624, ink #EFECE6, coral #D97757 and hairlines between replies. System follows prefers-color-scheme. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
+      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads /blasto-ui.css by its content hash. src/theme_ui.ts holds the only color tokens. Light is Warm Light: ivory #FAF9F5 and #F5F4EE, white cards, ink #141413 and a coral accent. Dark is Focused Dark: charcoal #1A1A19 and #141413, raised #262624, ink #EFECE6, coral #D97757 and hairlines between replies. System follows prefers-color-scheme. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
       "severity": "must"
     },
     {
@@ -216,6 +216,16 @@
     {
       "id": "job-status-checks",
       "rule": "blasto/polling.blasto decides what each GET /api/jobs/{id} result means and when to check again. Retry timeouts, network errors, HTTP 408, 429 and 5xx with a backoff of 2 to 30 seconds. Only repeat the read, never the submission. Stop at once when the turn is steered. poll_timeout_s (default 180) is how long a reply may take before the chat says so. A job that is still waiting, queued or running then keeps its ID on the turn, the chat gets one short note, thinking stays true and checks slow down from 5 to 60 seconds for up to 24 hours, so a late reply still lands in the same conversation. A late turn never blocks settings, other bots in a group or removing the conversation. Never check a job on another Core URL or project. HTTP 404 and 410 and the statuses deleted, cancelled, canceled and stopped end the turn with a plain note that the request was removed or cancelled. Other refusals and Core Safety responses end the turn at once.",
+      "severity": "must"
+    },
+    {
+      "id": "web-chat-reading",
+      "rule": "blasto/polling.blasto decides how often an open web page reads: every 1.5 seconds while a bot replies, every 6 seconds when idle and every 60 seconds in a hidden tab, where only GET /api/state/unread is read for the title and app badge. Coming back to the tab reads at once. Reads of one conversation never overlap. A sent message appears in the chat, or in the queue while a bot replies, before the server answers. After a failure remove it, return the text and files to the composer of the same conversation above anything typed since, and show one error. The page keeps up to 20 opened conversations in memory only, shows them at once while the current messages load, and drops them when the workspace is loaded again. A 403 or 404 removes the saved copy and clears the chat. Never write messages to browser storage.",
+      "severity": "must"
+    },
+    {
+      "id": "web-asset-caching",
+      "rule": "blasto/delivery.blasto decides how long browsers keep /blasto-ui.css and /blasto-ui.js. Pages address them by content hash in v. Only the current hash is public, max-age=31536000, immutable. Any other address is public for 5 minutes with an ETag and answers 304 to a matching If-None-Match. Pages, API answers and anything with account data are never publicly cacheable.",
       "severity": "must"
     },
     {
@@ -383,7 +393,7 @@
         },
         {
           "method": "GET", "path": "/blasto-ui.css", "auth": "none",
-          "notes": "Shared Blasto UI styles from vendor/blasto-ui. Public because sign-in and suspension pages use them. Cached for a year with a version query, otherwise for an hour."
+          "notes": "Shared Blasto UI styles from vendor/blasto-ui. Public because sign-in and suspension pages use them. Cached for a year when v is the current content hash, otherwise for 5 minutes with an ETag."
         },
         {
           "method": "GET", "path": "/blasto-ui.js", "auth": "none",

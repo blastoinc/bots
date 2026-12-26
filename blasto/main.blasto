@@ -19,7 +19,8 @@ import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } 
 import { subscriptionError } from "./push.blasto";
 import { worksheetAnswer, worksheetQuestion, worksheetStatus } from "./worksheets.blasto";
 import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attachments.blasto";
-import { entryMerge, entryOk, entryRefused, globalContextAdmin, learnCategories, memoryAccess, memoryBudget, memoryCard, memoryChange, memoryClear, memoryClock, memoryLearn, memoryPeer, memoryPriorities, memoryReply, memorySettings, memorySync, memoryVisible } from "./memory.blasto";
+import { importFormat, importPolicy, importSpeaker, importStatements } from "./import.blasto";
+import { entryMerge, entryOk, entryRefused, globalContextAdmin, learnCategories, memoryAccess, memoryBudget, memoryCandidates, memoryCommit, memoryPreview, memoryStatus, memoryTeam, memoryCard, memoryChange, memoryClear, memoryClock, memoryLearn, memoryPeer, memoryPriorities, memoryReply, memorySettings, memorySync, memoryVisible } from "./memory.blasto";
 import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
@@ -125,6 +126,15 @@ function dispatch(op: string, input: string): string {
     if (op === "attachment-disposition") return attachmentDisposition(input);
     if (op === "memory-priorities") return memoryPriorities(input);
     if (op === "memory-budget") return memoryBudget(input);
+    if (op === "import-policy") return importPolicy(input);
+    if (op === "import-format") return importFormat(input);
+    if (op === "import-speaker") return importSpeaker(input);
+    if (op === "import-statements") return importStatements(input);
+    if (op === "memory-team") return memoryTeam(input);
+    if (op === "memory-preview") return memoryPreview(input);
+    if (op === "memory-candidates") return memoryCandidates(input);
+    if (op === "memory-status") return memoryStatus(input);
+    if (op === "memory-commit") return memoryCommit(input);
     if (op === "memory-route") return memoryRoute(input);
     if (op === "memory-gate") return memoryGate(input);
     if (op === "memory-owner") return memoryOwner(input);

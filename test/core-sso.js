@@ -596,3 +596,54 @@ test("peer sync resolves a Core owner and a member whose subject equals the loca
   assert.deepEqual((await memory(c)).entries.map(e => e.content), [member.sub])
   assert.equal((await memory(c, "/sync", post({ revision: 0 }))).user_ref, member.sub)
 })
+
+test("imports check Core identity and admin role again on commit, even for owners using the same workspace", async () => {
+  const c = client()
+  await c.login(installer)
+  const scope = "global"
+  const preview = await memory(c, "/import/preview", post({ scope, text: "We use UTC" }))
+  const commit = post({ scope, preview_id: preview.preview_id, items: [0] })
+  await memory(c, "/import/commit", post({ ...commit.body, scope: "user" }), 404)
+  await c.login({ ...installer, sub: "different-owner" })
+  await memory(c, "/import/commit", commit, 404)
+  await c.login(member)
+  await memory(c, "/import/preview", post({ scope, text: "We use UTC" }), 403)
+  await memory(c, "/import/commit", commit, 403)
+  await c.login(installer)
+  await memory(c, "/import/commit", commit)
+  const { entries } = await memory(c, "?scope=global")
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].updated_by, installer.sub)
+})
+
+test("import push uses only the reviewed tier with the signed-in subject and never follows supplied settings", async t => {
+  const c = client()
+  const pushes = []
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const payload = JSON.parse(init.body)
+    pushes.push({ url, headers: new Headers(init.headers), payload })
+    return Response.json({ ok: true, user_ref: payload.user_ref, org_id: payload.org_id, global_entries: [] })
+  })
+  await c.login(installer)
+  await memory(c, "/settings", { method: "PUT", body: { peers: { vibe_url: "https://vibe.test" }, peer_tokens: { vibe_token: "test-only" } } })
+  for (const scope of ["global", "user"]) {
+    if (scope === "user") await c.login(member)
+    const preview = await memory(c, "/import/preview", post({ scope, text: "My goal is " + scope }))
+    const committed = await memory(c, "/import/commit", post({ scope, preview_id: preview.preview_id, items: [0],
+      user_ref: "wrong", peers: { vibe_url: "https://ignored.test" }, peer_tokens: { vibe_token: "ignored" } }))
+    assert.deepEqual(committed.peer_status, { vibe_url: "ok" })
+  }
+  assert.equal(pushes.length, 2)
+  for (const { url, headers } of pushes) {
+    assert.equal(url, "https://vibe.test/api/context/system/sync")
+    assert.equal(headers.get("Authorization"), "Bearer test-only")
+  }
+  const [company, personal] = pushes.map(call => call.payload)
+  assert.equal(company.entries, undefined)
+  assert.equal(company.user_ref, undefined)
+  assert.equal(company.org_id, "default")
+  assert.equal(company.global_entries[0].scope, "global")
+  assert.equal(personal.global_entries, undefined)
+  assert.equal(personal.user_ref, member.sub)
+  assert.equal(personal.entries[0].scope, "user")
+})

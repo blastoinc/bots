@@ -43,7 +43,7 @@ test("version and capabilities are additive for legacy teams", async () => {
       in_app_docs: true, help_assistant: true, attachments: true, context_budget: true,
       conversation_archive: true, chat_steer_queue: true,
       system_context: true, worksheets: true, structured_questions: true,
-      context_global: true, memory_clear: true, memory_export: true, memory_import: false, clear_epoch: true,
+      context_global: true, memory_clear: true, memory_export: true, memory_import: true, clear_epoch: true,
       multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
       shared_spaces: true, vibe_bot_activity: true,
       browser_control: true, browser_stream: true, human_takeover: true,

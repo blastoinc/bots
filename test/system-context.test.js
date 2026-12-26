@@ -298,7 +298,8 @@ test("reserved context routes never target entries with the same IDs", async () 
     await api(path + "/" + id + "/pin", "POST", {}, 404)
   }
   await api(path + "/%63lear", "PATCH", { content: "Changed" }, 404)
-  for (const action of ["preview", "commit"]) await api(path + "/import/" + action, "POST", {}, 404)
+  await api(path + "/import/preview", "POST", {}, 400)
+  await api(path + "/import/commit", "POST", {}, 404)
   assert.deepEqual((await api()).entries.map(e => e.id), ids)
 })
 
@@ -745,4 +746,231 @@ test("automatic repeats cannot save a cleared phrase under another existing ID",
   await api(path + "/learn", "POST", { entry: { id: "second", content: "Keep this" } })
   await api(path + "/learn", "POST", { entry: { id: "second", content: " OLD  note " } })
   assert.deepEqual((await api()).entries.map(e => e.content), ["Keep this"])
+})
+
+const previewPath = path + "/import/preview"
+const commitPath = path + "/import/commit"
+
+test("import is an explicit review, keeps settings unchanged and consumes only valid previews once", async () => {
+  const { api, db } = setup()
+  const config = { auto_learn: false, peers: { vibe_url: "https://peer.test" }, peer_tokens: { vibe_token: "test-only" } }
+  await api(path + "/settings", "PUT", config)
+  const before = await api()
+  const override = { peers: { vibe_url: "https://ignored.test" }, peer_tokens: { vibe_token: "ignored" }, auto_learn: true }
+  const preview = await api(previewPath, "POST", { source: "chatgpt", ...override,
+    text: "1. My name is Sam\n- I love tea\n• Always use UTC\nBrief answers\nMy goal is to publish\nOK" })
+  assert.equal(preview.source, "chatgpt")
+  assert.equal(preview.format_detected, "chatgpt_memory")
+  assert.match(preview.preview_id, /^imp_/)
+  assert.equal(preview.scope, "user")
+  assert.equal(preview.counts.new, 5)
+  assert.equal(preview.counts.skipped, 1)
+  assert.deepEqual(preview.items.map(e => e.category), ["background", "interest", "convention", "preference", "goal"])
+  assert.ok(preview.items.every((e, i) => e.index === i && e.selected && e.status === "new"))
+  assert.ok(preview.items[3].confidence < preview.items[0].confidence)
+  assert.deepEqual(await api(), before)
+  const id = { preview_id: preview.preview_id }
+  for (const items of [[{ index: 0 }, { index: 5 }], [{ candidate_id: "fake" }], [0, 0],
+    [{ index: 1, candidate_id: "c1" }], [{ index: 0, category: "unsupported" }]]) {
+    await api(commitPath, "POST", { ...id, items }, 400)
+    assert.deepEqual(await api(), before)
+  }
+  const result = await api(commitPath, "POST", { ...id, sync: false, ...override, items: [
+    { candidate_id: "c1", content: "Read more books", category: "goal", id: "forged", source_service: "core" },
+    { index: 1, selected: false }, { index: 2, selected: true },
+  ] })
+  assert.equal(result.imported_count, 2)
+  assert.equal(result.skipped_count, 1)
+  assert.equal(result.merged_count, 0)
+  assert.deepEqual(result.peers, {})
+  const after = await api()
+  assert.equal(after.revision, before.revision + 2)
+  assert.equal(after.auto_learn, false)
+  assert.deepEqual(after.peers, before.peers)
+  assert.equal(db.get("org/default/system_context_peer_tokens").vibe_token, "test-only")
+  assert.deepEqual(after.entries.map(e => [e.content, e.category]), [["Read more books", "goal"], ["Always use UTC", "convention"]])
+  assert.ok(after.entries.every(e => e.source_service === "bots" && e.id !== "forged" &&
+    e.source_ref === "import:chatgpt:" + id.preview_id && e.status === "approved"))
+  await api(commitPath, "POST", { ...id, items: [1] }, 404)
+  assert.deepEqual(db.list({ prefix: "memory_import_" }), [])
+})
+
+test("imports compare normalized content only within the target tier and revive cleared entries by explicit choice", async () => {
+  const { api } = setup()
+  const draft = { explicit: true, entry: { category: "convention", content: "We use UTC" } }
+  const [original] = (await api(path + "/learn", "POST", draft)).learned
+  const same = { text: "we use   utc" }
+  assert.equal((await api(previewPath, "POST", { ...same, scope: "global" })).items[0].status, "new")
+  const duplicate = await api(previewPath, "POST", same)
+  assert.equal(duplicate.counts.duplicate, 1)
+  assert.equal(duplicate.items[0].selected, false)
+  assert.equal(duplicate.items[0].duplicate_of, original.id)
+  const merged = await api(commitPath, "POST", { preview_id: duplicate.preview_id, items: [0] })
+  assert.equal(merged.merged_count, 1)
+  assert.equal((await api()).entries.length, 1)
+  await api(path + "/clear", "POST", { confirm: "CLEAR" })
+  const tombstone = (await api(path + "?include_forgotten=true")).entries[0]
+  const forgotten = await api(previewPath, "POST", same)
+  assert.equal(forgotten.items[0].status, "forgotten_before")
+  assert.equal(forgotten.candidates[0].status, "previously_forgotten")
+  assert.equal(forgotten.items[0].selected, false)
+  assert.equal(forgotten.counts.forgotten_before, 1)
+  await api(commitPath, "POST", { preview_id: forgotten.preview_id, items: [{ candidate_id: "c1" }] })
+  const [saved] = (await api()).entries
+  assert.equal(saved.version, tombstone.version + 1)
+  assert.equal(saved.clear_epoch, tombstone.clear_epoch)
+  assert.equal(saved.id, original.id)
+  assert.equal(saved.active, true)
+})
+
+test("previews, storage and committed edits never retain credentials or Company contact details", async () => {
+  const { api, db } = setup()
+  const scope = "global"
+  const text = ["A shared rule password=synthetic", "-----BEGIN PRIVATE KEY-----\nkey material\n-----END PRIVATE KEY-----",
+    "123-45-6789", "4111 1111 1111 1111", "Email sam@example.test", "+1 (202) 555-0137", "Keep meetings short"].join("\n")
+  const { preview_id, items, counts } = await api(previewPath, "POST", { text, scope })
+  assert.equal(counts.dropped_secret, 3)
+  assert.equal(counts.secret_removed, 3)
+  assert.ok(items.slice(1, 4).every(e => e.status === "dropped_secret" && !e.selected))
+  assert.ok(items.slice(4, 6).every(e => e.status === "secret_removed" && !e.selected))
+  assert.equal(items[6].selected, true)
+  assert.equal(db.get(companyKey), undefined)
+  const sensitive = /synthetic|key material|123-45|4111|example\.test|555-0137|editedsecret|123456789/
+  assert.doesNotMatch(JSON.stringify([items, db.list({ prefix: "" })]), sensitive)
+  const result = await api(commitPath, "POST", { scope, preview_id, items: [
+    { index: 0 }, { index: 1, selected: true, content: "Attempted override" },
+    { index: 4, content: "Use the directory sam@example.test" }, { index: 5, content: "routing: 123456789" },
+    { index: 6, content: "Meet weekly with Bearer editedsecret", required: true, updated_by: "fake" },
+  ] })
+  assert.equal(result.imported_count, 3)
+  assert.equal(result.skipped_count, 2)
+  const saved = (await api(path + "?scope=global")).entries
+  assert.deepEqual(saved.map(e => e.content), ["A shared rule [REDACTED]", "Use the directory [REDACTED]", "Meet weekly with [REDACTED]"])
+  assert.ok(saved.every(e => e.status === "approved" && e.updated_by !== "fake" && !e.required))
+  assert.doesNotMatch(JSON.stringify(db.list({ prefix: "" })), sensitive)
+  assert.deepEqual((await api()).entries, [])
+  const personal = await api(previewPath, "POST", { text: "sam@example.test" })
+  assert.equal(personal.items[0].status, "new")
+})
+
+test("previews are isolated by workspace and expire at exactly 30 minutes, including abandoned imports", async t => {
+  const { app, db, alarm } = setup()
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const send = async (route, body, user = "sam", workspace = "design", status = 200) => {
+    const res = await app().fetch(new Request("https://local/api/" + route, { method: "POST", body: JSON.stringify(body),
+      headers: { "X-Blasto-User-Id": user, "X-Blasto-Workspace-Id": workspace } }))
+    assert.equal(res.status, status)
+    const json = await res.json()
+    if (status === 404) assert.equal(json.error.code, "not_found")
+    return json
+  }
+  const { preview_id, expires_at } = await send(previewPath, { text: "Keep this private" })
+  assert.equal(Date.parse(expires_at), now + 1800000)
+  const body = { preview_id, items: [0] }
+  await send(commitPath, body, "sam", "other", 404)
+  await send(commitPath, body, "another", "design", 404)
+  await send(previewPath, { text: "Abandoned" }, "another")
+  await send(previewPath, { text: "Company", scope: "global" }, "sam", "design", 403)
+  await send(commitPath, { ...body, scope: "global" }, "sam", "design", 403)
+  now += 1799999
+  await alarm()
+  assert.equal(db.list({ prefix: "memory_import_expiry/" }).length, 2)
+  now++
+  await send(commitPath, body, "sam", "design", 404)
+  await alarm()
+  assert.deepEqual(db.list({ prefix: "tenant/" }), [])
+  assert.deepEqual(db.list({ prefix: "memory_import_expiry/" }), [])
+})
+
+test("private key material split across JSON rows and later edits never becomes a memory", async () => {
+  const { api, db } = setup()
+  const block = ["-----BEGIN PRIVATE KEY-----", "SyntheticKeyMaterial", "-----END PRIVATE KEY-----"]
+  const text = JSON.stringify([...block, "I prefer tea", "I love cats", "I work as a teacher", "Always use UTC"])
+  const preview = await api(previewPath, "POST", { text })
+  assert.doesNotMatch(JSON.stringify([preview, db.list({ prefix: "" })]), /SyntheticKeyMaterial/)
+  const selected = preview.items.filter(e => e.selected)
+  assert.equal(selected.length, 4)
+  const items = selected.map(({ index }, i) => ({ index, content: block[i] }))
+  const result = await api(commitPath, "POST", { preview_id: preview.preview_id, items })
+  assert.equal(result.imported_count, 1)
+  assert.deepEqual((await api()).entries.map(e => e.content), ["Always use UTC"])
+})
+
+test("member imports of a Blasto export preserve pins and categories without copying identity, settings or company scope", async () => {
+  const { api, app } = setup()
+  assert.equal((await api()).multi_user, false)
+  await api(path + "/learn", "POST", { scope: "global", entry: { content: "Publish promptly", pinned: true, category: "goal" } })
+  const source = await api(path + "/export?scope=global")
+  const call = async (suffix, body) => (await app().fetch(new Request("https://local/api/" + path + suffix, {
+    headers: { "X-Blasto-User-Id": "member" }, method: body ? "POST" : "GET", body: JSON.stringify(body) }))).json()
+  const preview = await call("/import/preview", { text: JSON.stringify(source) })
+  assert.equal(preview.format_detected, "blasto")
+  assert.equal(preview.items[0].note, "company_to_personal")
+  assert.equal(preview.items[0].selected, true)
+  await call("/import/commit", { preview_id: preview.preview_id, items: [0] })
+  const personal = await call("")
+  assert.equal(personal.multi_user, true)
+  assert.equal(personal.entries[0].scope, "user")
+  assert.equal(personal.entries[0].category, "goal")
+  assert.equal(personal.entries[0].pinned, true)
+  assert.notEqual(personal.entries[0].id, source.entries[0].id)
+  assert.equal((await api()).multi_user, true)
+  assert.deepEqual((await api()).entries, [])
+  assert.deepEqual((await api(path + "?scope=global")).entries, source.entries)
+})
+
+test("multipart preview accepts ZIP conversations and filters by speaker and phrase, with localized upload errors", async () => {
+  const { zip } = await import("./support/zip.mjs")
+  const { app, db } = setup()
+  const upload = async (name, bytes, status = 200) => {
+    const body = new FormData()
+    body.set("file", new File([bytes], name))
+    body.set("scope", "user")
+    const result = await app().fetch(new Request("https://local/api/" + previewPath, {
+      method: "POST", headers: { "Accept-Language": "es" }, body }))
+    assert.equal(result.status, status)
+    return result.json()
+  }
+  const part = (role, text) => ({ message: { author: { role }, content: { parts: [text] } } })
+  const data = JSON.stringify([{ mapping: { a: part("assistant", "I prefer noise."),
+    b: part("user", "Hello. I work as a teacher. Remember that I prefer silence.") } }])
+  const preview = await upload("backup.zip", zip([{ name: "conversations.json", data }, { name: "ignored.txt", data }]))
+  assert.equal(preview.format_detected, "chatgpt_export")
+  assert.deepEqual(preview.items.map(e => e.content), ["I work as a teacher.", "I prefer silence."])
+  assert.deepEqual(preview.items.map(e => e.category), ["background", "preference"])
+  assert.doesNotMatch(JSON.stringify(db.list({ prefix: "" })), /noise|Hello|ignored/)
+  await upload("bad.zip", zip([{ name: "../conversations.json", data }]), 400)
+  const large = await upload("bad.zip", zip([{ name: "conversations.json", data, size: 52428801 }]), 413)
+  assert.equal(large.error.code, "import_too_large")
+  assert.match(large.error.message, /archivo/i)
+})
+
+test("multiple workspaces and bots alone keep the panel solo until another person participates", async () => {
+  const { api, db } = setup()
+  db.put("tenant/default/design/team", {})
+  const people = [{ kind: "human", id: "default" }, { kind: "bot", id: "chief" }]
+  db.put("space/planning", { participants: people })
+  assert.equal((await api()).multi_user, false)
+  db.put("space/planning", { participants: [...people, { kind: "human", id: "ana" }] })
+  assert.equal((await api()).multi_user, true)
+  db.delete("space/planning")
+  db.put("project/launch", { shares: [{ user_id: "ana" }] })
+  assert.equal((await api()).multi_user, true)
+})
+
+test("company import classifies team guidelines and shared goals and shortens only after scrubbing", async () => {
+  const { api } = setup()
+  const scope = "global"
+  const text = ["Our team signs off each release", "Shared goal for next quarter", "x".repeat(494) + " sk-syntheticvalue",
+    "a".repeat(600)].join("\n")
+  const preview = await api(previewPath, "POST", { scope, format: "text", text })
+  assert.deepEqual(preview.items.map(e => e.category), ["convention", "goal", "preference", "preference"])
+  assert.equal(preview.items[2].status, "secret_removed")
+  assert.ok(preview.items[2].content.endsWith("[REDACTED]"))
+  assert.doesNotMatch(preview.items[2].content, /sk-/)
+  assert.equal(preview.items[3].content.length, 500)
+  const result = await api(commitPath, "POST", { scope, preview_id: preview.preview_id, selected_indices: [1, 3] })
+  assert.equal(result.imported_count, 2)
+  assert.deepEqual((await api(path + "?scope=global")).entries.map(e => e.category), ["goal", "preference"])
 })

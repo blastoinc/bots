@@ -68,7 +68,8 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
         this.dispatchEvent(new window.Event("close"))
       }
       window.fetch = async (path, init = {}) => {
-        const call = { path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined }
+        const body = init.body instanceof window.FormData ? init.body : init.body ? JSON.parse(init.body) : undefined
+        const call = { path, method: init.method || "GET", body }
         calls.push(call)
         const res = await reply(call) ?? await app.fetch(new Request(new URL(path, "https://bots.test"), { ...init, headers: { ...init.headers, "Accept-Language": "en" } }))
         // A closed page runs no more code, so neither the response nor its body arrives.
@@ -234,7 +235,7 @@ test("only chat controls show by default, and the flag or ?legacy_ui=1 brings th
   assert.equal(shown(legacy.$("security")), true)
 })
 
-test("Settings shows only appearance, language, sending and account, and signs out", async t => {
+test("Settings shows appearance, language, sending, Memory and account, and signs out", async t => {
   const { $, document, calls, window, errors } = await workspace(t)
   $("account").click()
   assert.equal($("account").getAttribute("aria-expanded"), "true")
@@ -242,8 +243,8 @@ test("Settings shows only appearance, language, sending and account, and signs o
   assert.equal($("accountMenu").hidden, true)
   const home = $("settingsHome"), rows = Array.from(home.children)
   assert.ok($("modal").open && $("modal").contains(home))
-  assert.equal(rows.length, 4)
-  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.sendModeLabel, en.accountName][i])))
+  assert.equal(rows.length, 5)
+  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.sendModeLabel, en.memory, en.accountName][i])))
   assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
   const language = $("prefLanguage")
   language.value = "es"
@@ -255,6 +256,238 @@ test("Settings shows only appearance, language, sending and account, and signs o
   $("settingsSignOut").click()
   await until(() => calls.some(c => c.path === "/api/logout" && c.method === "POST"), "sign out")
   assert.deepEqual(errors, [])
+})
+
+const memoryPath = "/api/context/system"
+const memoryButton = (parent, label) => Array.from(parent.querySelectorAll("button")).find(b => b.textContent === label)
+async function openMemory(t, options = {}) {
+  const page = await workspace(t, options)
+  page.$("settings").click()
+  page.$("memoryOpen").click()
+  await until(() => page.$("memoryRows"), "Memory")
+  return page
+}
+async function expandMemory($) {
+  const advanced = $("memoryAdvanced")
+  assert.equal(advanced.open, false)
+  advanced.open = true
+  await until(() => advanced.contains($("memoryRows")), "advanced memory rows")
+}
+
+test("Memory starts with one personal list, quick add, inline edits and confirmed deletion and clear", async t => {
+  const { $, calls, errors } = await openMemory(t, { phone: true })
+  assert.equal($("memory").querySelector('[role="tab"]'), null)
+  assert.equal($("memoryAdd").querySelectorAll("input").length, 1)
+  assert.equal($("memoryAdd").querySelector("select"), null)
+  assert.equal($("memoryRows").textContent, en.memoryEmpty)
+  assert.ok($("memoryFooter").contains($("memoryImport")) && $("memoryFooter").contains($("memoryClear")))
+  for (const id of ["memorySearch", "memoryFilters", "memoryGroup", "memoryForgotten", "memoryPeers", "memoryExport", "memorySync"])
+    assert.ok(!$("memoryAdvanced").open && $("memoryAdvanced").contains($(id)), id)
+  $("memoryLearn").click()
+  await until(() => $("memoryLearn")?.getAttribute("aria-checked") === "false", "auto-learn off")
+  $("memoryAdd").elements.content.value = "<tag> Loose leaf"
+  $("memoryAdd").querySelector("button").click()
+  await until(() => $("memoryRows")?.textContent.includes("<tag>"), "personal memory")
+  assert.deepEqual(calls.find(x => x.path === memoryPath + "/learn").body,
+    { scope: "user", explicit: true, entry: { category: "preference", content: "<tag> Loose leaf" } })
+  assert.equal($("memoryRows").querySelector("tag, form, [aria-pressed]"), null)
+  memoryButton($("memoryRows"), en.memoryEdit).click()
+  const editor = $("memoryRows").querySelector("form")
+  editor.elements.content.value = "Tea"
+  editor.elements.category.value = "interest"
+  memoryButton(editor, en.save).click()
+  await until(() => $("memoryRows")?.textContent.includes("Tea"), "edited entry")
+  assert.deepEqual(calls.find(x => x.method === "PATCH").body, { content: "Tea", category: "interest" })
+  memoryButton($("memoryRows"), en.delete).click()
+  assert.ok($("memoryDialog").open && $("memoryDialog").textContent.includes(en.memoryForget))
+  $("memoryCancel").click()
+  assert.equal(calls.some(x => x.method === "DELETE"), false)
+  memoryButton($("memoryRows"), en.delete).click()
+  $("memoryConfirm").click()
+  await until(() => $("memoryRows")?.textContent === en.memoryEmpty, "forgotten entry")
+  await expandMemory($)
+  $("memoryForgotten").click()
+  memoryButton($("memoryRows"), en.memoryRestore).click()
+  await until(() => $("memoryRows") && memoryButton($("memoryRows"), en.pin), "restored entry")
+  assert.deepEqual(calls.filter(x => x.method === "PATCH").at(-1).body, { active: true })
+  memoryButton($("memoryRows"), en.pin).click()
+  await until(() => $("memoryRows") && memoryButton($("memoryRows"), en.unpin), "pinned entry")
+  $("memoryClear").click()
+  assert.match($("memoryDialog").textContent, /1 personal/)
+  $("memoryStop").click()
+  $("memoryConfirm").click()
+  await until(() => $("memoryRows") && !$("memoryDialog"), "cleared")
+  assert.deepEqual(calls.find(x => x.path === memoryPath + "/clear").body, { scope: "user", confirm: "CLEAR", disable_auto_learn: true })
+  assert.deepEqual(errors, [])
+})
+
+test("Memory filters a long list by text, app and category, with pinned entries first and optional grouping", async t => {
+  const entries = Array.from({ length: 9 }, (_, i) => ({ content: "Entry " + i, category: i === 0 ? "background" : "goal",
+    pinned: i === 7, source_service: i === 3 ? "command-center-mobile" : "vibe", active: true }))
+  const { $, window } = await openMemory(t, { reply: ({ path }) => path.startsWith(memoryPath) ? Response.json({ entries }) : undefined })
+  assert.equal($("memoryAdvanced").contains($("memorySearch")), false)
+  assert.equal($("memoryRows").querySelector(".memory-text").textContent, "Entry 7")
+  $("memorySearch").value = "absent"
+  $("memorySearch").dispatchEvent(new window.Event("input"))
+  assert.equal($("memoryRows").textContent, en.memoryNoMatch)
+  $("memorySearch").value = ""
+  await expandMemory($)
+  $("memoryGroup").click()
+  assert.equal($("memoryRows").querySelectorAll("h3").length, 2)
+  const source = $("memoryFilters").querySelector('[name="source"]')
+  source.value = "command-center-mobile"
+  source.dispatchEvent(new window.Event("change"))
+  assert.equal($("memoryRows").querySelectorAll(".memory-row").length, 1)
+  assert.match($("memoryRows").textContent, /Entry 3/)
+  const category = $("memoryFilters").querySelector('[name="category"]')
+  category.value = "background"
+  category.dispatchEvent(new window.Event("change"))
+  assert.equal($("memoryRows").textContent, en.memoryNoMatch)
+})
+
+test("Memory exposes a read-only Company tab to members, including export but no write actions", async t => {
+  for (const multi_user of [true, false]) {
+    const entries = multi_user ? [] : [{ scope: "global", content: "Shared", active: true, source_service: "core", category: "goal" }]
+    const { $, window, calls } = await openMemory(t, { reply: ({ path }) => path.startsWith(memoryPath) ?
+      Response.json({ multi_user, entries, can_edit_global: false }) : undefined })
+    $("memory").querySelector('[role="tab"]').dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight" }))
+    assert.match($("memory").textContent, new RegExp(en.memoryReadOnly))
+    await expandMemory($)
+    for (const id of ["memoryAdd", "memoryClear", "memoryImport", "memoryPeers", "memorySync", "memoryLearn"])
+      assert.equal($(id), null, id)
+    assert.equal($("memoryRows").querySelector("button"), null)
+    const form = $("memoryExport")
+    assert.equal(form.elements.scope.value, "global")
+    assert.ok([...form.elements.scope.options].some(o => o.value === "all"))
+    form.elements.format.value = "markdown"
+    window.URL.createObjectURL = () => "blob:export"
+    window.URL.revokeObjectURL = () => {}
+    const button = form.querySelector("button")
+    button.click()
+    await until(() => !button.disabled, "export complete")
+    assert.ok(calls.some(c => c.path === memoryPath + "/export?scope=global&format=markdown&include_inactive=false"))
+  }
+})
+
+test("Memory keeps company learning, required rules, attribution and suggestions inside Advanced", async t => {
+  const entries = ["approved", "suggested"].map(status => ({ id: status, scope: "global", content: status, status,
+    source_service: "bots", category: "goal", active: true, updated_by: "admin" }))
+  const { $, calls } = await openMemory(t, { reply: ({ path, method }) => path.startsWith(memoryPath) ?
+    Response.json(method === "GET" ? { entries, can_edit_global: true } : {}) : undefined })
+  $("memory").querySelector('[data-scope="global"]').click()
+  assert.equal($("memoryAdvanced").contains($("memoryLearn")), true)
+  assert.equal($("memoryAdvanced").contains($("memorySuggested")), true)
+  assert.doesNotMatch($("memoryRows").textContent, /suggested|admin|Required/)
+  await expandMemory($)
+  assert.match($("memoryRows").textContent, /Updated by admin/)
+  for (const [button, expected] of [
+    [en.memoryRequired, { required: true }], [en.memoryLearnGlobal, { global_auto_learn: true }], [en.memoryApprove, { ids: ["suggested"] }],
+  ]) {
+    const old = $("memory")
+    memoryButton($("memoryAdvanced"), button).click()
+    await until(() => $("memory") && old !== $("memory"), button)
+    assert.deepEqual(calls.filter(c => c.method !== "GET").at(-1).body, expected)
+  }
+  memoryButton($("memorySuggested"), en.memoryDiscard).click()
+  assert.ok($("memoryDialog").textContent.includes(en.memoryForgetGlobal))
+  $("memoryCancel").click()
+  $("memoryClear").click()
+  assert.match($("memoryDialog").textContent, /2 company/)
+  $("memoryConfirm").click()
+  await until(() => !$("memoryDialog"), "company clear")
+  assert.ok(calls.some(c => c.path.endsWith("/clear") && c.body.scope === "global"))
+})
+
+test("Memory preview groups editable choices, excludes dropped secrets and sends only checked rows to the selected target", async t => {
+  const items = ["new", "duplicate", "forgotten_before", "secret_removed", "dropped_secret"].map((status, index) =>
+    ({ status, index, content: "Preview " + index, selected: !index, category: index ? "goal" : "preference" }))
+  const { $, calls, errors, window } = await openMemory(t, { reply: ({ path }) =>
+    path.endsWith("/import/preview") ? Response.json({ preview_id: "imp_1", items, counts: { duplicate: 1, forgotten_before: 1 } }) :
+    path.endsWith("/import/commit") ? Response.json({ error: { code: "not_found" } }, { status: 404 }) : undefined })
+  $("memoryImport").click()
+  const form = $("memoryUpload")
+  form.elements.scope.value = "global"
+  form.elements.source.value = "claude"
+  form.elements.source.dispatchEvent(new window.Event("change"))
+  assert.equal($("memoryHint").textContent, en.memoryHintClaude)
+  assert.match(form.elements.file.accept, /\.zip.*\.mdc/)
+  form.elements.text.value = "My goal is consistency"
+  form.querySelector(".primary").click()
+  const review = await until(() => $("memoryReview"), "review")
+  assert.equal(review.querySelectorAll("h3").length, 2)
+  assert.ok(review.textContent.includes(en.memoryForgottenGlobal))
+  assert.equal(review.querySelector('[data-index="4"] input').disabled, true)
+  assert.equal($("memoryCommit").textContent, en.memoryImportOne)
+  review.querySelector('[data-index="0"] input').click()
+  assert.equal($("memoryCommit").disabled, true)
+  const choice = review.querySelector('[data-index="2"]')
+  choice.querySelector("input").click()
+  choice.querySelector("textarea").value = "Revised"
+  choice.querySelector("select").value = "convention"
+  $("memoryCommit").click()
+  await until(() => review.textContent.includes(en.memoryExpired), "expired preview")
+  assert.deepEqual(calls.find(c => c.path.endsWith("/preview")).body, { scope: "global", source: "claude", text: "My goal is consistency" })
+  assert.deepEqual(calls.find(c => c.path.endsWith("/commit")).body, { scope: "global", preview_id: "imp_1", sync: true,
+    items: [{ index: 2, content: "Revised", category: "convention" }] })
+  $("memoryRestart").click()
+  assert.equal($("memoryUpload").elements.text.value, "")
+  assert.deepEqual(errors, [])
+})
+
+test("Memory sends only changed sync settings, clears tokens and reports each peer", async t => {
+  const { $, calls } = await openMemory(t, { reply: ({ path }) => path.endsWith("/sync") ?
+    Response.json({ peer_status: { core_url: "ok", pulse_url: "unsupported", command_center_url: "failed" } }) : undefined })
+  await expandMemory($)
+  const peers = $("memoryPeers")
+  peers.elements.core_url.value = "https://core.test"
+  peers.elements.core_token.value = "example"
+  peers.querySelector("button").click()
+  await until(() => $("memoryPeers")?.elements.core_remove, "token set")
+  assert.equal(peers.elements.core_token.value, "")
+  assert.deepEqual(calls.find(c => c.path === memoryPath + "/settings").body,
+    { peers: { core_url: "https://core.test" }, peer_tokens: { core_token: "example" } })
+  assert.equal($("memoryPeers").elements.core_token.value, "")
+  $("memorySync").click()
+  await until(() => $("memoryStatus")?.textContent.includes(en.synchronized), "peer status")
+  assert.match($("memoryStatus").textContent, /Blasto Core · Synced.*Blasto Pulse · Sync unavailable.*Command Center · Sync failed/)
+  $("memoryPeers").elements.core_remove.click()
+  $("memoryPeers").querySelector("button").click()
+  await until(() => $("memoryPeers") && !$("memoryPeers").elements.core_remove, "token removed")
+  assert.deepEqual(calls.filter(c => c.path === memoryPath + "/settings").at(-1).body, { peers: {}, peer_tokens: { core_token: "" } })
+})
+
+test("Memory sends a dropped file as multipart and displays the result in the selected scope", async t => {
+  let entries = []
+  const item = { content: "Keep releases small", category: "convention", index: 0, status: "new", selected: true }
+  const { $, window, calls } = await openMemory(t, { reply: ({ path }) => {
+    if (path.endsWith("/preview")) return Response.json({ preview_id: "imp_file", items: [item], counts: { new: 1 } })
+    if (path.endsWith("/commit")) {
+      entries = [{ ...item, status: "approved", scope: "global", source_service: "bots", active: true }]
+      return Response.json({ imported_count: 1, peers: { core_url: "ok" } })
+    }
+    if (path.startsWith(memoryPath)) return Response.json({ can_edit_global: true, entries })
+  } })
+  $("memoryImport").click()
+  const form = $("memoryUpload")
+  form.elements.scope.value = "global"
+  form.elements.source.value = "cursor"
+  const file = new window.File([item.content], "rules.mdc")
+  // jsdom has no DataTransfer or FileList constructors.
+  Object.defineProperty(form.elements.file, "files", { writable: true, value: [] })
+  const drop = Object.assign(new window.Event("drop", { bubbles: true }), { dataTransfer: { files: [file] } })
+  form.elements.file.dispatchEvent(drop)
+  assert.ok(form.elements.text.disabled)
+  form.querySelector(".primary").click()
+  await until(() => $("memoryCommit"), "file preview")
+  const upload = calls.find(c => c.path.endsWith("/preview")).body
+  assert.equal(upload.get("file").name, "rules.mdc")
+  assert.equal(upload.get("scope"), "global")
+  assert.equal(upload.get("source"), "cursor")
+  assert.equal(upload.has("text"), false)
+  $("memoryCommit").click()
+  await until(() => !$("memoryDialog") && $("memoryRows")?.textContent.includes(item.content), "imported")
+  assert.equal($("memory").querySelector('[aria-selected="true"]').dataset.scope, "global")
+  assert.match($("memoryStatus").textContent, /Blasto Core · Synced/)
 })
 
 test("Help links open while the Help button is hidden", async t => {

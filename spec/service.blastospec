@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 28,
+  "revision": 29,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -68,7 +68,8 @@
         "Durable and blob backends are chosen independently.",
         "With D1, Hyperdrive or direct MySQL, the Durable Object or local SQLite file is the working copy for synchronous reads. Record each change in the durable outbox before committing it to the database.",
         "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces.",
-        "Keep personal system_context in the authenticated workspace. Read existing records as scope user at clear_epoch 0 without a migration. Company context uses one unprefixed org/<org_id>/system_context_global record. The server selects org_id default for this installation. Each scope tracks its own revision, changes, learning setting, clear epoch and clear time."
+        "Keep personal system_context in the authenticated workspace. Read existing records as scope user at clear_epoch 0 without a migration. Company context uses one unprefixed org/<org_id>/system_context_global record. The server selects org_id default for this installation. Each scope tracks its own revision, changes, learning setting, clear epoch and clear time.",
+        "Store only scrubbed import candidates and review metadata at memory_import_preview:<scope>:<preview_id> in the caller's workspace. Use a shared expiry index with a deadline and storage key only. The authorized alarm removes abandoned previews. Refuse expired previews immediately, even when cleanup is delayed."
       ]
     },
     "auth": {
@@ -176,7 +177,7 @@
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. The account menu holds Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language and account. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. The account menu holds Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, sending, Memory and account. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {
@@ -272,6 +273,16 @@
     {
       "id": "learned-context-controls",
       "rule": "Users can view, edit, sync, pin, forget, clear and export personal System Context. Members can read and export approved company entries. Only the installation owner, a Core owner or admin, or a Bots admin can manage company context, peer URLs and tokens. Return 403 forbidden for unauthorized changes. The server assigns org_id and updated_by on global writes. Only admins see updated_by. Reject secrets or personal contact details in company entries with 400 secret_detected. Protect all exports with the secret scrubber. Reserve learn, settings, sync, clear, export, import and global before matching an entry ID.",
+      "severity": "must"
+    },
+    {
+      "id": "memory-panel",
+      "rule": "Show personal memory directly for solo users. Show Personal and Company tabs for multi-user organizations or visible company entries. Start with automatic learning, quick add, saved memories, inline editing, confirmed deletion, import and confirmed scoped clear. Keep filtering, grouping, pins, forgotten entries, export, peer settings and company administration in Advanced, closed by default. Members can read and export company entries.",
+      "severity": "must"
+    },
+    {
+      "id": "memory-import",
+      "rule": "Preview and commit require the signed-in caller's own workspace and target scope. Both require an admin for global. Never save memory during preview. Discard input after parsing and redact credentials, payment cards, SSNs, bank and routing numbers, one-time codes and password connection strings before review and again on commit. Mask company contact details. Never log values. Never accept identity, peer configuration or settings from an import. Explicitly selected entries use normal scoped learn and sync rules.",
       "severity": "must"
     },
     {
@@ -883,7 +894,7 @@
             "service": { "type": "string" },
             "capabilities": { "type": "object" }
           },
-          "notes": "Flat discovery includes invite_only_signup, waitlist_enabled, invite_codes, waitlist, in_app_docs, help_assistant, ai_models, speed_modes, ai_keys, context_global, memory_clear, memory_export and clear_epoch, all true under capabilities. The reserved memory_import flag remains false until the importer ships. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
+          "notes": "Flat discovery includes invite_only_signup, waitlist_enabled, invite_codes, waitlist, in_app_docs, help_assistant, ai_models, speed_modes, ai_keys, context_global, memory_clear, memory_export, memory_import and clear_epoch, all true under capabilities. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
         },
         {
           "method": "GET",
@@ -2195,6 +2206,7 @@
             },
             "scope": { "type": "string" },
             "can_edit_global": { "type": "boolean" },
+            "multi_user": { "type": "boolean", "default": false, "description": "Indicates another human in this installation based on tenants, active sessions, shared projects or spaces. Also show both tabs when company entries exist." },
             "clear_epoch": { "type": "integer", "default": 0 },
             "cleared_at": { "type": "string|null" },
             "global_clear_epoch": { "type": "integer", "default": 0 },
@@ -2215,7 +2227,7 @@
               "type": "string"
             },
             "capabilities": {
-              "type": "array", "description": "Includes context_global, memory_clear, memory_export, clear_epoch and the reserved memory_import name. Check /api/capabilities for feature availability."
+              "type": "array", "description": "Includes context_global, memory_clear, memory_export, clear_epoch and memory_import. Check /api/capabilities for feature availability."
             }
           },
           "notes": "Only the caller's own personal entries are visible. All System Context JSON successes include scope, can_edit_global, clear_epoch, global_clear_epoch, global_auto_learn and capabilities. Never return peer tokens."
@@ -2347,7 +2359,8 @@
           "auth": "bearer_or_session",
           "request_fields": {
             "scope": { "type": "string", "default": "user", "description": "Query user, global or all." },
-            "format": { "type": "string", "default": "json", "description": "Query json or markdown." }
+            "format": { "type": "string", "default": "json", "description": "Query json or markdown." },
+            "include_inactive": { "type": "boolean", "default": false, "description": "Include forgotten memories when requested." }
           },
           "response_fields": { "entries": { "type": "array" } },
           "notes": "Export the caller's personal entries, approved company entries or both. Mark the scope of each entry. Redact secrets and sensitive financial and identity data in both JSON and text/markdown. Omit peer credentials."
@@ -2362,11 +2375,46 @@
         },
         {
           "method": "POST", "path": "/api/context/system/import/preview", "auth": "bearer_or_session",
-          "notes": "Planned: reserved for external memory import preview."
+          "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "user or global. Company targets require admin access." },
+            "source": { "type": "string", "default": "auto", "description": "auto, chatgpt, claude, cursor, blasto or generic." },
+            "format": { "type": "string", "description": "Optional specific format overriding source. Accept auto, chatgpt_export, chatgpt_memory, claude, cursor, blasto, text, markdown or json." },
+            "text": { "type": "string", "description": "Pasted text or serialized JSON, up to 1 MiB." },
+            "file": { "type": "string", "description": "Multipart file part instead of text. ZIP, JSON, Markdown, TXT, .cursorrules or .mdc, up to 20 MiB." }
+          },
+          "response_fields": {
+            "preview_id": { "type": "string" },
+            "expires_at": { "type": "string", "description": "UTC deadline 30 minutes after preview creation." },
+            "scope": { "type": "string" },
+            "source": { "type": "string" },
+            "format_detected": { "type": "string" },
+            "items": { "type": "array", "description": "Each item has zero-based index, candidate_id, content, category, confidence, selected, status, redactions, duplicate_of, note and optional pinned. Status is new, duplicate, forgotten_before, secret_removed or dropped_secret. Only new items start selected. A dropped_secret cannot be selected." },
+            "candidates": { "type": "array", "description": "Same review items using previously_forgotten for forgotten_before." },
+            "counts": { "type": "object", "description": "Counts by status plus skipped, with previously_forgotten and redacted aliases." }
+          },
+          "notes": "JSON or multipart/form-data. Parse user-authored learning statements from conversations and include Claude project instructions. Keep Blasto categories and pins with an explicit target scope. ZIP allows up to 2,000 entries and 50 MiB expanded, no traversal or nested archives. Read only conversations.json, .cursorrules and .cursor/rules/*.mdc. Limit previews to 2,000 candidates with 500 characters each. Return 413 import_too_large for excessive input and 403 forbidden for unauthorized company access."
         },
         {
           "method": "POST", "path": "/api/context/system/import/commit", "auth": "bearer_or_session",
-          "notes": "Planned: reserved for external memory import commit. Global imports require admin access."
+          "request_fields": {
+            "scope": { "type": "string", "default": "user" },
+            "preview_id": { "type": "string", "description": "Unexpired preview belonging to this caller, workspace and scope." },
+            "items": { "type": "array", "description": "Submit checked items only. Each identifies an index or candidate_id with optional content and category edits. An explicit selected false skips the row." },
+            "selected_indices": { "type": "array", "description": "Alternative to items for unedited zero-based indices." },
+            "sync": { "type": "boolean", "default": true }
+          },
+          "response_fields": {
+            "scope": { "type": "string" },
+            "revision": { "type": "number" },
+            "imported_count": { "type": "number", "description": "All saved rows, including merges." },
+            "merged_count": { "type": "number", "description": "Rows merged into existing entries in this scope." },
+            "skipped_count": { "type": "number" },
+            "peers": { "type": "object", "description": "Same per-peer results as peer_status." },
+            "peer_status": { "type": "object" },
+            "failed_peers": { "type": "array" },
+            "unsupported_scopes": { "type": "array" }
+          },
+          "notes": "Recheck admin access for global (403 forbidden). Missing, foreign, expired and consumed previews return 404 not_found. Reject unknown and repeated indices before saving. Re-scrub edits and skip credential-only items. Explicit saves revive tombstones, approve company entries and set source_service bots and source_ref import:<source>:<preview_id>. Consume before pushing the reviewed scope to peers with the authenticated user reference for personal sync."
         },
         {
           "method": "POST",

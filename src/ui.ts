@@ -217,6 +217,33 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
 .pref select{width:auto;min-width:150px;margin:0}
 .pref small{overflow-wrap:anywhere}
 
+/* Memory */
+#memory,#memoryDialog{overflow-wrap:anywhere}
+#memory form{padding:0;border:0}
+#memory summary{font-weight:600}
+#memoryAdvanced{border-top:1px solid var(--line)}
+#memory .memory-toggle{align-self:flex-start;justify-content:flex-start;background:none;border:0;box-shadow:none;padding:0;min-height:44px;color:var(--ink);text-align:left}
+.memory-toggle::before{content:"";flex:none;width:36px;height:22px;border-radius:12px;background:radial-gradient(circle at 11px center,var(--bg) 7px,transparent 8px) var(--muted)}
+.memory-toggle[aria-checked=true]::before{background:radial-gradient(circle at 25px center,var(--blasto-on-accent) 7px,transparent 8px) var(--accent)}
+#memory .memory-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+.memory-text{white-space:pre-wrap;flex:1 1 16rem;min-width:0}
+.memory-row>form{width:100%}
+.memory-row button{padding:0 10px}
+#memory [role=tab][aria-selected=true]{background:var(--blasto-surface-on);border-color:var(--accent)}
+#memory [role=tab]{flex:1}
+#memoryFooter{justify-content:space-between}
+:is(#memory,#memoryDialog) :is(button,input,select,textarea){max-width:100%}
+#memory .row>label{flex:1 1 12rem;min-width:0}
+#memoryDialog .memory-drop{padding:12px;border:1px dashed var(--blasto-line-strong);border-radius:10px}
+#memoryDialog .memory-drop.dropping{border-color:var(--accent);background:var(--blasto-accent-soft)}
+#memoryDialog .memory-candidate{padding:10px 0;border-top:1px solid var(--line)}
+#memoryDialog .memory-candidate label{flex:1 1 auto}
+#memoryDialog .memory-candidate select{width:auto}
+@media(max-width:1023px),(pointer:coarse){
+ :is(#memory,#memoryDialog) :is(input,textarea,select){font-size:16px}
+ :is(#memory,#memoryDialog) :is(button,select,input:not([type=checkbox])){min-height:44px;white-space:normal}
+}
+
 /* Hidden features keep their own layout for when they return */
 .selected:not(.nav-item),[aria-pressed=true]:not([data-pin],.theme-segmented>*,.segmented>*,.filters>*){background:var(--blasto-accent-soft);color:var(--blasto-accent-text);border-color:var(--accent)}
 .waitlist-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -506,13 +533,14 @@ function signOutWith(button){onAction(button,'signOut',async()=>{
   helpCenter.identify(null)
   location.replace(logout_url||'/')
 },{toast:false,errorBox:document.createElement('div')})}
-async function api(path,method='GET',data){
+async function api(path,method='GET',data,download=false){
   // The browser sets the multipart boundary for uploads.
   const upload=data instanceof FormData
   const headers={...(!upload&&{'Content-Type':'application/json'}),'Accept-Language':navigator.languages?.join(',')||navigator.language}
   const res=await fetch('/api/'+path,{method,headers,body:upload?data:JSON.stringify(data)})
   if(res.status===402){appSwitch.clear();location.replace('/')}
   if(path==='state/unread'&&res.ok)appSwitch.revision(res.headers.get('X-Blasto-Switcher-Revision'))
+  if(download&&res.ok)return res.blob()
   const result=await res.json()
   if(res.status===401&&!result.code){appSwitch.clear();location.replace('/')}
   if(res.status===409&&result.code==='approval_required'&&result.approval?.status==='pending'&&
@@ -795,7 +823,7 @@ function drawSettingsNav(){
     '<button type="button" id="schedules">'+t('schedules')+'</button>'+
     '<button type="button" id="aiKeys">'+t('aiKeys')+'</button>'+
     '<p class="slabel">'+t('settingsTools')+'</p>'+
-    '<button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('context')+'</button><button id="plans">'+t('plans')+'</button>'+
+    '<button id="trustOpen" hidden>'+t('trust_title')+'</button><button id="systemContext">'+t('memory')+'</button><button id="plans">'+t('plans')+'</button>'+
     '<button id="vibeActivity">Blasto Vibe</button><button id="openRemote">'+t('remoteComputer')+'</button><button id="workers">'+t('workers')+'</button>'+
     '<button id="health">'+t('health')+'</button><button id="vcs">'+t('source')+'</button>'+
     '<p class="slabel">'+t('members')+'</p>'+
@@ -833,6 +861,7 @@ function preferences(){
   workspace(t('settings'),'<div id="settingsHome"><div class="pref"><span id="themeLabel">'+t('appearance')+'</span><div data-blasto-theme-control aria-labelledby="themeLabel"></div></div>'+
     '<div class="pref"><label for="prefLanguage">'+t('language')+'</label><select id="prefLanguage">'+$('language').innerHTML+'</select></div>'+
     '<div class="pref"><label for="prefSendMode">'+t('sendModeLabel')+'<small>'+t('sendModeHelp')+'</small></label>'+sendModeSelect()+'</div>'+
+    '<div class="pref"><span>'+t('memory')+'</span><button type="button" id="memoryOpen">'+t('memoryManage')+'</button></div>'+
     '<div class="pref"><span>'+t('accountName')+'<small>'+esc(state.user_id)+'</small></span><button type="button" id="settingsSignOut">'+t('logout')+'</button></div></div>')
   $('modal').classList.remove('wide')
   BlastoUI.syncThemeControls()
@@ -842,6 +871,7 @@ function preferences(){
     if($('modal').open&&$('prefLanguage')){preferences();$('prefLanguage').focus()}
   }
   bindSendMode()
+  $('memoryOpen').onclick=()=>contextPanel()
   signOutWith($('settingsSignOut'))
 }
 const sendModeSelect=()=>'<select id="prefSendMode">'+['queue','steer'].map(mode=>
@@ -2086,75 +2116,369 @@ const security=()=>openView('security',t('security'),()=>api('security'),s=>{
 function workspace(title,body){
   const modal=$('modal')
   modal.classList.add('wide')
+  modal.setAttribute('aria-label',title)
   modal.onclose=()=>modal.classList.remove('wide')
   modal.innerHTML='<div class="stack"><div class="row"><h2>'+esc(title)+'</h2><button id="dismiss" class="icon-btn" aria-label="'+t('close')+'">✕</button></div>'+body+'</div>'
   $('dismiss').onclick=()=>closeDialog(modal)
   if(!modal.open)modal.showModal()
 }
-const contextCategories=['background','interest','preference','convention','project_learning','goal']
-function categorySelect(value,all=false){
-  return '<select name="category" aria-label="Category">'+(all?'<option value="">All categories</option>':'')+
-    contextCategories.map(c=>'<option value="'+c+'" '+(value===c?'selected':'')+'>'+c.replace('_',' ')+'</option>').join('')+'</select>'
+const memoryPath='context/system'
+const contextCategories={background:'memoryBackground',interest:'memoryInterest',preference:'memoryPreference',
+  convention:'memoryConvention',project_learning:'memoryProject',goal:'memoryGoal'}
+const memoryApps={core:'memoryCore',vibe:'memoryVibe',bots:'memoryBots',pulse:'memoryPulse',command_center:'memoryCommandCenter'}
+function memoryApp(id='bots'){
+  const [name,kind]=id.replace('command-center','command_center').split('-'),app=t(memoryApps[name])
+  return kind?t(({mobile:'memoryMobile',desktop:'memoryDesktop',app:'memoryApp'})[kind],{app}):app
 }
-const contextPanel=()=>openPanel(t('context'),()=>api('context/system?q=&category='),data=>drawContext(data))
-function drawContext(data,q='',category=''){
-  const path='context/system'
-  // Other entries on this panel may have unsaved edits, so ask before redrawing them.
-  async function show(q,category){
-    const next=await api(path+'?'+new URLSearchParams({q,category}))
-    if($('modal').open&&$('filters')&&leaveForms($('modal')))drawContext(next,q,category)
+const peerSummary=status=>Object.entries(status||{}).map(([key,value])=>[value,memoryApp(key.replace(/_url$/,''))+' · '+
+  t(({ok:'synchronized',failed:'memorySyncFailed',unsupported:'memoryUnsupported'})[value])])
+const memoryNumber=value=>Number(value||0).toLocaleString(locales[document.documentElement.lang])
+const memoryOption=(id,label,selected)=>'<option value="'+esc(id)+'"'+(selected===id?' selected':'')+'>'+esc(label)+'</option>'
+const memoryScope=scope=>memoryOption('user',t('memoryPersonal'),scope)+memoryOption('global',t('memoryCompany'),scope)
+function categorySelect(value,all=false){
+  return '<select name="category" aria-label="'+t('memoryCategory')+'">'+(all?memoryOption('',t('memoryCategoryAll')):'')+
+    Object.entries(contextCategories).map(([id,key])=>memoryOption(id,t(key),value)).join('')+'</select>'
+}
+async function memoryRequest(scope,suffix,method,body,download=false){
+  try{return await api(memoryPath+suffix,method,body,download)}
+  catch(error){
+    if(error.status===403&&scope==='global')error.message=t('memoryReadOnly')
+    if(error.status===404&&suffix==='/import/commit')error.message=t('memoryExpired')
+    throw error
   }
-  const entry=e=>'<form class="entry"><div class="row">'+categorySelect(e.category||'preference')+
-    '<label><input name="pinned" type="checkbox" '+(e.pinned?'checked':'')+'> Pin</label></div>'+
-    '<textarea name="content" aria-label="Context" required placeholder="What should Blasto Bots remember?">'+esc(e.content)+'</textarea>'+
-    '<div class="row"><button class="primary">'+(e.id?t('save'):'Add entry')+'</button>'+
-    (e.id?'<button type="button" class="btn-danger">Forget</button><small>'+esc(e.source_service)+' · v'+e.version+'</small>':'')+'</div></form>'
-  workspace(t('context'),'<details><summary>Learning and peer settings</summary><form id="peers">'+
-    '<label><input type="checkbox" name="auto_learn" '+(data.auto_learn?'checked':'')+'> Automatically learn from chat and worksheets</label>'+
-    input(t('url'),'core_url',data.peers.core_url,'url')+input('Blasto Vibe URL','vibe_url',data.peers.vibe_url,'url')+
-    input('Blasto Bots URL','bots_url',data.peers.bots_url,'url')+
-    '<small>Sync shares all entries, including forgotten records, with the configured Blasto Core and Blasto Vibe servers.</small>'+
-    '<div class="row"><button>Save settings</button><button value="sync">Save and sync</button></div></form></details>'+
-    entry({})+'<form id="filters"><div class="row"><input name="q" aria-label="Search" placeholder="Search" value="'+esc(q)+'">'+categorySelect(category,true)+
-    '<button>Filter</button></div></form>'+data.entries.map(entry).join('')+(data.entries.length?'':'<small>No matching entries</small>'))
-  onSubmit($('filters'),'load',()=>{
-    const f=new FormData($('filters'))
-    return show(f.get('q'),f.get('category'))
-  },{toast:false})
-  const peers=track($('peers'))
-  peers.onsubmit=e=>{
-    e.preventDefault()
-    const sync=e.submitter?.value==='sync'
-    return run(e.submitter||peers.querySelector('button'),sync?'sync':'save',async()=>{
-      const f=new FormData(peers)
-      await api(path+'/settings','PUT',{...Object.fromEntries(f),auto_learn:f.has('auto_learn')})
-      const result=sync&&await api(path+'/sync','POST',{})
-      BlastoUI.setFormDirty(peers,'saved')
-      await show(q,category)
-      return result
-    },{form:peers,toast(result){
-      if(result?.failed_peers.length)notify('Failed to reach '+result.failed_peers.join(', '),'warning')
-      return result?'Merged '+result.merged_count+' entries':t('saved')
-    }})
+}
+const contextPanel=(scope='user',view={})=>openPanel(t('memory'),
+  ()=>api(memoryPath+'?scope=all&include_inactive=true&include_suggested=true'),data=>drawContext(data,scope,view))
+function drawContext(data,scope='user',view={}){
+  const admin=data.can_edit_global,company=data.entries.some(e=>e.scope==='global')||data.multi_user
+  if(!company)scope='user'
+  const global=scope==='global',editable=!global||admin
+  const entries=data.entries.filter(e=>(e.scope||'user')===scope).sort((a,b)=>Number(b.pinned)-Number(a.pinned))
+  const saved=entries.filter(e=>e.active&&e.status!=='suggested'),suggestions=entries.filter(e=>e.active&&e.status==='suggested')
+  const apps=[...new Set(entries.map(e=>e.source_service))]
+  const tab=(key,label)=>'<button role="tab" aria-controls="memoryPage" aria-selected="'+(scope===key)+'" tabindex="'+
+    (scope===key?0:-1)+'" data-scope="'+key+'">'+t(label)+'</button>'
+  const learn='<button id="memoryLearn" class="memory-toggle" role="switch" aria-checked="'+(global?data.global_auto_learn:data.auto_learn)+'">'+
+    t(global?'memoryLearnGlobal':'memoryLearn')+'</button>'
+  const search='<input id="memorySearch" type="search" aria-label="'+t('search')+'" placeholder="'+t('search')+'" value="'+esc(view.query)+'">'
+  const clearLabel=global?'memoryClearGlobal':'memoryClear'
+  const currentScope=global?'memoryCompany':'memoryPersonal'
+  workspace(t('memory'),'<div id="memory" class="stack"><small>'+t(company?'memoryShared':'memorySolo')+'</small>'+
+    (company?'<div role="tablist" class="row" aria-label="'+t('memory')+'">'+tab('user','memoryPersonal')+tab('global','memoryCompany')+'</div>':'')+
+    '<div class="stack" id="memoryPage"'+(company?' role="tabpanel" aria-label="'+t(currentScope)+'"':'')+'>'+
+    (global?'':learn)+(editable?'<form id="memoryAdd"><div class="row"><input name="content" aria-label="'+t('memoryInput')+
+      '" placeholder="'+t('memoryInput')+'" autocomplete="off" required><button class="primary">'+t('memoryAdd')+'</button></div></form>':
+      '<small>'+t('memoryReadOnly')+'</small>')+
+    (saved.length>8?search:'')+
+    '<div id="memoryDefault"><div class="stack" id="memoryList"><h3>'+t('memorySaved')+'</h3><div id="memoryRows" aria-live="polite"></div>'+
+    (editable?'<div class="row" id="memoryFooter"><button id="memoryImport">'+t('memoryImport')+'</button>'+
+      '<button class="btn-danger" id="memoryClear">'+t(clearLabel)+'</button></div>':'')+'</div></div>'+
+    '<details id="memoryAdvanced"'+(view.advanced?' open':'')+'><summary>'+t('memoryAdvanced')+'</summary><div class="stack">'+
+    (saved.length<=8?search:'')+'<div class="row" id="memoryFilters">'+categorySelect(view.category,true)+
+    '<select aria-label="'+t('memoryApps')+'" name="source">'+memoryOption('',t('memoryApps'))+
+    apps.map(app=>memoryOption(app,memoryApp(app),view.source)).join('')+'</select></div>'+
+    '<div class="row"><label><input type="checkbox" id="memoryGroup"'+(view.group?' checked':'')+'>'+t('memoryGroup')+'</label>'+
+    '<label><input type="checkbox" id="memoryForgotten"'+(view.forgotten?' checked':'')+'>'+t('memoryForgotten')+'</label></div>'+
+    (global&&admin?learn+'<small>'+t('memoryRequiredHint')+'</small>':'')+'<div id="memoryDetailList"></div>'+
+    (global&&admin&&suggestions.length?'<h3>'+t('memorySuggested')+'</h3><div id="memorySuggested"></div>':'')+
+    '<hr><form id="memoryExport"><div class="row"><select name="scope" aria-label="'+t('memoryScope')+'">'+
+    (company?memoryScope(scope):memoryOption('user',t('memoryPersonal')))+memoryOption('all',t('memoryAll'))+
+    '</select><select name="format" aria-label="'+t('memoryFormat')+'">'+memoryOption('json',t('memoryJson'))+memoryOption('markdown',t('memoryMarkdown'))+
+    '</select><button>'+t('memoryExport')+'</button></div><label><input type="checkbox" name="include_inactive">'+t('memoryIncludeForgotten')+'</label></form>'+
+    (editable?'<hr><h3>'+t('memorySync')+'</h3><small>'+t('memorySyncHint')+'</small><div id="memoryStatus" role="status">'+
+      peerSummary(view.status).map(([,message])=>'<small>'+esc(message)+'</small>').join('')+'</div>'+
+      '<div><button id="memorySync">'+t('memorySyncNow')+'</button></div>':'')+
+    (admin?memoryPeerForm(data):'')+'</div></details></div></div>')
+  const root=$('memory'),advanced=$('memoryAdvanced'),rows=$('memoryRows'),list=$('memoryList')
+  const active=()=>root.isConnected&&$('modal').open
+  const tabs=root.querySelectorAll('[role=tab]')
+  for(const button of tabs){
+    button.onclick=()=>{
+      const next=button.dataset.scope
+      if(next===scope||!leaveForms(root))return
+      drawContext(data,next)
+    }
+    button.onkeydown=e=>{
+      if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+        e.preventDefault()
+        tabs[e.key==='Home'?0:e.key==='End'?1:global?0:1].click()
+      }
+    }
   }
-  document.querySelectorAll('#modal .entry').forEach((form,i)=>{
-    const item=data.entries[i-1],url=item?path+'/'+encodeURIComponent(item.id):path+'/learn'
-    onSubmit(track(form),item?'save':'create',async()=>{
-      const f=new FormData(form)
-      const entry={...Object.fromEntries(f),pinned:f.has('pinned')}
-      await api(url,item?'PATCH':'POST',item?entry:{entry,explicit:true})
-      BlastoUI.setFormDirty(form,'saved')
-      if(!item)form.reset()
-      await show(q,category)
-    })
-    if(item)onAction(form.querySelector('button[type=button]'),'delete',async()=>{
-      if(!confirm('Forget this entry across synced services?'))return CANCELLED
-      await api(url,'DELETE')
-      BlastoUI.setFormDirty(form,false)
-      form.hidden=true
-      await show(q,category)
-    })
+  async function reload(result,selected=scope){
+    if(!active())return
+    const next=selected===scope?view:{}
+    if(result.peer_status)next.status=result.peer_status
+    await contextPanel(selected,next)
+  }
+  async function write(suffix,method,body){
+    if(!leaveForms(root))return CANCELLED
+    const result=await memoryRequest(scope,suffix,method,body)
+    await reload(result)
+    for(const [value,message] of peerSummary(result.peer_status))if(value!=='ok')notify(message,'warning')
+    return result
+  }
+  if(editable){
+    const toggle=$('memoryLearn'),key=global?'global_auto_learn':'auto_learn'
+    onAction(toggle,'save',()=>write('/settings','PUT',{[key]:!data[key]}))
+    const add=track($('memoryAdd'))
+    onSubmit(add,'create',()=>write('/learn','POST',{scope,explicit:true,entry:{content:add.elements.content.value.trim(),category:'preference'}}))
+    $('memoryClear').onclick=()=>{
+      if(leaveForms(root))memoryConfirm(clearLabel,t(global?'memoryClearGlobalConfirm':'memoryClearConfirm',
+        {count:memoryNumber(saved.length+suggestions.length)}),async disable_auto_learn=>{
+        const result=await memoryRequest(scope,'/clear','POST',{scope,confirm:'CLEAR',disable_auto_learn})
+        await reload(result)
+        const issues=peerSummary(result.peer_status).filter(([value])=>value!=='ok').map(([,message])=>message)
+        return [t('memoryCleared',{count:memoryNumber(result.cleared_count)}),...issues].join(' · ')
+      },true)
+    }
+    $('memoryImport').onclick=()=>{if(leaveForms(root))memoryImport(scope,admin,reload)}
+    onAction($('memorySync'),'sync',()=>write('/sync','POST',{scope}))
+  }
+  if(admin)bindMemoryPeers(write)
+  const exportForm=$('memoryExport')
+  onSubmit(exportForm,'load',async()=>{
+    const {scope,format,include_inactive}=exportForm.elements
+    const query=new URLSearchParams({scope:scope.value,format:format.value,include_inactive:include_inactive.checked})
+    const file=await memoryRequest(scope.value,'/export?'+query,'GET',undefined,true)
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(file)
+    link.download='blasto-'+scope.value+(format.value==='json'?'.json':'.md')
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
   })
+  function row(e,suggested=false){
+    const el=document.createElement('div'),url='/'+encodeURIComponent(e.id)+'?scope='+scope
+    el.className='memory-row'
+    el.innerHTML='<div class="memory-text">'+esc(e.content)+(!e.active?'<small>'+t('memoryForgottenBefore')+'</small>':'')+
+      (advanced.open&&global&&admin&&e.updated_by?
+      '<small>'+esc(t('memoryUpdatedBy',{name:e.updated_by}))+'</small>':'')+'</div>'
+    if(!editable)return el
+    const button=(label,pressed)=>{
+      const b=document.createElement('button')
+      b.textContent=t(label)
+      if(pressed!==undefined)b.setAttribute('aria-pressed',pressed)
+      el.append(b)
+      return b
+    }
+    if(!e.active){
+      onAction(button('memoryRestore'),'restore',()=>write(url,'PATCH',{active:true}))
+      return el
+    }
+    if(suggested){
+      onAction(button('memoryApprove'),'approve',()=>write('/global/approve','POST',{ids:[e.id]}))
+    }else{
+      if(advanced.open){
+        onAction(button(e.pinned?'unpin':'pin',e.pinned),'save',()=>write(url,'PATCH',{pinned:!e.pinned}))
+        if(global)onAction(button('memoryRequired',e.required),'save',()=>write(url,'PATCH',{required:!e.required}))
+      }
+      button('memoryEdit').onclick=()=>{
+        el.innerHTML='<form><textarea name="content" aria-label="'+t('memory')+'" required>'+esc(e.content)+'</textarea>'+
+          '<div class="row">'+categorySelect(e.category)+'<button class="primary">'+t('save')+'</button>'+
+          '<button type="button">'+t('memoryCancel')+'</button></div></form>'
+        const form=track(el.firstElementChild)
+        form.elements.content.focus()
+        form.querySelector('button[type=button]').onclick=()=>{
+          BlastoUI.setFormDirty(form,false)
+          const restored=row(e)
+          el.replaceWith(restored)
+          restored.querySelector('button').focus()
+        }
+        onSubmit(form,'save',()=>write(url,'PATCH',Object.fromEntries(new FormData(form))))
+      }
+    }
+    const forget=suggested?'memoryDiscard':'delete'
+    button(forget).onclick=()=>{
+      if(leaveForms(root))memoryConfirm(forget,t(global?'memoryForgetGlobal':'memoryForget'),async()=>{
+        await write(url,'DELETE')
+        return t('deleted')
+      })
+    }
+    return el
+  }
+  if($('memorySuggested'))$('memorySuggested').append(...suggestions.map(e=>row(e,true)))
+  const searchBox=$('memorySearch'),category=$('memoryFilters').querySelector('[name=category]'),source=$('memoryFilters').querySelector('[name=source]')
+  function render(){
+    if(!active())return
+    if(!leaveForms(rows)){
+      advanced.open=view.advanced
+      searchBox.value=view.query
+      category.value=view.category
+      source.value=view.source
+      $('memoryGroup').checked=view.group
+      $('memoryForgotten').checked=view.forgotten
+      return
+    }
+    const open=advanced.open
+    Object.assign(view,{advanced:open,query:searchBox.value,category:category.value,source:source.value,
+      group:$('memoryGroup').checked,forgotten:$('memoryForgotten').checked})
+    const query=open||saved.length>8?view.query.trim().toLowerCase():''
+    const visible=entries.filter(e=>(e.active?e.status!=='suggested':open&&view.forgotten)&&
+      (!open||(!view.category||e.category===view.category)&&(!view.source||e.source_service===view.source))&&
+      e.content.toLowerCase().includes(query))
+    rows.replaceChildren()
+    if(open&&view.group){
+      for(const [id,key] of Object.entries(contextCategories)){
+        const group=visible.filter(e=>e.category===id)
+        if(!group.length)continue
+        const heading=document.createElement('h3')
+        heading.textContent=t(key)
+        rows.append(heading,...group.map(e=>row(e)))
+      }
+    }else for(const entry of visible)rows.append(row(entry))
+    if(!visible.length)rows.innerHTML='<p>'+t(saved.length||query||open&&(view.category||view.source)?'memoryNoMatch':'memoryEmpty')+'</p>'
+    // Keep just one copy of each row. Advanced actions live inside the disclosure.
+    $(open?'memoryDetailList':'memoryDefault').append(list)
+  }
+  advanced.ontoggle=()=>{
+    if(advanced.open!==view.advanced){
+      render()
+      advanced.querySelector('summary').scrollIntoView({block:'nearest'})
+    }
+  }
+  searchBox.oninput=category.onchange=source.onchange=$('memoryGroup').onchange=$('memoryForgotten').onchange=render
+  render()
+  ;(root.querySelector('[aria-selected=true]')||$('memoryLearn')||$('dismiss')).focus({preventScroll:true})
+}
+
+function memoryPeerForm(data){
+  return '<form id="memoryPeers">'+Object.keys(memoryApps).map(key=>
+    '<fieldset><legend>'+memoryApp(key)+'</legend><div class="row">'+input(t('memoryPeerUrl',{app:memoryApp(key)}),key+'_url',data.peers?.[key+'_url'],'url')+
+    input(t('memoryToken'),key+'_token','','password','autocomplete="new-password" spellcheck="false"')+'</div>'+
+    (data.peer_auth?.[key]?'<label><input type="checkbox" name="'+key+'_remove">'+t('memoryTokenRemove')+'</label>':'')+'</fieldset>'
+  ).join('')+'<div class="row"><button>'+t('save')+'</button></div></form>'
+}
+function bindMemoryPeers(write){
+  const form=track($('memoryPeers'))
+  onSubmit(form,'save',()=>{
+    const peers={},peer_tokens={}
+    for(const name of Object.keys(memoryApps)){
+      const url=form.elements[name+'_url'],token=form.elements[name+'_token']
+      if(url.value!==url.defaultValue)peers[url.name]=url.value.trim()
+      if(form.elements[name+'_remove']?.checked)peer_tokens[token.name]=''
+      else if(token.value)peer_tokens[token.name]=token.value
+      token.value=''
+    }
+    return write('/settings','PUT',{peers,peer_tokens})
+  },{retry:false})
+}
+function memoryDialog(title){
+  const dialog=document.createElement('dialog')
+  dialog.id='memoryDialog'
+  dialog.setAttribute('aria-labelledby','memoryTitle')
+  dialog.innerHTML='<div class="stack"><h2 id="memoryTitle">'+t(title)+'</h2><div class="stack" id="memoryStep"></div></div>'
+  document.body.append(dialog)
+  dialog.onclose=()=>dialog.remove()
+  return dialog
+}
+function memoryConfirm(label,question,apply,clear=false){
+  const dialog=memoryDialog(label)
+  $('memoryStep').innerHTML='<p>'+esc(question)+'</p>'+
+    (clear?'<label><input type="checkbox" id="memoryStop">'+t('memoryStop')+'</label>':'')+
+    '<div class="row wrap"><button id="memoryCancel" autofocus>'+t('memoryCancel')+'</button>'+
+    '<button id="memoryConfirm" class="btn-danger">'+t(label)+'</button></div>'
+  $('memoryCancel').onclick=()=>dialog.close()
+  onAction($('memoryConfirm'),'delete',async()=>{
+    const message=await apply(!!$('memoryStop')?.checked)
+    dialog.close()
+    return message
+  },{toast:message=>message,retry:false})
+  dialog.showModal()
+}
+function memoryImport(scope,admin,reload){
+  const dialog=memoryDialog('memoryImportTitle'),step=$('memoryStep')
+  const hints={auto:'memoryHintAuto',chatgpt:'memoryHintChatGPT',claude:'memoryHintClaude',cursor:'memoryHintCursor',
+    blasto:'memoryHintBlasto',generic:'memoryHintOther'}
+  const target=()=>t(scope==='global'?'memoryImportGlobal':'memoryImportUser')
+  function start(){
+    step.innerHTML='<form id="memoryUpload">'+
+      (admin?'<label>'+t('memoryImportScope')+'<select name="scope">'+memoryScope(scope)+'</select></label>':'<small>'+target()+'</small>')+
+      '<label>'+t('memoryImportSource')+'<select name="source">'+memoryOption('auto',t('memoryImportAuto'))+
+      memoryOption('chatgpt',t('memoryChatGPT'))+memoryOption('claude',t('memoryClaude'))+memoryOption('cursor',t('memoryCursor'))+
+      memoryOption('blasto',t('memoryImportBlasto'))+memoryOption('generic',t('memoryImportOther'))+'</select></label>'+
+      '<small id="memoryHint">'+t(hints.auto)+'</small>'+
+      '<label>'+t('memoryPaste')+'<textarea name="text" rows="5" autocomplete="off" spellcheck="false"></textarea></label>'+
+      '<label class="memory-drop">'+t('memoryFile')+'<input type="file" name="file" accept=".zip,.json,.md,.txt,.cursorrules,.mdc"></label>'+
+      '<div class="row wrap"><button type="button" id="memoryCancel">'+t('memoryCancel')+'</button>'+
+      '<button class="primary">'+t('memoryPreview')+'</button></div></form>'
+    const upload=$('memoryUpload'),{file,text,source}=upload.elements,drop=file.parentElement
+    $('memoryCancel').onclick=()=>dialog.close()
+    source.onchange=()=>$('memoryHint').textContent=t(hints[source.value])
+    file.onchange=()=>{text.disabled=!!file.files.length}
+    drop.ondragover=e=>{e.preventDefault();drop.classList.add('dropping')}
+    drop.ondragleave=()=>drop.classList.remove('dropping')
+    drop.ondrop=e=>{
+      e.preventDefault()
+      drop.classList.remove('dropping')
+      if(!e.dataTransfer?.files.length)return
+      file.files=e.dataTransfer.files
+      file.onchange()
+    }
+    onSubmit(upload,'load',async()=>{
+      if(admin)scope=upload.elements.scope.value
+      let body={scope,source:source.value,text:text.value}
+      if(file.files.length){
+        body=new FormData()
+        body.set('scope',scope)
+        body.set('source',source.value)
+        body.set('file',file.files[0])
+      }else if(!text.value.trim())throw Error(t('memoryChoose'))
+      text.value=file.value=''
+      text.disabled=false
+      const preview=await memoryRequest(scope,'/import/preview','POST',body)
+      if(dialog.open)review(preview)
+    },{retry:false,toast:false})
+  }
+  function review({preview_id,items,counts}){
+    const status={new:'memoryNew',duplicate:'memoryDuplicate',forgotten_before:'memoryForgottenBefore',
+      secret_removed:'memoryRedacted',dropped_secret:'memoryDropped'}
+    const candidate=e=>{
+      const disabled=e.status==='dropped_secret'?' disabled':''
+      const note=e.status==='forgotten_before'?(scope==='global'?'memoryForgottenGlobal':'memoryForgottenUser'):
+        e.note==='company_to_personal'?'memoryToPersonal':''
+      return '<div class="stack memory-candidate" data-index="'+e.index+'"><div class="row wrap"><label>'+
+        '<input type="checkbox" name="selected" aria-label="'+t('memoryImportItem',{number:memoryNumber(e.index+1)})+'"'+
+        (e.selected&&!disabled?' checked':'')+disabled+'><span class="badge">'+t(status[e.status])+'</span></label>'+
+        (disabled?'':categorySelect(e.category))+'</div>'+(note?'<small>'+t(note)+'</small>':'')+
+        '<textarea name="content" aria-label="'+t('memory')+'" maxlength="500"'+disabled+'>'+esc(e.content)+'</textarea></div>'
+    }
+    const summary=t('memoryImportSummary',{count:memoryNumber(items.length),duplicates:memoryNumber(counts.duplicate),
+      forgotten:memoryNumber(counts.forgotten_before),redacted:memoryNumber(counts.secret_removed),
+      skipped:memoryNumber((counts.dropped_secret||0)+(counts.skipped||0))})
+    step.innerHTML='<strong>'+target()+'</strong><small role="status">'+(items.length?summary:t('memoryImportNone'))+'</small>'+
+      '<form id="memoryReview">'+Object.entries(contextCategories).map(([category,key])=>{
+        const group=items.filter(e=>e.category===category)
+        return group.length?'<h3>'+t(key)+'</h3>'+group.map(candidate).join(''):''
+      }).join('')+'<div class="row wrap"><button type="button" id="memoryCancel">'+t('memoryCancel')+'</button>'+
+      '<button type="button" id="memoryRestart">'+t('memoryRestart')+'</button>'+
+      '<button class="primary" id="memoryCommit" aria-live="polite"></button></div></form>'
+    const form=$('memoryReview'),commit=$('memoryCommit')
+    const checked=()=>[...form.querySelectorAll('input:checked:not(:disabled)')]
+    function update(){
+      const count=checked().length
+      commit.disabled=!count
+      commit.textContent=t(count===1?'memoryImportOne':'memoryImportCount',{count:memoryNumber(count)})
+    }
+    update()
+    form.onchange=update
+    $('memoryCancel').onclick=()=>dialog.close()
+    $('memoryRestart').onclick=()=>{start();$('memoryUpload').elements.text.focus()}
+    ;(form.querySelector('input:enabled')||$('memoryRestart')).focus()
+    onSubmit(form,'save',async()=>{
+      const items=checked().map(box=>{
+        const row=box.closest('[data-index]')
+        return {index:Number(row.dataset.index),category:row.querySelector('select').value,content:row.querySelector('textarea').value}
+      })
+      if(!items.length)return CANCELLED
+      const result=await memoryRequest(scope,'/import/commit','POST',{preview_id,scope,items,sync:true})
+      dialog.close()
+      await reload({...result,peer_status:result.peer_status||result.peers},scope)
+      return result
+    },{retry:false,toast:result=>[t('memoryImported',{imported:memoryNumber(result.imported_count),merged:memoryNumber(result.merged_count),
+      skipped:memoryNumber(result.skipped_count)}),...peerSummary(result.peer_status||result.peers).map(([,message])=>message)].join(' · ')})
+  }
+  start()
+  dialog.showModal()
 }
 
 function questionForms(log,messages,submit,offset=0){

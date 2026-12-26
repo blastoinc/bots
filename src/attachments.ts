@@ -189,6 +189,9 @@ const viewOf = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, 
 const programs = ["MZ", "\x7fELF", "\xfe\xed\xfa\xce", "\xfe\xed\xfa\xcf", "\xce\xfa\xed\xfe", "\xcf\xfa\xed\xfe",
   "\xca\xfe\xba\xbe", "\0asm", "#!"]
 const activeContent = /<script|<!doctype\s+html|<html|<svg/i
+export function unsafeTextFile(text: string) {
+  return programs.some(signature => text.startsWith(signature)) || activeContent.test(text)
+}
 const zip = (data: Uint8Array) => starts(data, "PK\x03\x04")
 const ebml = (data: Uint8Array) => starts(data, "\x1a\x45\xdf\xa3")
 const imageBrands = /avif|avis|hei[cxms]|hev[cx]|mif1|msf1/
@@ -282,7 +285,7 @@ function blockedEntry(name: string) {
 const entryError = (path: string) => Error(translate("attachmentEntry", { name: path.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 200) }))
 
 interface ZipEntry { path: string; packed: Uint8Array; stored: boolean; size: number }
-function zipEntries(data: Uint8Array, limit: number) {
+export function zipEntries(data: Uint8Array, limit: number) {
   const view = viewOf(data)
   const u16 = (at: number) => view.getUint16(at, true), u32 = (at: number) => view.getUint32(at, true)
   let end = data.length - 22
@@ -302,7 +305,8 @@ function zipEntries(data: Uint8Array, limit: number) {
     const start = local + 30 + length + u16(local + 28)
     if (u32(at) !== 0x02014b50 || u32(local) !== 0x04034b50 || u16(local + 26) !== length ||
         !name.every((byte, j) => byte === data[local + 30 + j]) || start + packed > directory ||
-        u16(at + 8) & 1 || (method !== 0 && method !== 8) || ![0, 4, 8].includes(kind) || unsafePath.test(path))
+        (u16(at + 8) | u16(local + 6)) & 1 || u16(local + 8) !== method ||
+        (method !== 0 && method !== 8) || ![0, 4, 8].includes(kind) || unsafePath.test(path))
       throw Error(en.attachmentArchive)
     spans.push([local, start + packed])
     if (!path.endsWith("/")) entries.push({ path, packed: data.subarray(start, start + packed), stored: method === 0, size: u32(at + 24) })
@@ -318,7 +322,7 @@ function zipEntries(data: Uint8Array, limit: number) {
     throw Error(en.attachmentArchive)
   return entries
 }
-async function unzip(entry: ZipEntry, left: Allowance) {
+export async function unzip(entry: ZipEntry, left: Allowance) {
   if (entry.size > left.bytes) throw Error(en.attachmentArchiveLimit)
   const data = entry.stored ? entry.packed : await expand(entry.packed, "deflate-raw", left, entry.size)
   if (entry.stored) left.bytes -= data.length

@@ -27,7 +27,8 @@ import {
 } from "./attachments.ts"
 import { defaults, type Settings, type Result, type CoreRoute, callCore, coreRoute, answer, acknowledgeWalkthrough } from "./core-connection.ts"
 import { api_version, capabilities as planningCapabilities, context, ContextError, contextError,
-  contextRoute, extractAutoLearnedEntries, forgetRefused, learn, object, suggestFromChat } from "./system-context.ts"
+  contextRoute, expirePreviews, extractAutoLearnedEntries, forgetRefused, learn, object, suggestFromChat } from "./system-context.ts"
+import { ImportError } from "./memory-import.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, workspaceIdentity, principal, type Context } from "./sharing.ts"
@@ -62,7 +63,6 @@ const capabilities = {
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
   ...Object.fromEntries(planningCapabilities.map(key => [key, true])),
-  memory_import: false, // Reserved for the importer.
   ...collaborationCapabilities,
   ...coreCapabilities,
   ...vcsMetadata.capabilities,
@@ -335,15 +335,17 @@ export class App {
   }
 
   private async processAlarm() {
+    const nextAlarm = async (work?: Work | SchedulePoll) => {
+      const due = Math.min(work?.due ?? Infinity, expirePreviews(this.db))
+      if (Number.isFinite(due)) await this.schedule(due)
+    }
     const pending = () =>
       Array.from(this.db.list<Work | SchedulePoll>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
     const work = pending()
-    if (!work) return
-    if (work.due > Date.now()) return this.schedule(work.due)
+    if (!work || work.due > Date.now()) return nextAlarm(work)
     const workspace = this.workspace(work.context ?? { user: "default", workspace: "default", prefix: "" })
     const notify = "scheduleId" in work ? await workspace.pollSchedule(work) : await workspace.run(work)
-    const next = pending()
-    if (next) await this.schedule(next.due)
+    await nextAlarm(pending())
     // Schedule before waiting for a potentially slow webhook.
     await notify()
   }
@@ -837,13 +839,14 @@ class Workspace {
     const [, , route, ...parts] = url.pathname.split("/")
     const memory = route === "context"
     try {
-      const d = req.body ? await req.json() : {}
+      const multipart = memory && /^multipart\/form-data\b/i.test(req.headers.get("content-type") ?? "")
+      const d = multipart ? await req.formData() : req.body ? await req.json() : {}
       check(object(d))
       const [id = "", action] = parts
       const result = memory
         ? await contextRoute(req, parts.slice(1).map(decodeURIComponent), url.searchParams, d, {
           db: this.db, shared: this.shared, env: this.env, user: this.context.user, workspace: this.context.workspace,
-          owner: this.context.user === principal(this.shared), lang,
+          owner: this.context.user === principal(this.shared), lang, prefix: this.context.prefix, schedule: this.schedule,
           forUser: sub => {
             const user = decide("memory-user", { sub, outbound: false, account: principal(this.shared), sso: !!this.env.CORE_SSO_URL,
               owner_sub: this.shared.get<string>("core_owner_sub") ?? "" })
@@ -858,6 +861,7 @@ class Workspace {
       return json({ ok: true, api_version, data: result, ...result }, { headers: { "Cache-Control": "no-store" } })
     } catch (e) {
       if (e instanceof BlastoRuntimeError) throw e
+      if (e instanceof ImportError) return contextError(e.code === "invalid_request" ? "invalid_import" : e.code, lang)
       if (memory) return contextError(e instanceof ContextError ? e.code : "invalid_request", lang)
       return json({ ok: false, api_version, error: { code: "invalid_request",
         message: e instanceof SyntaxError ? "Invalid JSON" : errorText(e) } }, { status: 400 })

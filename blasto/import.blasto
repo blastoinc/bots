@@ -1,0 +1,57 @@
+// Memory imports are private previews, separate from message attachments.
+import { Facts, flag, record, text } from "./facts.blasto";
+import { categoryOf, saysMore } from "./memory.blasto";
+
+export function importPolicy(raw: string): string {
+    const sources = record(["chatgpt_export", "\"chatgpt\"", "chatgpt_memory", "\"chatgpt\"",
+        "claude", "\"claude\"", "cursor", "\"cursor\"", "blasto", "\"blasto\"",
+        "text", "\"generic\"", "markdown", "\"generic\"", "json", "\"generic\""]);
+    return record(["upload", "20971520", "paste", "1048576", "unpacked", "52428800", "entries", "2000",
+        "minimum", "3", "length", "500", "candidates", "2000",
+        "ttl", "1800000", "sources", sources, "ruleCategory", "\"convention\""]);
+}
+
+// Only inspect whitelisted files in an archive. File names use lowercase and slash separators.
+export function importFormat(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const format = text(input, "format");
+    const shape = text(input, "shape");
+    const name = text(input, "name");
+    if (!["auto", "generic", "chatgpt", "chatgpt_export", "chatgpt_memory", "claude", "cursor",
+        "blasto", "text", "markdown", "json"].includes(format)) return "invalid_request";
+    const cursor = name.endsWith(".cursorrules") || name.endsWith(".mdc");
+    const conversations = ("/" + name).endsWith("/conversations.json");
+    if (flag(input, "nested")) {
+        if (name.includes("..") || name.startsWith("/") || name.includes(":")
+            || [".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"].some(ext => name.endsWith(ext)))
+            return "invalid_request";
+        const parts = name.split("/");
+        const file = parts[parts.length - 1];
+        if (!conversations && file !== ".cursorrules"
+            && !(file.endsWith(".mdc") && ("/" + name).endsWith("/.cursor/rules/" + file))) return "skip";
+    } else if (name !== "" && !cursor && ![".zip", ".txt", ".md", ".json"].some(ext => name.endsWith(ext))) {
+        return "invalid_request";
+    }
+    if (shape === "probe") return name.endsWith(".zip") ? "zip" : "read";
+    // Role-bearing data must always go through the user-message filter, even with a generic format hint.
+    if (shape === "chatgpt_export" || shape === "claude") return shape;
+    if (shape === "messages") return format === "claude" ? "claude" : "chatgpt_export";
+    if (conversations || format === "chatgpt_export") return "invalid_request";
+    if (shape === "blasto") return "blasto";
+    if (shape === "json") return format === "blasto" ? "blasto" : "json";
+    if (name.endsWith(".json") || format === "json" || format === "blasto") return "invalid_request";
+    if (cursor || shape === "cursor") return "cursor";
+    if (format === "chatgpt" || format === "chatgpt_memory") return "chatgpt_memory";
+    if (format === "auto" || format === "generic") return name.endsWith(".md") ? "markdown" : shape;
+    return format;
+}
+
+export function importSpeaker(raw: string): string {
+    const roles: string[] = JSON.parse(raw);
+    return JSON.stringify(roles.map(role => role === "user" || role === "human"));
+}
+
+export function importStatements(raw: string): string {
+    const lines: string[] = JSON.parse(raw);
+    return JSON.stringify(lines.map(line => categoryOf(line) !== "" || saysMore(line, ["remember that"])));
+}

@@ -34,7 +34,7 @@ export function memoryRoute(raw: string): string {
     const action = parts[2] ?? "";
     if (parts.length > 3 || (parts.length === 3 && action === "")) return "";
     if (id === "") return method === "GET" && action === "" ? "list" : "";
-    if (id === "import" && method === "POST" && action === "commit") return "reserved";
+    if (id === "import" && method === "POST" && (action === "preview" || action === "commit")) return action;
     if (id === "global" && method === "POST" && action === "approve") return "approve";
     if (["learn", "settings", "sync", "clear", "export", "import", "global"].includes(id)) {
         if (action !== "") return "";

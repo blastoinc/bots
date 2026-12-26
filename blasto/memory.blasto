@@ -12,10 +12,13 @@ export function validCounter(value: float): boolean {
     return value >= 0.0 && value <= 9007199254740991.0 && Math.floor(value) === value;
 }
 
+export function memoryCategory(value: string): boolean {
+    return ["background", "interest", "preference", "convention", "project_learning", "goal"].includes(value);
+}
+
 export function entryOk(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    const category = ["background", "interest", "preference", "convention", "project_learning", "goal"]
-        .includes(text(input, "category"));
+    const category = memoryCategory(text(input, "category"));
     const confidence = number(input, "confidence");
     const version = number(input, "version");
     const scope = input.texts.has("scope") ? text(input, "scope") : "user";
@@ -62,7 +65,7 @@ export function memoryAccess(raw: string): string {
     const global = scope === "global" || scope === "all" || action === "approve" || flag(input, "global_write");
     if (global && !flag(input, "admin") && !peer) return "forbidden";
     if (scope !== "user" && scope !== "global" && !(action === "sync" && scope === "all")) return "invalid_request";
-    if (action === "reserved") return "not_found";
+    if ((action === "preview" || action === "commit") && flag(input, "scope_mismatch")) return "invalid_request";
     if (action === "learn" && text(input, "service") !== "" && !memoryService(text(input, "service"))) return "invalid_request";
     if (action === "sync") {
         const org = text(input, "org");
@@ -172,6 +175,73 @@ export function categoryOf(content: string): string {
 export function learnCategories(raw: string): string {
     const lines: string[] = JSON.parse(raw);
     return JSON.stringify(lines.map(line => categoryOf(line)));
+}
+
+// An installation can have multiple workspaces for the same owner. Bots and
+// additional owner workspaces do not count as a second person.
+export function memoryTeam(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(!flag(input, "owner") || flag(input, "other_tenant") || flag(input, "other_member"));
+}
+
+// Preview identity is checked independently of workspace storage. Two Core
+// owners may share the installation's store without sharing a preview.
+export function memoryPreview(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "same_actor") || !flag(input, "same_scope") || number(input, "remaining") <= 0.0) return "not_found";
+    return "allow";
+}
+
+export interface ImportFact {
+    start: string;
+    category: string;
+    contact: boolean;
+    empty: boolean;
+    redacted: boolean;
+    company_source: boolean;
+    global: boolean;
+}
+
+export interface ImportDecision {
+    category: string;
+    confidence: float;
+    status: string;
+    note: string;
+}
+
+export function classifyImport(item: ImportFact): ImportDecision {
+    let category = memoryCategory(item.category) ? item.category : categoryOf(item.start);
+    if (category === "" && item.global && saysMore(item.start, ["team goal", "shared goal", "our team goal is", "our goals are"])) category = "goal";
+    if (category === "" && item.global && saysMore(item.start, ["our team", "team guideline", "company policy"])) category = "convention";
+    const confidence = category === "" ? 0.4 : 0.7;
+    const status = item.contact ? "secret_removed" : item.empty ? "dropped_secret" : item.redacted ? "secret_removed" : "new";
+    return { category: category === "" ? "preference" : category, confidence: confidence, status: status,
+        note: item.company_source && !item.global ? "company_to_personal" : "" };
+}
+
+export function memoryCandidates(raw: string): string {
+    const items: ImportFact[] = JSON.parse(raw);
+    return JSON.stringify(items.map(classifyImport));
+}
+
+// Match only after classifying and scrubbing. Do not allow a match to make
+// credentials selectable, or to reselect a previously forgotten memory.
+export function memoryStatus(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    let status = text(input, "status");
+    if (status !== "dropped_secret" && !flag(input, "contact") && flag(input, "matched")) {
+        status = flag(input, "active") ? "duplicate" : "forgotten_before";
+    }
+    return record(["status", quoted(status), "selected", bool(status === "new")]);
+}
+
+export function memoryCommit(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "known") || flag(input, "repeated")) return "invalid_request";
+    if (!flag(input, "selected") || text(input, "status") === "dropped_secret") return "skip";
+    if (!memoryCategory(text(input, "category"))) return "invalid_request";
+    if (flag(input, "empty") || flag(input, "unsafe") || number(input, "length") < number(input, "minimum")) return "skip";
+    return "learn";
 }
 
 // An explicit save can restore a note. New company entries default to manual saves,

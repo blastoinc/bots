@@ -1,7 +1,8 @@
 import { BlastoRuntimeError, decide, recall, rule } from "./blasto-runtime.ts"
 import { MEMORY_TOKENS, selectMemories } from "./context-budget.ts"
 import { fetchWithBinding } from "./core-connection.ts"
-import { scrubContext } from "./context-redaction.ts"
+import { scrubContext, scrubMemory, scrubPrivateKeyRows } from "./context-redaction.ts"
+import { importPolicy, parseImport, type ImportItem } from "./memory-import.ts"
 import { translator, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import type { Config } from "./app.ts"
@@ -96,10 +97,12 @@ export class ContextError extends Error {
 const errorKeys: Record<string, Key> = {
   forbidden: "forbidden", confirmation_required: "contextConfirm", user_required: "contextUser",
   secret_detected: "contextSecret", invalid_request: "contextInvalid", not_found: "missing",
+  invalid_import: "contextImportInvalid", import_too_large: "contextImportLarge",
 }
 export function contextError(code: string, lang: Language) {
   return Response.json({ ok: false, api_version, error: { code, message: translator(lang)(errorKeys[code]) } },
-    { status: code === "forbidden" ? 403 : code === "not_found" ? 404 : 400, headers: { "Cache-Control": "no-store" } })
+    { status: code === "forbidden" ? 403 : code === "not_found" ? 404 : code === "import_too_large" ? 413 : 400,
+      headers: { "Cache-Control": "no-store" } })
 }
 
 export function requireValid(value: unknown, message = "Invalid request"): asserts value {
@@ -176,13 +179,28 @@ function change(s: Context, action: Change, draft: Partial<Entry>, actor: string
     ...(global && { org_id: org, updated_by: actor }) }, old)
 }
 
+const contentKey = (category: string, content: string) => category + " " + normalize(content)
+function contentIndex(s: Context) {
+  const entries = new Map<string, Entry>()
+  for (const entry of s.entries) {
+    const key = contentKey(entry.category, entry.content)
+    if (!entries.has(key)) entries.set(key, entry)
+  }
+  return entries
+}
+
 function learnItems(s: Context, items: Partial<Entry>[], action: "chat" | "auto" | "learn", actor: string) {
   const learned: Entry[] = []
+  // Imports can have thousands of rows. Index anonymous batches once, while
+  // keeping ID-first matching for callers that supply their own entry IDs.
+  const index = items.length > 1 && items.every(item => item?.id === undefined) ? contentIndex(s) : undefined
   for (const item of items) {
     requireValid(object(item))
-    const old = match(s, item)
+    const old = index ? index.get(contentKey(item.category ?? "project_learning", item.content ?? "")) : match(s, item)
     const entry = change(s, action, { active: true, ...item }, actor, old)
-    if (entry) learned.push(entry)
+    if (!entry) continue
+    index?.set(contentKey(entry.category, entry.content), entry)
+    learned.push(entry)
   }
   return { learned, entries: s.entries, revision: s.revision, skipped: !learned.length && !!items.length }
 }
@@ -440,21 +458,155 @@ async function syncWithPeers(state: Stores, scope: string, sub: string, owner: b
   return report
 }
 
+type ImportStatus = "new" | "duplicate" | "forgotten_before" | "secret_removed" | "dropped_secret"
+interface Classification {
+  category: Entry["category"]
+  confidence: number
+  note: string
+  status: ImportStatus
+}
+interface Candidate extends Classification {
+  index: number
+  candidate_id: string
+  selected: boolean
+  content: string
+  pinned?: boolean
+  redactions: string[]
+  duplicate_of: string | null
+}
+interface Preview {
+  actor: string
+  scope: Scope
+  source: string
+  expires_at: string
+  items: Candidate[]
+}
+
+const previewKey = (scope: Scope, id: string) => "memory_import_preview:" + scope + ":" + id
+const expiryPrefix = "memory_import_expiry/"
+const expiryKey = (expires: string, id: string) => expiryPrefix + expires + "/" + id
+
+// Only the index is shared. A chronological scan lets the existing authorized
+// alarm discard abandoned previews even if the workspace is never opened again.
+export function expirePreviews(shared: SyncKvStorage) {
+  for (const [key, locator] of shared.list<{ due: number; key: string }>({ prefix: expiryPrefix })) {
+    if (locator.due > Date.now()) return locator.due
+    shared.delete(locator.key)
+    shared.delete(key)
+  }
+  return Infinity
+}
+
+function multiUser(shared: SyncKvStorage, user: string, owner: boolean) {
+  // Looking at both ends is sufficient because each tenant has a single prefix.
+  const otherTenant = owner && [false, true].some(reverse =>
+    Array.from(shared.list({ prefix: "tenant/", reverse, limit: 1 })).some(([key]) => !key.startsWith("tenant/" + user + "/")))
+  const otherMember = () => {
+    for (const [, session] of shared.list<{ core_role: string; until: number }>({ prefix: "sso_session:" }))
+      if (session.until > Date.now() && session.core_role !== "owner") return true
+    for (const [, space] of shared.list<{ participants: { kind: string; id: string }[] }>({ prefix: "space/" }))
+      if (space.participants.some(p => p.kind === "human" && p.id !== user)) return true
+    for (const [, project] of shared.list<{ shares: { user_id: string }[] }>({ prefix: "project/" }))
+      if (project.shares.some(share => share.user_id !== user)) return true
+    return false
+  }
+  return recall("memory-team", { owner, other_tenant: otherTenant, other_member: owner && !otherTenant && otherMember() }) === "yes"
+}
+
+// Scrub the entire item before shortening it, including edits made during review.
+function importText(value: string, global: boolean, limit: number) {
+  const clean = scrubMemory(value.trim(), global)
+  if (clean.content.length <= limit) return clean
+  const marker = "[REDACTED]"
+  const at = clean.content.lastIndexOf(marker, limit - 1)
+  const cut = at >= 0 && at + marker.length > limit
+  const prefix = clean.content.slice(0, cut ? limit - marker.length - 1 : limit).replace(/[\ud800-\udbff]$/, "").trim()
+  const content = cut ? prefix + " " + marker : prefix
+  return { ...clean, content }
+}
+
+function previewItems(s: Context, input: ImportItem[], skipped: number) {
+  const global = s.scope === "global"
+  const { length } = importPolicy()
+  const counts = { new: 0, duplicate: 0, forgotten_before: 0, secret_removed: 0, dropped_secret: 0, skipped }
+  const items: Candidate[] = []
+  const saved = contentIndex(s)
+  const seen = new Map<string, string>()
+  for (let offset = 0; offset < input.length; offset += 200) {
+    const batch = input.slice(offset, offset + 200)
+    const clean = batch.map(row => importText(row.content, global, length))
+    const decisions = rule<Classification[]>("memory-candidates", clean.map((item, i) => ({
+      start: normalize(item.content.slice(0, 40)), category: batch[i].category ?? "", global,
+      company_source: batch[i].scope === "global", contact: item.contact, empty: item.empty, redacted: !!item.redactions.length,
+    })))
+    decisions.forEach(({ category, confidence, status, note }, i) => {
+      const { content, redactions, contact } = clean[i]
+      const key = contentKey(category, content)
+      const old = saved.get(key)
+      const duplicate_of = old ? scrubContext(old.id, global) : seen.get(key) ?? null
+      const state: Pick<Candidate, "status" | "selected"> = JSON.parse(recall("memory-status",
+        { status, contact, matched: duplicate_of !== null, active: old?.active ?? true }))
+      const index = items.length
+      const candidate_id = "c" + (index + 1)
+      items.push({ index, candidate_id, content, category, confidence, note, pinned: batch[i].pinned,
+        redactions, duplicate_of, ...state })
+      if (!duplicate_of) seen.set(key, candidate_id)
+      counts[state.status]++
+    })
+  }
+  return { items, counts: { ...counts, previously_forgotten: counts.forgotten_before, redacted: counts.secret_removed } }
+}
+
+function reviewedItems(preview: Preview, id: string, submitted: unknown[]) {
+  const byId = new Map(preview.items.map(item => [item.candidate_id, item]))
+  const { minimum, length } = importPolicy()
+  const seen = new Set<number>()
+  const items: Partial<Entry>[] = []
+  const global = preview.scope === "global"
+  const scrubRow = scrubPrivateKeyRows()
+  for (const value of submitted) {
+    const row = typeof value === "number" ? { index: value } : value
+    requireValid(object(row) && (row.selected === undefined || typeof row.selected === "boolean"))
+    const candidate = Number.isSafeInteger(row.index) ? preview.items[row.index] : byId.get(row.candidate_id)
+    const known = !!candidate && (row.index === undefined || row.index === candidate.index) &&
+      (row.candidate_id === undefined || row.candidate_id === candidate.candidate_id)
+    const content = row.content === undefined ? candidate?.content ?? "" : row.content
+    const category = row.category === undefined ? candidate?.category ?? "" : row.category
+    requireValid(typeof content === "string" && typeof category === "string")
+    const clean = importText(scrubRow(content), global, length)
+    const action = decide("memory-commit", {
+      known, repeated: !!candidate && seen.has(candidate.index), selected: row.selected ?? true,
+      status: candidate?.status ?? "", category, empty: clean.empty, minimum, length: clean.content.length,
+      unsafe: scrubContext(clean.content, global) !== clean.content,
+    })
+    if (!candidate || action === "invalid_request") throw new ContextError("invalid_request")
+    seen.add(candidate.index)
+    if (action === "skip") continue
+    items.push({ content: clean.content, category: category as Entry["category"], pinned: candidate.pinned, confidence: candidate.confidence,
+      source_service: "bots", source_ref: "import:" + preview.source + ":" + id })
+  }
+  return items
+}
+
 interface RequestContext {
   db: SyncKvStorage
   shared: SyncKvStorage
   env: Config
   user: string
   workspace: string
+  prefix: string
+  schedule: (at: number) => Promise<void>
   owner: boolean
   lang: Language
   forUser: (sub: string) => SyncKvStorage
 }
 
 export async function contextRoute(req: Request, parts: string[], params: URLSearchParams, d: Body,
-                                   { db, shared, env, user, owner, workspace, lang, forUser }: RequestContext) {
+                                   { db, shared, env, user, owner, workspace, prefix, schedule, lang, forUser }: RequestContext) {
   const action = decide("memory-route", [req.method, ...parts])
   if (!action) return
+  const multipart = d instanceof FormData
+  if (multipart) d = Object.fromEntries(d as FormData)
   const session = contextSessions.get(req)
   const actor = session ?? { sub: user, admin: globalAdmin(owner) }
   const peer = !!actor.peer
@@ -483,16 +635,22 @@ export async function contextRoute(req: Request, parts: string[], params: URLSea
     outbound = plan.outbound
   }
   scope ??= "user"
+  const importing = action === "preview" || action === "commit"
   const globalWrite = items.some(e => e?.scope === "global") || (action === "sync" && (globalFields || mixed))
+    || (importing && d.scope === "global")
   const service = req.method === "GET" ? params.get("source_service") ?? undefined : d.source_service
   requireValid(service === undefined || typeof service === "string")
   const access = decide("memory-access", {
     action, scope, peer, admin, global_write: globalWrite, personal: scope !== "global",
+    scope_mismatch: d.scope !== undefined && d.scope !== scope,
     user_ref: typeof d.user_ref === "string" ? d.user_ref : "", org: typeof d.org_id === "string" ? d.org_id : "",
     confirm: typeof d.confirm === "string" ? d.confirm : "", service: service ?? "",
     filter_pin: params.get("pinned") ?? "", format: params.get("format") ?? "json",
   })
   if (access !== "allow") throw new ContextError(access)
+  requireValid(!multipart || action === "preview")
+  // Await file parsing before reading the stores, so concurrent writes are included in duplicate checks.
+  const parsed = action === "preview" ? await parseImport({ format: d.format ?? d.source ?? "auto", file: d.file, text: d.text }) : null
   if (peer && scope !== "global") db = forUser(d.user_ref)
   const ref = () => peer ? d.user_ref : decide("memory-user", { outbound: true, sub: actor.sub, local_owner: !session && owner })
   const state = stores(db, shared)
@@ -516,7 +674,47 @@ export async function contextRoute(req: Request, parts: string[], params: URLSea
       if (format === "markdown") return markdown(entries, lang)
       return { ...metadata(), entries }
     }
-    return { ...metadata(), auto_learn: personal.auto_learn, ...peerSettings(shared, company, env).view(), entries }
+    return { ...metadata(), multi_user: multiUser(shared, user, owner), auto_learn: personal.auto_learn,
+      ...peerSettings(shared, company, env).view(), entries }
+  }
+  if (parsed) {
+    const { items, counts } = previewItems(s, parsed.items, parsed.skipped)
+    const preview_id = "imp_" + crypto.randomUUID()
+    const due = Date.now() + importPolicy().ttl
+    const expires_at = new Date(due).toISOString()
+    const key = previewKey(s.scope, preview_id)
+    db.put(key, { actor: actor.sub, scope: s.scope, source: parsed.source, expires_at, items } satisfies Preview)
+    shared.put(expiryKey(expires_at, preview_id), { due, key: prefix + key })
+    // Wake the alarm to choose the earliest expiry or queued job across all workspaces.
+    await schedule(Date.now())
+    const candidates = items.map(item => item.status === "forgotten_before" ? { ...item, status: "previously_forgotten" } : item)
+    return { ...metadata(), preview_id, expires_at, format_detected: parsed.format_detected, source: parsed.source,
+      items, candidates, counts }
+  }
+  if (action === "commit") {
+    const id = d.preview_id
+    const key = previewKey(s.scope, typeof id === "string" ? id : "")
+    const preview = db.get<Preview>(key)
+    const remaining = preview ? Date.parse(preview.expires_at) - Date.now() : 0
+    const allowed = decide("memory-preview", { same_actor: preview?.actor === actor.sub,
+      same_scope: preview?.scope === s.scope, remaining })
+    if (!preview || allowed !== "allow") {
+      if (preview && remaining <= 0) expirePreviews(shared)
+      throw new ContextError("not_found")
+    }
+    const submitted = d.items ?? d.selected_indices
+    requireValid(Array.isArray(submitted) && (d.sync === undefined || typeof d.sync === "boolean"))
+    const reviewed = reviewedItems(preview, id, submitted)
+    const before = s.entries.length
+    const { learned } = learnItems(s, reviewed, "learn", actor.sub)
+    if (learned.length) save(target, s)
+    // Consume before the first network await. A second commit cannot replay the writes.
+    db.delete(key)
+    shared.delete(expiryKey(preview.expires_at, id))
+    const report = learned.length && d.sync !== false
+      ? await syncWithPeers(state, scope, ref(), owner, workspace, env, true) : syncReport()
+    return { ...metadata(), ...report, peers: report.peer_status, imported_count: learned.length,
+      merged_count: learned.length - (s.entries.length - before), skipped_count: submitted.length - learned.length }
   }
   if (action === "settings") {
     const config = peerSettings(shared, company, env)

@@ -13,8 +13,8 @@ import { adminResponse, emailAddress, inviteAccepted, waitlistPage } from "./sig
 import { workerSummary } from "./workers.blasto";
 import { coreFailure, keyAccess, keyFailure, keyProvider, themePreference, turnstileMode, turnstileResult } from "./guards.blasto";
 import { githubCreate, githubMethod, mergeStrategy, mergeable, repository, reviewEvent, vcsAction, vcsOperation, workflowOk } from "./vcs.blasto";
-import { loopbackHost, storageFields } from "./storage.blasto";
-import { connectStep, setupStep } from "./setup.blasto";
+import { databaseChoice, loopbackHost, storageFields } from "./storage.blasto";
+import { connectStep, resumeStep, setupStep } from "./setup.blasto";
 import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } from "./schedules.blasto";
 import { subscriptionError } from "./push.blasto";
 import { worksheetAnswer, worksheetQuestion, worksheetStatus } from "./worksheets.blasto";
@@ -108,8 +108,10 @@ function dispatch(op: string, input: string): string {
     if (op === "github-method") return githubMethod(input);
     if (op === "github-create") return githubCreate(input);
     if (op === "storage-fields") return storageFields(input);
+    if (op === "database-choice") return databaseChoice(input);
     if (op === "loopback") return loopbackHost(input);
     if (op === "setup-start") return connectStep(input);
+    if (op === "setup-resume") return resumeStep(input);
     if (op === "setup-step") return setupStep(input);
     if (op === "schedule-failure") return scheduleFailure(input);
     if (op === "schedule-interval") return intervalLabel(input);

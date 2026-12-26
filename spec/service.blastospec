@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 27,
+  "revision": 28,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -135,7 +135,7 @@
     },
     {
       "id": "database-setup-choice",
-      "rule": "Setup offers hyperdrive (MySQL, binding HYPERDRIVE) and d1 (binding DB) as the standard database choices and recommends hyperdrive because it is more reliable. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node connects to MySQL with STORAGE_BACKEND=mysql and DATABASE_URL. Saved provider metadata never switches the database on upgrade. One installation owns a database at a time, and every write checks that ownership. An empty pinned installation restores before serving and otherwise returns HTTP 503 with code DATABASE_UNAVAILABLE. Never log connection strings or driver messages.",
+      "rule": "The installer chooses Hyperdrive with MySQL once. Setup does not ask for a database. Bots uses Hyperdrive when it is connected, otherwise D1, otherwise built-in storage. Keep durable_object, sqlite and postgres working. DATABASE_PROVIDER pins hyperdrive, d1 or durable_object on Workers. Node connects to MySQL with STORAGE_BACKEND=mysql and DATABASE_URL. Saved provider metadata never switches the database on upgrade. One installation owns a database at a time, and every write checks that ownership. An empty pinned installation restores before serving and otherwise returns HTTP 503 with code DATABASE_UNAVAILABLE. Never log connection strings or driver messages.",
       "severity": "must"
     },
     {
@@ -175,12 +175,12 @@
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. The account menu holds Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language and account. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The account menu holds Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account, plus license status. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {
       "id": "hidden-features",
-      "rule": "The web client hides workspace management and other secondary controls with data-hidden-feature. The markup, handlers, routes and permissions stay in place, so hiding is presentation only and never an access control. LEGACY_UI_ENABLED in src/shell_ui.ts shows them for everyone, and ?legacy_ui=1 shows them for one page load. The Help links #help/docs and #help/assistant open either way.",
+      "rule": "The web client ships only the chat view and the settings that chat needs. Workspace management, routing knobs, operator screens and the legacy UI switch are gone from the page. APIs stay for un-updated clients. The Help links #help/docs and #help/assistant still open.",
       "severity": "must"
     },
     {
@@ -310,7 +310,7 @@
     },
     {
       "id": "guided-setup",
-      "rule": "A guided setup wizard includes an architecture walkthrough.",
+      "rule": "A guided setup chat connects Blasto Core, a repository and an AI provider. It uses the Core routing default and does not ask for a database. The architecture walkthrough lives in Blasto Core or the installer. Bots links to that setup from Settings.",
       "severity": "must"
     },
     {

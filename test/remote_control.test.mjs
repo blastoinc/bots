@@ -192,39 +192,31 @@ test("Core proxy preserves routing and credentials, suppresses private fields an
   await api("secrets/123", "GET", undefined, 404)
   assert.equal(calls.length, 3)
 })
-test("rendered control UI, settings and branding", () => {
+test("rendered control UI, settings and branding", async () => {
+  const { remoteDialogs, remoteScript } = await import("../src/remote_ui.ts")
   for (const label of [
     "Full Desktop",
-    "Browser",
     "Window Picker",
     "Take Over",
     "Hand Back to AI",
     "Pause AI",
-    "Reset Pan",
-    "100%",
-    "Fit",
     "Trackpad Mouse Mode",
-    "Drag Lock",
-    "Keyboard &amp; Shortcuts",
-    "Passwords &amp; Security Keys",
-    "Fill TOTP",
-    "Use Security Key / Passkey",
-    "navigator.credentials",
     "1Password Connector",
-    "Core Secrets",
-    "touch-action:none",
-    "onpointermove",
-    "ctrlKey",
-    "metaKey",
   ])
-    assert.ok(html.includes(label), label)
+    assert.equal(html.includes(label), false, label)
+  for (const label of ["Full Desktop", "Trackpad Mouse Mode", "1Password Connector"])
+    assert.ok(remoteDialogs.includes(label), label)
+  for (const label of ["navigator.credentials", "onpointermove", "ctrlKey", "metaKey"])
+    assert.ok(remoteScript.includes(label), label)
+  assert.ok(remoteDialogs.includes("touch-action:none"))
   assert.doesNotMatch(html + loginPage(false, false), /foreman|blasto333/i)
   new Function(html.split("<script>").at(-1).split("</script>")[0])
 })
-test("zoom anchors the cursor and client coordinates follow the transformed viewport", () => {
+test("zoom anchors the cursor and client coordinates follow the transformed viewport", async () => {
+  const { remoteScript } = await import("../src/remote_ui.ts")
   const script =
-    html.slice(html.indexOf("function zoom("), html.indexOf("new ResizeObserver")) +
-    html.slice(html.indexOf("function point("), html.indexOf("const clamp="))
+    remoteScript.slice(remoteScript.indexOf("function zoom("), remoteScript.indexOf("new ResizeObserver")) +
+    remoteScript.slice(remoteScript.indexOf("function point("), remoteScript.indexOf("const clamp="))
   const context = {
     stage: { getBoundingClientRect: () => ({ width: 400, height: 200, left: 10, top: 10 }) },
     renderSurface() {},

@@ -259,30 +259,16 @@ async function application(t, env, data) {
   return { ...context, app, api }
 }
 
-test("setup recommends Hyperdrive with MySQL first and accepts D1", sqlite, async t => {
+test("setup uses the connected database and does not ask for a choice", sqlite, async t => {
   const { api, database } = await application(t, { DB: fakeD1() })
   const { onboarding } = await api("state")
-  assert.equal(onboarding.step, "database")
-  assert.match(onboarding.question, /Hyperdrive with MySQL is recommended because it is more reliable than D1/)
-  assert.deepEqual(onboarding.options, [
-    { value: "hyperdrive", label: "Hyperdrive with MySQL (recommended)" },
-    { value: "d1", label: "D1" },
-    { value: "durable_object", label: "Built-in storage" },
-  ])
-  const spanish = (await api("state", "GET", undefined, 200, "es")).onboarding
-  assert.equal(spanish.question, es.askDatabase)
-  assert.equal(spanish.options[0].label, "Hyperdrive con MySQL (recomendado)")
-  const reply = (text, status, lang) => api("onboarding", "POST", { revision: 0, text }, status, lang)
-  assert.equal((await reply("hyperdrive", 400, "es")).error, es.databaseHyperdriveMissing)
-  assert.equal((await api("state")).onboarding.step, "database")
-  await reply("d1")
-  assert.equal((await api("state")).onboarding.step, "url")
+  assert.equal(onboarding.step, "url")
   const { config, database_status } = await api("storage/config")
   assert.deepEqual(config.database, { provider: "d1", binding: "DB" })
   assert.deepEqual([database_status.active, database_status.recommended], ["d1", "hyperdrive"])
   assert.match((await api("setup/walkthrough")).steps[1].label, /D1/)
   await api("onboarding", "POST", { action: "restart" })
-  assert.equal((await api("state")).onboarding.step, "database")
+  assert.equal((await api("state")).onboarding.step, "url")
   await database.flush()
   assert.equal(database.status().pending_writes, 0)
 })

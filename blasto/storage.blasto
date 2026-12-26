@@ -1,4 +1,5 @@
 // Storage settings: which fields each provider accepts and what a valid value looks like.
+import { Facts, flag } from "./facts.blasto";
 import { digit, wordy, yesNo } from "./text.blasto";
 
 export interface StorageField {
@@ -43,6 +44,15 @@ export function storageFields(raw: string): string {
         checks.push({ name: field.name, message: fieldError(field), keep: field.state === "text" });
     }
     return JSON.stringify(checks);
+}
+
+// Unpinned installations pick Hyperdrive, then D1, then built-in storage.
+export function databaseChoice(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (flag(input, "pinned") || flag(input, "chosen")) return "";
+    if (flag(input, "hyperdrive")) return "hyperdrive";
+    if (flag(input, "d1")) return "d1";
+    return "durable_object";
 }
 
 // Hosts that count as this computer in local mode.

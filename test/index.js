@@ -548,6 +548,14 @@ function concierge(t, bindings = {}) {
   return { ...app, calls, read, reply }
 }
 
+test("saved database setup resumes at the Core connection", async () => {
+  const { api, db } = setup()
+  db.put("onboarding", { step: "database", revision: 1, messages: [], providers: {} })
+  assert.equal((await api()).onboarding.step, "url")
+  db.put("onboarding", { step: "routing", revision: 2, messages: [], providers: {} })
+  assert.equal((await api()).onboarding.step, "provider")
+})
+
 test("Setup resumes at the saved step and stores the token only in settings", async t => {
   const prompts = []
   const { reply, api, read, db, reload, calls, writes } = concierge(t, {
@@ -572,8 +580,7 @@ test("Setup resumes at the saved step and stores the token only in settings", as
   reload()
   assert.deepEqual(await read(), connected)
   assert.equal(writes(), before)
-  assert.equal((await reply("org/new")).step, "routing")
-  assert.equal((await reply("least_busy")).step, "provider")
+  assert.equal((await reply("org/new")).step, "provider")
   await reply("OpenAI")
   assert.equal((await reply("gpt-4o-mini")).step, "team")
   assert.deepEqual(calls.at(-1).body, { primary_repo: "org/new", repos: ["org/old", "org/new"] })
@@ -584,7 +591,7 @@ test("Setup resumes at the saved step and stores the token only in settings", as
   const put = calls.filter(c => c.method === "PUT" && c.path === "/api/config")
   assert.equal(put.length, 2)
   assert.deepEqual(put[1].body, {
-    max_jobs: 7, policy: "least_busy",
+    max_jobs: 7,
     providers: { codex: {}, claude: { options: { stream_json: true } }, openai: {
       type: "openai_compatible", model: "gpt-6-luna",
       options: { base_url: "https://api.openai.com/v1", api_key_env: "OPENAI_API_KEY" },
@@ -599,7 +606,6 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
   assert.equal((await read()).step, "verify")
   await reply("Verify")
   assert.equal(calls[0].auth, "Bearer " + env.CORE_API_TOKEN)
-  await reply("Skip")
   const required = await reply("Skip")
   await assert.rejects(reply("Finish"), /suggested replies/)
   await assert.rejects(api("onboarding", "POST", { revision: 0, text: "Finish" }), /Reload/)
@@ -612,7 +618,7 @@ test("Setup verifies pinned credentials and rejects premature completion and sta
 
 test("Setup maps multiple providers to Blasto Core options and keeps existing CLI settings", async t => {
   const { reply, calls, read } = concierge(t, env)
-  for (const value of ["Verify", "Skip", "Skip"]) await reply(value)
+  for (const value of ["Verify", "Skip"]) await reply(value)
   for (const [choice, endpoint] of [
     ["Workers AI", "a".repeat(32)], ["Anthropic"], ["Grok"], ["Ollama", "http://local:11434"],
     ["OpenRouter"], ["Custom", "https://models.test/v1"],
@@ -633,7 +639,7 @@ test("Setup maps multiple providers to Blasto Core options and keeps existing CL
 
 test("setup offers all current families and syncs the chosen speed without changing the router", async t => {
   const { reply, api, calls, db } = concierge(t, env)
-  for (const answer of ["Verify", "Skip", "Skip"]) await reply(answer)
+  for (const answer of ["Verify", "Skip"]) await reply(answer)
   for (const [choice, id, models] of [
     ["OpenAI", "openai", ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]],
     ["Codex", "codex", ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]],
@@ -671,7 +677,7 @@ test("Setup stays at the masked token step on verification failure without echoi
 
 test("Setup requires a model and successful config sync before team confirmation", async t => {
   const { reply, read, db } = concierge(t, { ...env, AI: { run: async () => ({ response: "Happy to help!" }) } })
-  for (const value of ["Verify", "Skip", "Skip", "OpenAI"]) await reply(value)
+  for (const value of ["Verify", "Skip", "OpenAI"]) await reply(value)
   const model = await read()
   assert.match(model.messages.at(-1).text, /^Happy to help! .*OPENAI_API_KEY/)
   await assert.rejects(reply("Finish"), /model name/)

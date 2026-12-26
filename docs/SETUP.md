@@ -6,12 +6,7 @@ Start with one workspace and a test conversation. You can explore the interface 
 
 The Blasto stack installer ([`blastoinc/stack-installer`](https://github.com/blastoinc/stack-installer)) handles the technical setup, in a graphical app or on the command line. You need to know at most your domain. You never paste keys, tokens or a database address.
 
-When the installer asks where to keep your data, choose one of these:
-
-- **Hyperdrive with MySQL (recommended).** It is more reliable than D1.
-- **D1.** It is fine for many cases.
-
-If you are unsure, keep the recommended choice. You can switch later. Afterwards, open your Bots address, enter your invite code and create the owner account. Setup does not ask about the database again. It does ask which AI provider and model your bots should use, but never for that provider's key.
+The installer keeps your data in Hyperdrive with MySQL. You do not choose a database. Afterwards, open your Bots address, enter your invite code and create the owner account. Setup does not ask about the database. It does ask which AI provider and model your bots should use, but never for that provider's key. Blasto Core uses its default routing.
 
 The installer is still in development. Until it is available, ask the person who manages your hosting to run the licensed Docker image as described in [Self-hosting](self-hosting.md#run-one-instance). See also [what the installer sets](#what-the-installer-sets).
 
@@ -29,7 +24,7 @@ Flutter bots-mobile ↔ Blasto Bots (bots.blasto.dev) ↔ Blasto Core (core.blas
 Flutter vibe-mobile ↔ Blasto Vibe (vibe.blasto.dev)
 ```
 
-Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database you choose. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is fine for many cases. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names, recent messages and a summary of older ones. Choose a trusted backend.
+Blasto Bots serves the browser and JSON API. Requests for one deployment go to the same Durable Object named `default`. Its SQLite-backed storage holds a working copy of the owner, configuration, conversations, files and task queue. Changes are committed to the database the installer chose. Hyperdrive with MySQL is the installer choice. See [Choose a database](../README.md#choose-a-database). An alarm submits tasks to Blasto Core and polls for results. A task can include instructions, files, teammate names, recent messages and a summary of older ones. Choose a trusted backend.
 
 Blasto Vibe is a companion service. Configure its connection to the intended Core project and Bots workspace in the companion deployment where supported. The walkthrough checks the supplied Core and Vibe URLs for valid configuration. This Worker has no shared identity, automatic conversation sync or Vibe provisioning protocol.
 
@@ -44,7 +39,7 @@ npm ci
 cp .dev.vars.example .dev.vars
 ```
 
-Before starting Wrangler, remove the two placeholder backend variables from the copy or replace both with your own URL and token. For local email testing set `DEV_OUTBOX="true"` in that file. Keep it private. Run `npx wrangler dev`. Open the printed localhost URL, create the owner and open **Setup Walkthrough**. Local data stays separate from production.
+Before starting Wrangler, remove the two placeholder backend variables from the copy or replace both with your own URL and token. For local email testing set `DEV_OUTBOX="true"` in that file. Keep it private. Run `npx wrangler dev`. Open the printed localhost URL and create the owner. The architecture walkthrough lives in Blasto Core or the installer. Local data stays separate from production.
 
 ## 3. Deploy the Worker and database
 
@@ -53,12 +48,12 @@ The commands in this section are for Blasto maintainers who deploy from a checko
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
 3. Restrict access to the deployment during registration. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
-4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later under **Security → Owner** using your current password. Security and workspace settings are hidden by default. Add `?legacy_ui=1` to the workspace address to show them.
+4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later from the owner recovery flow.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
 
 ### What the installer sets
 
-An installer or script must supply these values itself and never ask the user for them. Setup then skips the database question and offers **Verify** instead of asking for the Core URL and token.
+An installer or script must supply these values itself and never ask the user for them. Setup uses the connected database and offers **Verify** instead of asking for the Core URL and token.
 
 | Purpose | Cloudflare | Node or Docker |
 | --- | --- | --- |
@@ -80,9 +75,9 @@ For optional object storage, provision a private R2, S3 or GCS bucket or an Azur
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
 
-Open **#setup**. If the deployment does not set a database, choose one first. Hyperdrive with MySQL is recommended. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
+Open **#setup**. Setup uses the connected database. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 
-Choose a project repository and routing policy or skip them. Select a provider and model, set provider credentials on the task worker, then finish setup. Use **Settings → Test connection** to check authentication. The walkthrough checks for providers in the backend's `/api/config`. After the workspace loads or saves a Core connection, Bots posts `{"client":"bots"}` to Core `/api/setup/walkthrough/progress` once so Core can mark the Blasto Bots and Blasto Vibe walkthrough step complete. A missing route or network error does not block startup or sign-in. Send a short DM to confirm a real model can answer.
+Choose a project repository or skip it. Select a provider and model, set provider credentials on the task worker, then finish setup. Blasto Core uses its default routing. The architecture walkthrough lives in Blasto Core or the installer. After the workspace loads or saves a Core connection, Bots posts `{"client":"bots"}` to Core `/api/setup/walkthrough/progress` once so Core can mark the Blasto Bots and Blasto Vibe walkthrough step complete. A missing route or network error does not block startup or sign-in. Send a short DM to confirm a real model can answer.
 
 For maintainers, the deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
 
@@ -96,16 +91,16 @@ For maintainers, the deployment helper accepts `--core-url` and `--core-token` f
    ```
 
 3. Configure optional Worker variables `EMAIL_FROM` (defaults to `bots@blasto.dev`), `EMAIL_FROM_NAME` (Blasto Bots) and `EMAIL_REPLY_TO` (defaults to the sender). Use a sender on your verified domain. The native binding needs no REST token. Keep `DEV_OUTBOX` unset in production. Run `npx wrangler deploy`.
-4. Open **Settings → Cloudflare Email Sending** and send a test. Check the inbox separately from the acceptance status. If you signed up before enabling delivery, request a fresh verification code. Paste it in **Verify Email** in Settings or on the sign-in page.
-5. Save notification preferences for human input, bot milestones and worker failures. Verified owners receive security alerts independently of those choices. Invitations share a location only. They never create another account or send credentials.
+4. Send a test with `POST /api/email/test`. Check the inbox separately from the acceptance status. If you signed up before enabling delivery, request a fresh verification code. Paste it in **Verify Email** on the sign-in page.
+5. Save notification preferences through `/api/notifications/email/preferences`. Verified owners receive security alerts independently of those choices. Invitations share a location only. They never create another account or send credentials.
 
 Without the binding, the latest 50 messages live in memory in the current isolate and disappear on eviction. Tests can inspect `outbox` from `src/email.ts`. The local logging flag prints sensitive codes to your terminal. Never use shared logs for this. A binding failure reports a failed test and leaves the account usable.
 
 ## 6. Pair Flutter clients and secure access
 
-In a compatible **bots-mobile** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or generate a key under **Security → API key** if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-mobile**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
+In a compatible **bots-mobile** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or a pairing key from Blasto Admin if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-mobile**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
 
-Mark mobile pairing in **Setup Walkthrough** after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. To reopen the walkthrough and recheck configuration, add `?legacy_ui=1` to the workspace address and open Settings.
+Mark mobile pairing in the Blasto Core setup checklist after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. Open Settings in Bots to reach that Core setup link.
 
 Local sessions expire after 30 days. GitHub and Cloudflare Access can also authenticate the owner as described in the [README](../README.md). If locked out, select **Forgot Password**, enter the verified address, then paste the code into **Reset Password** with a new password. A successful reset invalidates local sessions. Rotate a compromised API key separately and review external identity sessions.
 
@@ -129,7 +124,7 @@ Then configure Blasto Bots:
 - **Access.** Core owners act as the installation owner and see its existing workspace. Everyone else with a Blasto Bots role has a separate workspace. A viewer can read and use Help. Changes need the permission `bots:chat`, `bots:manage` or `bots:admin`.
 - **Already signed in.** A valid Blasto Bots session opens the app. If Core already has a session, Bots asks Core once with a silent check and loads the app when that succeeds. If that check finds no Core session, Bots shows **Sign in with Blasto Core** and waits 90 seconds before it checks again. The wait starts only after the check finishes and ends as soon as someone signs in. After **Sign out**, Bots does not check again until the next sign-in.
 - **Timing.** A changed role or ended session takes effect within 15 seconds. Sign-out in Core reaches Blasto Bots immediately, and **Sign out** here ends the Core session too. If Core is unavailable, requests return 503 and sessions resume when it is back.
-- **Local credentials.** Owner password, GitHub and Cloudflare Access sign-in are off. The API key for paired apps keeps full installation access, whatever the Core role of the person using it. Revoke it under **Security** if you do not need it.
+- **Local credentials.** Owner password, GitHub and Cloudflare Access sign-in are off. The API key for paired apps keeps full installation access, whatever the Core role of the person using it. Revoke it in Blasto Admin if you do not need it.
 - **Older apps.** `POST /api/login` accepts a Core username and password. Accounts that need two-factor authentication must sign in from a browser.
 - **Turnstile.** Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to require a valid token on login, setup, waitlist, password recovery and email verification. Partial configuration, or `TURNSTILE_REQUIRED=true` without both keys, fails closed. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY`. Native apps keep using system-browser Core PKCE sign-in.
 - **Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. If there was never one, the first visitor with a valid invite code creates it.
@@ -158,8 +153,8 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 ## Troubleshooting
 
 - **503 `DATABASE_UNAVAILABLE`** - A new installation cannot reach its database. Check the binding, the MySQL user's permissions and that Hyperdrive points to MySQL. It retries about every 30 seconds.
-- **Changes waiting to be saved** - Open **Settings → Setup / Storage** for the count and the last error. Changes stay in the Durable Object until the database accepts them.
+- **Changes waiting to be saved** - Read `GET /api/storage/config` for the count and the last error. Changes stay in the Durable Object until the database accepts them.
 - **Missing code** - Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.
 - **401 or wrong workspace** - Check the hostname, Access policy and API key. Rotation invalidates the previous key. Confirm the correct Worker and namespace before registering another owner.
 - **Provider pending** - Verify the URL and token together. Confirm the backend allows configuration reads and has a provider. Re-sync saved choices from Settings and check worker credentials.
-- **Task stuck** - Check the backend job and worker logs. The poll timeout in Settings is how long a reply may take before the chat says it is still working. The job is then checked for up to 24 hours. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.
+- **Task stuck** - Check the backend job and worker logs. A reply may take a few minutes before the chat says it is still working. The job is then checked for up to 24 hours. Health notifications reflect task failures. This Worker does not monitor unrelated deployments.

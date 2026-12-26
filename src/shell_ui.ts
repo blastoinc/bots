@@ -2,18 +2,10 @@ import { themeHead, version } from "./blasto-ui.ts"
 import { dark, light, themeStyle } from "./theme_ui.ts"
 import type { Key } from "./i18n/messages.ts"
 
-/**
- * Turns every [data-hidden-feature] element back on. The code and routes behind them always ship.
- * Adding ?legacy_ui=1 to the address does the same for one page load.
- */
-export const LEGACY_UI_ENABLED = false
-export const legacyAttribute = (on = LEGACY_UI_ENABLED) => on ? " data-legacy-ui" : ""
-
 /** Shared document head. The theme script must stay first so the page never paints in the wrong theme. */
 export const pageHead = `<head>${themeHead}
 <script>
 (function(root){
-  if(new URLSearchParams(location.search).get('legacy_ui')==='1')root.setAttribute('data-legacy-ui','')
   try{if(localStorage.getItem('blasto.bots.sidebar')==='collapsed')root.setAttribute('data-sidebar','collapsed')}catch(e){}
 })(document.documentElement)
 </script>
@@ -43,7 +35,6 @@ export const glyph = (name: keyof typeof glyphs) => `<svg class="i" viewBox="0 0
 
 // Zero specificity, so every shared Blasto UI class wins. Matches .btn.btn-secondary, which run() adds on first use.
 export const baseStyle = themeStyle + String.raw`
-:root:not([data-legacy-ui]) [data-hidden-feature]{display:none!important}
 .i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 :where(button,.button){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--blasto-control-h);padding:0 16px;
  background:var(--blasto-surface);color:var(--blasto-ink);border:1px solid var(--blasto-line-strong);border-radius:var(--blasto-radius-md);
@@ -249,10 +240,10 @@ export const navSheet = (t: (key: Key) => string) => `<aside id="navSheet" class
 ${sheetBrand(t, `<button type="button" class="icon-btn" id="sidebarToggle" aria-controls="nav" aria-expanded="true" aria-label="${t("toggleSidebar")}" title="${t("toggleSidebar")}">${glyph("panel")}</button>
 `)}
 <nav id="nav" aria-label="${t("chats")}"></nav>
-<nav id="settingsNav" data-hidden-feature="settings" hidden aria-label="${t("settings")}"></nav>
-<div id="sheetTools" data-hidden-feature="header"></div>
+<div id="sheetTools"></div>
 <div id="accountBox"><button type="button" id="account" aria-expanded="false" aria-controls="accountMenu" aria-label="${t("account")}"><span class="face" id="accountInitial" aria-hidden="true"></span><span class="t" id="accountName"></span></button>
-<div id="accountMenu" hidden><button type="button" id="settings" class="nav-item">${glyph("settings")}<span id="settingsLabel">${t("settings")}</span></button>
+<div id="accountMenu" hidden><button type="button" id="helpOpen" class="nav-item"><span>${t("helpOpen")}</span></button>
+<button type="button" id="settings" class="nav-item">${glyph("settings")}<span id="settingsLabel">${t("settings")}</span></button>
 <button type="button" id="signOut" class="nav-item">${glyph("signOut")}<span id="signOutLabel">${t("logout")}</span></button></div></div></aside>`
 
 export const navScript = String.raw`
@@ -265,7 +256,6 @@ function placeNav(){
   sheet.hidden=!wide.matches
   $('botSwitch').disabled=wide.matches
   if(wide.matches)for(const name of ['role','aria-modal','tabindex'])sheet.removeAttribute(name)
-  ;(wide.matches?document.querySelector('.blasto-topbar-nav'):$('sheetTools')).append($('headerActions'))
 }
 placeNav()
 wide.addEventListener('change',placeNav)
@@ -296,11 +286,8 @@ $('accountBox').onkeydown=e=>{
 $('nav').addEventListener('click',e=>{
   if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
 },true)
-$('settingsNav').addEventListener('click',e=>{
-  if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
-},true)
 function markNav(button){
-  for(const item of document.querySelectorAll('#nav .nav-item, #settingsNav .nav-item')){
+  for(const item of document.querySelectorAll('#nav .nav-item')){
     item.classList.toggle('selected',item===button)
     if(item===button)item.setAttribute('aria-current','page')
     else item.removeAttribute('aria-current')
@@ -308,7 +295,6 @@ function markNav(button){
 }
 function navItems(){
   $('nav').querySelectorAll('button:not([data-pin]):not([data-chat-menu])').forEach(b=>b.classList.add('nav-item'))
-  $('settingsNav').querySelectorAll('button').forEach(b=>b.classList.add('nav-item'))
 }
 function pageTitle(text){
   $('title').textContent=text

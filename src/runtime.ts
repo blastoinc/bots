@@ -1,6 +1,7 @@
 import { BlastoRuntimeError, blastoFailure, invoke, recall } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
+import { defaultStorage } from "./storage_config.ts"
 import { appSwitcher, configuredSwitcherUrls, switcherIcon } from "./app-switcher.ts"
 import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
@@ -57,6 +58,14 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     if (database && !await database.ready())
       return Response.json({ ok: false, code: "DATABASE_UNAVAILABLE", error: localize(database.message, requestLanguage(req, db)) },
         { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } })
+    if (database) {
+      try {
+        await database.autoChoose()
+        if (database.chosen && !db.get("storage/config"))
+          db.put("storage/config", { ...defaultStorage, database: database.choice })
+      }
+      catch { /* Keep built-in storage until the installer binding is ready. */ }
+    }
     const identity: { user?: CoreUser } = {}
     const admitted = await gate(req, db, fetch, env, defer, identity)
     if (admitted instanceof Response) return admitted

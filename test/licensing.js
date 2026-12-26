@@ -279,18 +279,27 @@ test("cold outage returns retryable unavailability on API and home", async t => 
 
 test("a current license without Bots shows the evaluation offer and keeps the switcher free of upsells", async t => {
   const { env, http, reply, request } = installation(t)
+  const renewUrl = "https://admin.example/evaluate?workspace=free"
   http.mock.mockImplementation(async () => reply({
-    plan: "free", entitlements: { products: ["core", "vibe"] },
+    plan: "free", entitlements: { products: ["core", "vibe"] }, renewUrl,
   }))
   const home = await request("/")
   assert.equal(home.status, 200)
   const page = await home.text()
   assert.match(page, /Start a 14-day free evaluation/)
   assert.match(page, /Free Vibe workspace stays free forever/)
+  assert.match(page, /https:\/\/admin\.example\/evaluate\?workspace=free/)
   assert.doesNotMatch(page, /\$\d/)
   assert.doesNotMatch(page, /License suspended/i)
   const api = await request("/api/setup")
   assert.equal(api.status, 403)
-  assert.equal((await api.json()).code, "BOTS_EVALUATION_REQUIRED")
+  const body = await api.json()
+  assert.equal(body.code, "BOTS_EVALUATION_REQUIRED")
+  assert.equal(body.renewUrl, renewUrl)
+  assert.equal(http.mock.callCount(), 1)
+  const cached = await request("/api/setup")
+  assert.equal(cached.status, 403)
+  assert.equal((await cached.json()).renewUrl, renewUrl)
+  assert.equal(http.mock.callCount(), 1)
   assert.equal(await new Installation(storage(), env).allowed(), false)
 })

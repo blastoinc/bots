@@ -269,8 +269,10 @@ export class Installation {
         hours: Number.isFinite(hours) ? hours : 0, now, access,
       }) === "allow" ? { manifest: prior, access } : null
     }
-    const granted = (manifest: Manifest, access: Access): InstallationGate =>
-      access === "evaluate" ? { kind: "evaluate", manifest } : { kind: "allow", manifest }
+    const granted = (manifest: Manifest, access: Access): InstallationGate => {
+      this.renewUrl = manifest.renewUrl
+      return access === "evaluate" ? { kind: "evaluate", manifest } : { kind: "allow", manifest }
+    }
     const fresh = cached("license-fresh")
     if (fresh) return granted(fresh.manifest, fresh.access)
 

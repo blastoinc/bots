@@ -1,4 +1,4 @@
-import { BlastoRuntimeError, blastoFailure, invoke, recall } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, decide, invoke, recall } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
 import { defaultStorage } from "./storage_config.ts"
@@ -36,9 +36,8 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
         "Content-Type": type + "; charset=utf-8", "X-Content-Type-Options": "nosniff", ETag: etag,
         "Cache-Control": recall("asset-cache", { current: url.searchParams.get("v") === hash }),
       }
-      // Compression turns the ETag into a weak one on the way to the browser.
-      const seen = req.headers.get("If-None-Match")?.split(",").some(tag => ["*", etag].includes(tag.trim().replace(/^W\//, "")))
-      return seen ? new Response(null, { status: 304, headers }) : new Response(body, { headers })
+      const seen = decide("asset-seen", { seen: req.headers.get("If-None-Match") ?? "", etag })
+      return seen === "yes" ? new Response(null, { status: 304, headers }) : new Response(body, { headers })
     }
     const icon = req.method === "GET" && switcherIcon(url.pathname)
     if (icon) return icon

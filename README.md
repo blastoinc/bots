@@ -389,7 +389,9 @@ The default view is Chat. The left sidebar lists bots and recent chats, with New
 
 The web app keeps chat, sharing inside a chat, and those settings. APIs for older clients stay in place.
 
-Colors, buttons, notices, the top bar, the app switcher and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the `ui` folder from `blastoinc/branding` and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`.
+A sent message appears at once. If sending fails, the text and files return to the message box with one error. Chats opened before show their last messages while new ones load. An open chat checks for messages every 1.5 seconds while a bot replies and every 6 seconds otherwise. A hidden tab checks only the unread counts, once a minute, and catches up when you return. These times are in `blasto/polling.blasto`.
+
+Colors, buttons, notices, the top bar, the app switcher and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the `ui` folder from `blastoinc/branding` and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`. Browsers keep the CSS and script for a year under an address that names their content, so an update reaches everyone at once. `blasto/delivery.blasto` holds that rule.
 
 ### Cross-app switcher
 

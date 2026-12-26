@@ -1,4 +1,4 @@
-import { themeHead, version } from "./blasto-ui.ts"
+import { cssHash, jsHash, themeHead } from "./blasto-ui.ts"
 import { dark, light, themeStyle } from "./theme_ui.ts"
 import type { Key } from "./i18n/messages.ts"
 
@@ -13,10 +13,10 @@ export const pageHead = `<head>${themeHead}
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="${dark["--blasto-bg"]}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Blasto Bots</title>
-<link rel="stylesheet" href="/blasto-ui.css?v=${version}">`
+<link rel="stylesheet" href="/blasto-ui.css?v=${cssHash}">`
 // blasto-ui.css reads data-module. data-blasto-module is the public hook for other Blasto tools.
 export const pageBody = '<body data-module="bots" data-blasto-module="bots">'
-export const kitScript = `<script src="/blasto-ui.js?v=${version}"></script>`
+export const kitScript = `<script src="/blasto-ui.js?v=${jsHash}"></script>`
 
 const glyphs = {
   menu: '<path d="M4 8h16M4 16h11"/>',

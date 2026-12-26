@@ -212,6 +212,8 @@ const appSwitch=(()=>{
   }
   function identify(account){
     const next=JSON.stringify([account.workspace_id,account.user_id])
+    // The request made when the page opened already answers for the first account.
+    if(scope===undefined&&request===1&&last)scope=next
     if(next!==scope){clear();scope=next;refresh()}
     else if(live()&&language!==doc.documentElement.lang)render()
   }

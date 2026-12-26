@@ -1,0 +1,10 @@
+// How long a browser may keep the shared Blasto UI files. Only they reach this rule: pages, API answers and
+// anything with account data stay no-store.
+import { Facts, flag } from "./facts.blasto";
+
+/// An address that names the current content never changes, so it stays for a year.
+/// A missing, old or invented version gets a short life and an ETag.
+export function assetCache(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "current") ? "public, max-age=31536000, immutable" : "public, max-age=300, stale-while-revalidate=86400";
+}

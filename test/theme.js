@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
@@ -87,12 +88,48 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
   const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
   assert.equal((await service.fetch(new Request("https://bots.test/"))).status, 402)
   for (const [name, type] of [["blasto-ui.css", "text/css"], ["blasto-ui.js", "text/javascript"]]) {
-    const res = await service.fetch(new Request("https://bots.test/" + name + "?v=2.1.0"))
+    const load = (query, headers) => service.fetch(new Request("https://bots.test/" + name + query, { headers }))
+    const text = await readFile(new URL("../vendor/blasto-ui/" + name, import.meta.url), "utf8")
+    // Every page names the content of the file it loads.
+    const [query] = new Set([html(), loginPage(false, false), ssoPage("en"), billingLocked("en", "https://admin.test/")]
+      .map(page => page.split("/" + name)[1].split('"')[0]))
+    assert.equal(query, "?v=" + createHash("sha256").update(text).digest("hex").slice(0, 16))
+    const res = await load(query)
     assert.equal(res.status, 200)
     assert.equal(res.headers.get("Content-Type"), type + "; charset=utf-8")
-    assert.match(res.headers.get("Cache-Control"), /immutable/)
-    assert.equal(await res.text(), await readFile(new URL("../vendor/blasto-ui/" + name, import.meta.url), "utf8"))
+    assert.equal(res.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
+    assert.equal(await res.text(), text)
+    // Only the current address may stay for a year. Any other one is checked again soon.
+    for (const other of ["", "?v=2.1.0", "?v=", "?x=1"]) {
+      const res = await load(other)
+      assert.equal(res.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=86400", other)
+      assert.equal(await res.text(), text)
+    }
+    const etag = res.headers.get("ETag")
+    for (const seen of [etag, "W/" + etag, '"old", ' + etag]) {
+      const res = await load("", { "If-None-Match": seen })
+      assert.deepEqual([res.status, await res.text()], [304, ""], seen)
+    }
+    assert.equal((await load("", { "If-None-Match": '"old"' })).status, 200)
   }
+})
+
+test("pages and API answers are never publicly cached, whatever the address says", async () => {
+  const db = memory(), env = { CORE_SSO_URL: "https://core.test", CORE: { fetch: async () => { throw Error("offline") } } }
+  db.put(sessionPrefix + await digest("viewer"), {
+    sub: "ana", core_role: "member", role: "member", core_sid: "ana", checked_at: Date.now(), until: Date.now() + 60000,
+    permissions: ["bots:read"],
+  })
+  const { cssHash } = await import("../src/blasto-ui.ts")
+  const app = new App(db, env, async () => {})
+  for (const path of ["/", "/api/state", "/api/state/unread", "/api/threads/chief/messages", "/api/auth/session"])
+    for (const headers of [{}, { Authorization: "Bearer viewer" }]) {
+      const request = new Request("https://bots.test" + path + "?v=" + cssHash, { headers })
+      const admitted = await gate(request, db, fetch, env)
+      const res = admitted instanceof Response ? admitted : await app.fetch(admitted ?? request)
+      assert.doesNotMatch(res.headers.get("Cache-Control") ?? "", /public|immutable|max-age=[1-9]/, path)
+      assert.equal(res.headers.get("ETag"), null, path)
+    }
 })
 
 const { light, dark, themeStyle } = await import("../src/theme_ui.ts")

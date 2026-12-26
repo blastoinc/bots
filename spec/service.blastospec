@@ -833,6 +833,12 @@
         },
         {
           "method": "GET",
+          "path": "/",
+          "auth": "none",
+          "notes": "HTML. Returns the app when signed in, and otherwise the setup or sign-in page. With Core sign-in it may redirect to Core. A suspended license returns the billing page with 402."
+        },
+        {
+          "method": "GET",
           "path": "/healthz",
           "auth": "none",
           "response_fields": { "ok": { "type": "boolean" } },
@@ -1849,7 +1855,33 @@
           "path": "/api/github/repos",
           "auth": "bearer_or_session",
           "notes": "Implemented alias of POST /api/vcs/github/repos."
-        }
+        },
+        {"method": "GET", "path": "/api/workers", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "capabilities": {"type": "object"}, "core_connected": {"type": "boolean"}, "workers": {"type": "array"}, "summary": {"type": "object"}, "message": {"type": "string"}}, "notes": "Implemented. Flat JSON. Worker telemetry and a fleet summary from Core. Without Core, or with a Core that does not report workers, workers is empty and message says why."},
+        {"method": "GET", "path": "/api/remote-sessions", "auth": "bearer_or_session", "response_fields": {"sessions": {"type": "array"}}, "notes": "Implemented. Lists remote sessions. The remote session, secrets and 1Password routes proxy the same Core paths when Core is configured. Otherwise they run a standalone preview."},
+        {"method": "POST", "path": "/api/remote-sessions", "auth": "bearer_or_session", "request_fields": {"mode": {"type": "string", "required": false}, "url": {"type": "string", "required": false}, "width": {"type": "integer", "required": false}, "height": {"type": "integer", "required": false}}, "response_fields": {"id": {"type": "string"}, "session": {"type": "object"}}, "notes": "Implemented. Starts a remote session. mode is desktop, browser, app or window."},
+        {"method": "GET", "path": "/api/remote-sessions/{id}", "auth": "bearer_or_session", "response_fields": {"id": {"type": "string"}, "session": {"type": "object"}}, "notes": "Implemented. Reads a remote session."},
+        {"method": "PATCH", "path": "/api/remote-sessions/{id}", "auth": "bearer_or_session", "request_fields": {"mode": {"type": "string", "required": false}, "url": {"type": "string", "required": false}, "width": {"type": "integer", "required": false}, "height": {"type": "integer", "required": false}}, "response_fields": {"id": {"type": "string"}, "session": {"type": "object"}}, "notes": "Implemented. Updates the session target or viewport."},
+        {"method": "DELETE", "path": "/api/remote-sessions/{id}", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}}, "notes": "Implemented. Ends a remote session."},
+        {"method": "GET", "path": "/api/remote-sessions/{id}/frame", "auth": "bearer_or_session", "notes": "Implemented. Returns the latest frame as JSON, or as a PNG, JPEG or WebP image when Core sends one."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/frame", "auth": "bearer_or_session", "notes": "Implemented. Posts a frame with its unscaled width and height."},
+        {"method": "GET", "path": "/api/remote-sessions/{id}/windows", "auth": "bearer_or_session", "response_fields": {"windows": {"type": "array"}}, "notes": "Implemented. Lists the session windows."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/windows", "auth": "bearer_or_session", "response_fields": {"windows": {"type": "array"}}, "notes": "Implemented. Reports the session windows."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/input", "auth": "bearer_or_session", "notes": "Implemented. Sends one pointer or keyboard event. Coordinates are relative to the unscaled frame."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/control", "auth": "bearer_or_session", "request_fields": {"action": {"type": "string", "required": true}}, "notes": "Implemented. action is takeover, pause_ai, release_to_ai or resume_ai."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/focus", "auth": "bearer_or_session", "request_fields": {"window_id": {"type": "string", "required": false}}, "notes": "Implemented. Focuses a window or app."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/fill-credential", "auth": "bearer_or_session", "request_fields": {"source": {"type": "string", "required": false, "description": "core_secrets or 1password. Defaults to core_secrets."}, "secret_id": {"type": "string", "required": false}, "item_id": {"type": "string", "required": false}, "vault_id": {"type": "string", "required": false}, "fields": {"type": "array", "required": false}}, "notes": "Implemented. Core resolves and fills the credential. Values are never returned. The standalone preview fills nothing."},
+        {"method": "GET", "path": "/api/remote-sessions/{id}/webauthn/challenges", "auth": "bearer_or_session", "response_fields": {"challenges": {"type": "array"}}, "notes": "Implemented. Lists passkey requests."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/webauthn/challenges", "auth": "bearer_or_session", "notes": "Implemented. Records a passkey request whose rp_id matches its origin."},
+        {"method": "POST", "path": "/api/remote-sessions/{id}/webauthn/challenges/{challengeId}/respond", "auth": "bearer_or_session", "request_fields": {"action": {"type": "string", "required": true, "description": "approve or cancel."}, "credential": {"type": "object", "required": false}}, "notes": "Implemented. Approves or cancels a pending passkey request."},
+        {"method": "GET", "path": "/api/secrets", "auth": "bearer_or_session", "response_fields": {"secrets": {"type": "array"}}, "notes": "Implemented. Lists login metadata such as name, URL and username. Never returns passwords or TOTP seeds."},
+        {"method": "POST", "path": "/api/secrets", "auth": "bearer_or_session", "request_fields": {"name": {"type": "string", "required": false}, "url": {"type": "string", "required": false}, "app": {"type": "string", "required": false}, "username": {"type": "string", "required": false}, "password": {"type": "string", "required": false}, "totp_seed": {"type": "string", "required": false}}, "response_fields": {"secret": {"type": "object"}}, "notes": "Implemented. Saves a login. Returns metadata only. The standalone preview keeps the username and field availability, not the password or TOTP seed."},
+        {"method": "GET", "path": "/api/secrets/match", "auth": "bearer_or_session", "response_fields": {"matches": {"type": "array"}, "secrets": {"type": "array"}}, "notes": "Implemented. Lists login metadata that matches the url, domain or app query."},
+        {"method": "DELETE", "path": "/api/secrets/{id}", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}}, "notes": "Implemented. Deletes a login."},
+        {"method": "POST", "path": "/api/connectors/1password/configure", "auth": "bearer_or_session", "request_fields": {"mode": {"type": "string", "required": false, "description": "connect or service_account."}, "connect_url": {"type": "string", "required": false}, "token": {"type": "string", "required": false, "description": "Connect token."}, "service_account_token": {"type": "string", "required": false}}, "response_fields": {"ok": {"type": "boolean"}, "configured": {"type": "boolean"}}, "notes": "Implemented. Configures 1Password with a service account token, or with a Connect HTTPS URL and token. Never returns the token."},
+        {"method": "GET", "path": "/api/connectors/1password/status", "auth": "bearer_or_session", "response_fields": {"configured": {"type": "boolean"}, "connected": {"type": "boolean"}, "mode": {"type": "string"}}, "notes": "Implemented. Returns the connector status without credentials."},
+        {"method": "GET", "path": "/api/connectors/1password/vaults", "auth": "bearer_or_session", "response_fields": {"vaults": {"type": "array"}}, "notes": "Implemented. Lists vault metadata."},
+        {"method": "GET", "path": "/api/connectors/1password/items", "auth": "bearer_or_session", "response_fields": {"items": {"type": "array"}}, "notes": "Implemented. Lists item metadata, optionally filtered by the url or app query."},
+        {"method": "DELETE", "path": "/api/connectors/1password", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}}, "notes": "Implemented. Removes the connector."}
       ]
     },
     {

@@ -289,6 +289,18 @@ const rules = {
     [{ ...poll, status: "completed", remaining: -90000000, late: true }, { action: "read" }],
   ],
   "next-step": [[{ turns: 1, queued: 1 }, "turn"], [{ turns: 0, queued: 1 }, "queued"], [{ turns: 0, queued: 0 }, "done"]],
+  "chat-job": [[{ voice: false, bot_id: "chief" }, { kind: "code", work_type: "chat", bot_id: "chief" }],
+    [{ voice: true, bot_id: "engineer" }, { kind: "code", work_type: "voice", bot_id: "engineer" }]],
+  "job-answer": [[{ status: "running", detail: "", has_report: false, has_question: false }, "wait"],
+    [{ status: "completed", detail: "", has_report: true, has_question: false }, "report"],
+    [{ status: "completed", detail: "", has_report: false, has_question: false }, "noreport"],
+    [{ status: "needs_human", detail: "Clarify?", has_report: false, has_question: true }, "question"],
+    [{ status: "blocked", detail: "Not logged in", has_report: false, has_question: false }, "auth"],
+    [{ status: "blocked", detail: "exit code 1", has_report: false, has_question: false }, "failed"]],
+  "chat-note": [[["Blasto Core blocked exit code 1: {\"error\":true}"], "failed"],
+    [["Blasto Core blocked your request for safety reasons."], "keep"],
+    [["OAuth token expired. Not logged in."], "auth"],
+    [["Still working on this. The reply will appear here when it is ready."], "keep"]],
 }
 
 test("every rule in the shipped module gives its documented answer", () => {

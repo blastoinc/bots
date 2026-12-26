@@ -256,7 +256,7 @@ test("a failed reply does not hold back the queue", async t => {
   await step()
   const [first, error, next] = await texts()
   assert.deepEqual([first, next], ["one", "two"])
-  assert.match(error, /crashed/)
+  assert.equal(error, en.noteWorker)
   assert.equal((await api(chief)).thinking, true)
 })
 

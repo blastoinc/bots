@@ -256,8 +256,9 @@ export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: Tur
       // Send an image only when its tokens were counted.
       ...(vision && files_included.has(file.id) && { vision }),
     }))
+  const job = rule<{ kind: string, work_type: string, bot_id: string }>("chat-job", { voice: !!options.voice, bot_id: bot.id })
   const body = {
-    kind: "research",
+    ...job,
     title: bot.name + " · Chat",
     prompt,
     ...routing,

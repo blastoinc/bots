@@ -492,7 +492,7 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
     assert.equal(box.querySelector("details.tech small").textContent, raw, "The original stays available")
   }
   for (const text of [crisis, en.trust_safety_blocked, en.trust_approval_required, en.trust_uncertain, en.removed,
-    en.replyRunning, en.replyQueued, en.replySlow, en.replyExpired, en.jobGone]) {
+    en.replyRunning, en.replyQueued, en.replySlow, en.replyExpired, en.jobGone, en.noteAuth, en.noteWorker]) {
     const box = draw(note(text))
     assert.ok(visible(box).startsWith(text), text)
     assert.equal(box.querySelector("details"), null)
@@ -634,7 +634,7 @@ test("a reply thread offers the same choices and queue", async t => {
 
 test("chat status copy is plain in both languages", () => {
   const keys = Object.keys(en).filter(key => /^note[A-Z]/.test(key))
-  assert.equal(keys.length, 7)
+  assert.equal(keys.length, 9)
   for (const catalog of [en, es])
     for (const key of [...keys, "thinking", "readingFiles", "askingBot", "stillWorking", "checkingConnection", "connectionRetry", "details",
       "steer", "steering", "queue", "queued", "nextUp", "stopped", "replyStopped", "sendModeHelp"])

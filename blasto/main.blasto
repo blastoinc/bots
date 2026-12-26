@@ -24,6 +24,7 @@ import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
 import { assetCache, assetSeen } from "./delivery.blasto";
 import { backoff, chatPolling, jobCheck, lateNote, turnRotate, workBusy } from "./polling.blasto";
+import { chatJob, chatNote, jobAnswer } from "./jobs.blasto";
 import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
 
 function dispatch(op: string, input: string): string {
@@ -141,6 +142,9 @@ function dispatch(op: string, input: string): string {
     if (op === "job-check") return jobCheck(input);
     if (op === "work-busy") return workBusy(input);
     if (op === "turn-rotate") return turnRotate(input);
+    if (op === "chat-job") return chatJob(input);
+    if (op === "job-answer") return jobAnswer(input);
+    if (op === "chat-note") return chatNote(input);
     if (op === "chat-polling") return chatPolling();
     if (op === "asset-cache") return assetCache(input);
     if (op === "asset-seen") return assetSeen(input) ? "yes" : "no";
@@ -287,6 +291,14 @@ test(dispatch("sso-cooldown", "[\"signed_in\"]") === "0");
 test(dispatch("sso-cooldown", "[\"signed_out\"]") === "0");
 test(dispatch("sso-cooldown", "[\"started\"]") === "keep");
 test(dispatch("sso-cooldown", "[\"failed\"]") === "keep");
+test(dispatch("chat-job", "{\"flags\":{\"voice\":false},\"texts\":{\"bot_id\":\"chief\"},\"numbers\":{},\"lists\":{}}") === "{\"kind\":\"code\",\"work_type\":\"chat\",\"bot_id\":\"chief\"}");
+test(dispatch("chat-job", "{\"flags\":{\"voice\":true},\"texts\":{\"bot_id\":\"chief\"},\"numbers\":{},\"lists\":{}}") === "{\"kind\":\"code\",\"work_type\":\"voice\",\"bot_id\":\"chief\"}");
+test(dispatch("job-answer", "{\"flags\":{\"has_report\":true,\"has_question\":false},\"texts\":{\"status\":\"completed\",\"detail\":\"\"},\"numbers\":{},\"lists\":{}}") === "report");
+test(dispatch("job-answer", "{\"flags\":{\"has_report\":false,\"has_question\":false},\"texts\":{\"status\":\"blocked\",\"detail\":\"Not logged in\"},\"numbers\":{},\"lists\":{}}") === "auth");
+test(dispatch("job-answer", "{\"flags\":{\"has_report\":false,\"has_question\":false},\"texts\":{\"status\":\"blocked\",\"detail\":\"exit code 1\"},\"numbers\":{},\"lists\":{}}") === "failed");
+test(dispatch("chat-note", "[\"Blasto Core blocked exit code 1: {\\\"error\\\":true}\"]") === "failed");
+test(dispatch("chat-note", "[\"Blasto Core blocked your request for safety reasons.\"]") === "keep");
+test(dispatch("chat-note", "[\"OAuth token expired. Not logged in.\"]") === "auth");
 test(dispatch("chat-polling", "") === "{\"active\":1500,\"idle\":6000,\"hidden\":60000}");
 test(dispatch("asset-cache", "{\"flags\":{\"current\":true},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "public, max-age=31536000, immutable");
 test(dispatch("asset-cache", "{\"flags\":{\"current\":false},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "public, max-age=300, stale-while-revalidate=86400");

@@ -164,7 +164,10 @@ test("chat model overrides reach Blasto Core while auto lets Core choose", async
   const path = "threads/engineer/messages"
   await api(path, "POST", { text: "Hi" })
   await finish()
-  assert.deepEqual(Object.keys(tasks[0]).sort(), ["auto_model_selection", "difficulty", "kind", "prompt", "title"])
+  assert.deepEqual(Object.keys(tasks[0]).sort(), ["auto_model_selection", "bot_id", "difficulty", "kind", "prompt", "title", "work_type"])
+  assert.equal(tasks[0].kind, "code")
+  assert.equal(tasks[0].work_type, "chat")
+  assert.equal(tasks[0].bot_id, "engineer")
   assert.deepEqual((await api(path)).messages.at(-1).meta, describe("auto"))
 
   const sent = await api(path, "POST", { text: "Hi", model: "claude-opus-5-6" })
@@ -191,7 +194,7 @@ test("message, bot and profile speed preferences keep automatic routing independ
   async function send(options = {}) {
     const message = await api("threads/chief/messages", "POST", { text: "Hi", ...options })
     await finish()
-    const { title, prompt, kind, ...routing } = tasks.at(-1)
+    const { title, prompt, kind, work_type, bot_id, ...routing } = tasks.at(-1)
     assert.equal(message.context_usage.model, routing.model ?? "auto")
     return routing
   }
@@ -235,6 +238,7 @@ test("voice turns use the override, then the configured voice model, then auto",
   }
   assert.deepEqual(await send({}), describe("auto"))
   assert.equal(tasks[0].mode, "voice")
+  assert.equal(tasks[0].work_type, "voice")
   assert.equal(tasks[0].voice_model, "auto")
   await api("settings", "PUT", { voice_model: "gemini-2.5-flash-live" })
   assert.equal((await api()).settings.voice_model, "gemini-2.5-flash-live")

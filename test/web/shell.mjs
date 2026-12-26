@@ -688,3 +688,70 @@ test("chat status copy is plain in both languages", () => {
       "steer", "steering", "queue", "queued", "nextUp", "stopped", "replyStopped", "sendModeHelp"])
       assert.doesNotMatch(catalog[key], /[\u2013\u2014]|token|HTTP|JSON|\bID\b/i, key)
 })
+
+const rich = "## Plan\n\n**Bold** and `code`\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n\n[Docs](https://blasto.dev) [bad](javascript:alert(1))\n\n<img src=x onerror=\"window.hacked=1\">"
+function assertRich(box, where) {
+  const body = box.querySelector(".blasto-md")
+  assert.ok(body, where)
+  assert.equal(body.querySelector("h2").textContent, "Plan", where)
+  assert.equal(body.querySelector("strong").textContent, "Bold", where)
+  assert.equal(body.querySelector("code").textContent, "code", where)
+  assert.deepEqual(Array.from(body.querySelectorAll(".md-table th,.md-table td"), x => x.textContent), ["A", "B", "1", "2"], where)
+  assert.equal(body.querySelectorAll("li").length, 2, where)
+  assert.deepEqual(Array.from(body.querySelectorAll("a"), a => a.href), ["https://blasto.dev/"], where)
+  assert.equal(body.querySelector("img"), null, where)
+  assert.match(body.textContent, /<img src=x onerror=/, where)
+  // pre-wrap would show stray whitespace between blocks.
+  assert.equal(box.ownerDocument.defaultView.getComputedStyle(body).whiteSpace, "normal", where)
+}
+function assertPlain(box, where) {
+  assert.equal(box.querySelector(".blasto-md,h2,strong,table,a,img"), null, where)
+  assert.ok(box.textContent.includes(rich), where)
+}
+
+test("chat, threads and shared spaces format bot replies and keep human text plain", async t => {
+  const now = new Date().toISOString()
+  const user = { id: "u1", sender: "You", sender_type: "user", text: rich, created_at: now, reply_count: 1 }
+  const bot = { id: "b1", sender: "Ada", sender_type: "bot", text: rich, created_at: now }
+  const page = await workspace(t, { reply: ({ path, method }) => method === "GET" && /\/api\/threads\/[^/]+\/messages/.test(path)
+    ? Response.json(path.includes("parent_id") ? { parent: user, messages: [bot], thinking: false, queued: [] }
+      : { messages: [user, bot], thinking: false, queued: [] }) : undefined })
+  const { $, window, document } = page
+  await createBot(page, "Ada")
+  await until(() => $("log").querySelector(".blasto-md"), "bot reply")
+  assertRich($("log").querySelector(".bubble.bot"), "chat")
+  assertPlain($("log").querySelector(".bubble.user"), "chat")
+
+  window.openThread("u1")
+  await until(() => $("panel").querySelector(".blasto-md"), "thread reply")
+  assertRich($("panel").querySelector(".bubble.bot"), "thread")
+  assertPlain($("panel").querySelector(".bubble.user"), "thread")
+
+  const draw = m => {
+    const box = document.createElement("div")
+    box.innerHTML = window.bubble({ id: "m", created_at: now, ...m })
+    document.body.append(box)
+    return box
+  }
+  assertRich(draw({ ...bot, to: "Bea" }), "handoff")
+  assertRich(draw({ content: rich, author: { kind: "bot", display_name: "Ada" } }), "space bot")
+  assertPlain(draw({ content: rich, author: { kind: "human", display_name: "Bea" } }), "space human")
+  assert.equal(window.hacked, undefined)
+  assert.deepEqual(page.errors, [])
+})
+
+test("Help Assistant formats answers and keeps questions plain", async t => {
+  const page = await workspace(t, { url: "https://bots.test/#help/assistant", reply: ({ path }) => path === "/api/help/ask"
+    ? Response.json({ ok: true, answer: rich, citations: [{ id: "core-ai", title: "Core" }] }) : undefined })
+  const { $, window } = page
+  await until(() => $("helpQuestion"), "assistant")
+  $("helpQuestion").value = rich
+  $("helpForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }))
+  await until(() => $("helpHistory").querySelector(".blasto-md"), "answer")
+  const [question, answer] = $("helpHistory").querySelectorAll(".card")
+  assertPlain(question, "question")
+  assertRich(answer, "answer")
+  assert.equal(answer.querySelector("[data-article]").textContent, "Core")
+  assert.equal(window.hacked, undefined)
+  assert.deepEqual(page.errors, [])
+})

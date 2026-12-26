@@ -83,6 +83,8 @@ test("web menu resolves all six apps from hostname, configured origins and paylo
   assert.equal(switcherMenu("localhost").find(app => app.id === "pulse").web_url, "https://pulse.blasto.dev")
   assert.equal(switcherMenu("bots.test", { vibe: "https://vibe.tenant.test" }).find(app => app.id === "vibe").web_url,
     "https://vibe.tenant.test")
+  assert.deepEqual(switcherMenu("bots.test", { core: "https://core.tenant.test" }).find(app => app.id === "core"),
+    { id: "core", name: "Blasto Core", icon_key: "core", web_url: "https://core.tenant.test" })
   assert.equal(switcherMenu("localhost", {}, [{ id: "admin", web_url: "https://admin.tenant.test" }])
     .find(app => app.id === "admin").web_url, "https://admin.tenant.test")
 })

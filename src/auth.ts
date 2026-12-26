@@ -2,7 +2,7 @@ import { decide, rule } from "./blasto-runtime.ts"
 import { signup, type SignupConfig } from "./signup.ts"
 import { requestLanguage, type Language } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
-import { api_version } from "./system-context.ts"
+import { api_version, contextSessions, globalAdmin, peerIdentity } from "./system-context.ts"
 import {
   autoName, clearSsoVisit, handleBackchannelLogout, handleCallback, noteSilentCheck, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
   sessionName as coreSessionName, signedOutCookie, signedOutName, signInPage, SsoError, ssoPath, startLogin, userAccess, validateSession, type CoreUser, type SsoConfig,
@@ -171,7 +171,7 @@ type Denied = (code: "forbidden" | "unauthorized", status: number, message?: Key
 
 function targetsAnotherAccount(req: Request, path: string, db: SyncKvStorage) {
   const user = req.headers.get("X-Blasto-User-Id")
-  return aiKeyRoute.test(path) && user !== null && user !== principal(db)
+  return user !== null && user !== principal(db) && (aiKeyRoute.test(path) || !!decide("memory-gate", [req.method, path.slice(0, 64)]))
 }
 
 /** Replaces the local owner account while CORE_SSO_URL is set. Returns the request to serve for other Core users. */
@@ -241,16 +241,21 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
     db.delete("apiKey")
     return ok()
   }
-  if (installation_owner || !session)
-    return targetsAnotherAccount(req, path, db) ? denied("forbidden", 403) : undefined
+  if (installation_owner || !session) {
+    if (targetsAnotherAccount(req, path, db)) return denied("forbidden", 403)
+    if (session) contextSessions.set(req, { sub: session.sub, admin: globalAdmin(false, session.core_role ?? "") })
+    return
+  }
   const { write, admin } = userAccess(session)
-  if (decide("sso-permit", { method, path: path.slice(0, 64), personal_key: path.match(aiKeyRoute)?.[1] === "user", write }) !== "yes")
+  const context_admin = globalAdmin(false, session.core_role ?? "", admin)
+  if (decide("sso-permit", { method, context_admin, path: path.slice(0, 64), personal_key: path.match(aiKeyRoute)?.[1] === "user", write }) !== "yes")
     return denied("forbidden", 403, "ssoReadOnly")
   // Everyone else works in their own tenant, whatever user ID the client sent. Core IDs never contain a plus sign.
   const headers = new Headers(req.headers)
   headers.set("X-Blasto-User-Id", (session.sub === principal(db) ? "core+" : "") + session.sub)
   const admitted = new Request(req, { headers })
   aiKeySessions.set(admitted, admin ? "admin" : "user")
+  contextSessions.set(admitted, { sub: session.sub, admin: context_admin })
   return admitted
 }
 
@@ -291,6 +296,16 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     return admin.waitlist(req)
   }
   if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
+  if (bearer && decide("memory-gate", [method, path.slice(0, 64)]) === "sync") {
+    const peer = peerIdentity(db, bearer, equal)
+    if (peer) {
+      const headers = new Headers(req.headers)
+      headers.delete("X-Blasto-User-Id")
+      const admitted = new Request(req, { headers })
+      contextSessions.set(admitted, { sub: "peer:" + peer, admin: false, peer })
+      return admitted
+    }
+  }
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   if (post && path === "/api/login") {
     const blocked = await challenge("login")
@@ -302,6 +317,9 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     } catch (error) {
       if (!(error instanceof SsoError)) throw error
       if (get && (path === "/" || path === ssoPath + "login")) return signInPage(req, db, env, error)
+      if (gatePath(path) === "structured" && error.key === "ssoUnavailable")
+        return Response.json({ ok: false, api_version, error: { code: "unavailable", message: t(error.key) } },
+          { status: error.status, headers: noStore })
       return fail(t(error.key), error.status)
     }
   }

@@ -26,10 +26,11 @@ import {
   readUpload, resolveAttachments, saveAttachment, withImages,
 } from "./attachments.ts"
 import { defaults, type Settings, type Result, type CoreRoute, callCore, coreRoute, answer, acknowledgeWalkthrough } from "./core-connection.ts"
-import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, forgetRefused, learn, object } from "./system-context.ts"
+import { api_version, capabilities as planningCapabilities, context, ContextError, contextError,
+  contextRoute, extractAutoLearnedEntries, forgetRefused, learn, object, suggestFromChat } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
-import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
+import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, workspaceIdentity, principal, type Context } from "./sharing.ts"
 import type { SsoConfig } from "./core-sso.ts"
 import type { TurnstileConfig } from "./turnstile.ts"
 import { ObjectStore, storageConfig, type Pointer, type StorageEnv } from "./storage.ts"
@@ -61,6 +62,7 @@ const capabilities = {
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...Object.fromEntries(remoteCapabilities.capabilities.map(key => [key, true])),
   ...Object.fromEntries(planningCapabilities.map(key => [key, true])),
+  memory_import: false, // Reserved for the importer.
   ...collaborationCapabilities,
   ...coreCapabilities,
   ...vcsMetadata.capabilities,
@@ -617,7 +619,9 @@ class Workspace {
     if (items.length) {
       try {
         learn(this.db, items)
-      } catch {
+        suggestFromChat(this.shared, items, this.context.user)
+      } catch (error) {
+        if (error instanceof BlastoRuntimeError) throw error
         // A storage limit must not prevent the chat turn from running.
       }
     }
@@ -829,24 +833,34 @@ class Workspace {
     }
   }
 
-  private async planning(req: Request, url: URL) {
-    const error = (code: string, message: string, status: number) =>
-      json({ ok: false, api_version, error: { code, message } }, { status })
+  private async planning(req: Request, url: URL, lang: Language) {
+    const [, , route, ...parts] = url.pathname.split("/")
+    const memory = route === "context"
     try {
-      const [, , route, ...parts] = url.pathname.split("/")
-      if (route === "context") parts.shift()
-      const [id = "", action] = parts
       const d = req.body ? await req.json() : {}
       check(object(d))
-      const result = parts.length <= 1 && route === "context"
-        ? await contextRoute(this.db, req.method, decodeURIComponent(id), url.searchParams, d, this.env.CORE)
+      const [id = "", action] = parts
+      const result = memory
+        ? await contextRoute(req, parts.slice(1).map(decodeURIComponent), url.searchParams, d, {
+          db: this.db, shared: this.shared, env: this.env, user: this.context.user, workspace: this.context.workspace,
+          owner: this.context.user === principal(this.shared), lang,
+          forUser: sub => {
+            const user = decide("memory-user", { sub, outbound: false, account: principal(this.shared), sso: !!this.env.CORE_SSO_URL,
+              owner_sub: this.shared.get<string>("core_owner_sub") ?? "" })
+            return workspaceStorage(this.shared, workspaceIdentity(this.shared, user, this.context.workspace).prefix)
+          },
+        })
         : route === "worksheets" && (parts.length <= 1 || (parts.length === 2 && id && action === "submit"))
           ? worksheetRoute(this.db, req.method, id, !!action, url.searchParams, d)
           : undefined
-      if (!result) return error("not_found", "Not found", 404)
-      return json({ ok: true, api_version, data: result, ...result })
+      if (result instanceof Response) return result
+      if (!result) return contextError("not_found", lang)
+      return json({ ok: true, api_version, data: result, ...result }, { headers: { "Cache-Control": "no-store" } })
     } catch (e) {
-      return error("invalid_request", e instanceof SyntaxError ? "Invalid JSON" : errorText(e), 400)
+      if (e instanceof BlastoRuntimeError) throw e
+      if (memory) return contextError(e instanceof ContextError ? e.code : "invalid_request", lang)
+      return json({ ok: false, api_version, error: { code: "invalid_request",
+        message: e instanceof SyntaxError ? "Invalid JSON" : errorText(e) } }, { status: 400 })
     }
   }
 
@@ -976,7 +990,7 @@ class Workspace {
     const vibe = new VibeBridgeClient(this.db, settings)
     return chatTurn(withDefaults(await this.hydrate(bot), settings), bots, history, { ...options, parent }, this.linkedContext(vibe, thread), {
       workspace_id: this.context.workspace,
-      entries: context(this.db).entries,
+      entries: [...context(this.shared, "global").entries, ...context(this.db).entries],
       catalog: this.catalog.peek(settings),
       attachments: conversationFiles(this.shared, parent ? [parent, ...history] : history),
     })
@@ -1199,7 +1213,7 @@ class Workspace {
     const url = new URL(req.url)
     // All classified roots fit in 64 characters. Keep IDs in the original URL.
     const family = invoke("workspace", url.pathname.slice(0, 64))
-    if (family === "planning") return this.planning(req, url)
+    if (family === "planning") return this.planning(req, url, lang)
     const { pathname, searchParams } = url
     const schedule = pathname.match(scheduleRoute)
     if (schedule) {
@@ -2023,7 +2037,10 @@ class Workspace {
       const safety_blocked = failure?.code === "safety_blocked"
       if (safety_blocked) {
         const refused = this.messages(thread, undefined, parent?.id).filter(m => m.sender_type === "user").at(-1)
-        if (refused) forgetRefused(this.db, refused.id)
+        if (refused) {
+          forgetRefused(this.db, refused.id)
+          forgetRefused(this.shared, refused.id, "global")
+        }
       }
       this.add(thread, errorText(failure ?? e, s.core_token), "system", "System", turn.hop, undefined,
         { ...scope, ...(safety_blocked && { safety_blocked }) })

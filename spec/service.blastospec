@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 27,
+  "revision": 28,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -25,10 +25,10 @@
       "After GET /api/state or PUT /api/settings on an authenticated workspace with a Core URL and token, Bots verifies Core with GET /api/state and posts {\"client\":\"bots\"} to Core POST /api/setup/walkthrough/progress once per Core connection. The call is fire-and-forget. A 404, timeout or network error never fails startup, login or settings. GET requests stay read-only.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Optional Cloudflare Turnstile is off unless both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or TURNSTILE_REQUIRED is true. When enforced, public browser forms accept optional cf-turnstile-response. Missing or invalid tokens fail closed. Bearer-authenticated API calls and the Core PKCE callback stay unchanged. POST /api/login allows five failed attempts per client per 15 minutes.",
-      "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
+      "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and personal learning settings are workspace-scoped. System Context keeps api_version 2026-12-22. Missing scope means user. JSON responses retain the flat fields alongside data and use error.code and error.message on failure.",
       "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior.",
       "GET /api/core/test also accepts /api/foreman/test. PUT /api/settings and stored workspace settings prefer core_url, core_token, core_project and core_submit_path over foreman_url, foreman_token, foreman_project and foreman_submit_path. Save the core_* names on the next team write. GET /api/state returns both sets of nonsecret fields and has_token, never either token. CORE_URL and CORE_API_TOKEN take precedence over FOREMAN_URL and FOREMAN_API_TOKEN respectively.",
-      "System Context accepts bots-mobile, vibe-mobile, bots-app and vibe-app as source_service values and preserves the supplied ID.",
+      "System Context preserves supplied IDs. The source_service values are core, vibe, bots, pulse, command-center, vibe-mobile, bots-mobile, pulse-mobile, command-center-mobile, vibe-app, bots-app, pulse-app, command-center-app, core-desktop, vibe-desktop, bots-desktop, pulse-desktop and command-center-desktop. Reject unknown services.",
       "Optional store_id, org_id and surface bind chat turns, connector tasks, shared bot messages, Blasto Vibe activity and source control to the same Core context. For bot source control, supply bot_id and task_id together. Reuse the same task_id and approval_id to retry a reviewed bot message. Optional dry_run on shared bot messages, Blasto Vibe activity, thread message submissions, worker recovery, provider writes and custom connector invocation previews actions without dispatch or local writes. Guarded source control and browser operations accept approval_id on retry. POST /api/connectors/custom/{id}/invoke requires a workspace bot, task_id, action and optional payload and approval_id. Core receives a short-lived lease as bearer.",
       "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
     ]
@@ -67,7 +67,8 @@
         "The cloudflare-worker runtime has no durable local filesystem.",
         "Durable and blob backends are chosen independently.",
         "With D1, Hyperdrive or direct MySQL, the Durable Object or local SQLite file is the working copy for synchronous reads. Record each change in the durable outbox before committing it to the database.",
-        "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces."
+        "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces.",
+        "Keep personal system_context in the authenticated workspace. Read existing records as scope user at clear_epoch 0 without a migration. Company context uses one unprefixed org/<org_id>/system_context_global record. The server selects org_id default for this installation. Each scope tracks its own revision, changes, learning setting, clear epoch and clear time."
       ]
     },
     "auth": {
@@ -185,7 +186,7 @@
     },
     {
       "id": "core-sso",
-      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys and saving the caller's own theme. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret. A valid local session loads the app on GET / and never shows the Sign in with Blasto Core card. Without a local session, GET / starts one silent Core check with prompt=none unless the browser signed out of Bots or a silent check found no Core session in the last 90 seconds. Those cases show the sign-in card. Blasto decides the silent callback outcome and the wait. Silent login_required, interaction_required or consent_required returns to /?sso=checked and only then sets the wait marker cookie with Max-Age=90. Starting a check, an outage, a refusal or an expired attempt never sets it. Every successful sign-in clears it.",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys, saving the caller's own theme and System Context operations for authorized admins. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret. A valid local session loads the app on GET / and never shows the Sign in with Blasto Core card. Without a local session, GET / starts one silent Core check with prompt=none unless the browser signed out of Bots or a silent check found no Core session in the last 90 seconds. Those cases show the sign-in card. Blasto decides the silent callback outcome and the wait. Silent login_required, interaction_required or consent_required returns to /?sso=checked and only then sets the wait marker cookie with Max-Age=90. Starting a check, an outage, a refusal or an expired attempt never sets it. Every successful sign-in clears it.",
       "severity": "must"
     },
     {
@@ -270,7 +271,17 @@
     },
     {
       "id": "learned-context-controls",
-      "rule": "Users can view, edit, sync, pin and forget system learned context.",
+      "rule": "Users can view, edit, sync, pin, forget, clear and export personal System Context. Members can read and export approved company entries. Only the installation owner, a Core owner or admin, or a Bots admin can manage company context, peer URLs and tokens. Return 403 forbidden for unauthorized changes. The server assigns org_id and updated_by on global writes. Only admins see updated_by. Reject secrets or personal contact details in company entries with 400 secret_detected. Protect all exports with the secret scrubber. Reserve learn, settings, sync, clear, export, import and global before matching an entry ID.",
+      "severity": "must"
+    },
+    {
+      "id": "context-merge",
+      "rule": "Match entries only within a scope. Treat live entries below the current epoch with updated_at at or before that scope's clear time as forgotten. Higher version wins. On equal version a tombstone wins over a live entry. Within the same state break ties by later updated_at and then pinned. Only active entries can stay pinned. Automatic learning cannot revive forgotten content. An explicit re-add or restore advances the version and uses the current epoch.",
+      "severity": "must"
+    },
+    {
+      "id": "context-prompts",
+      "rule": "Keep system and safety rules first. Label active approved company and personal memories as data, company first. Give company context 40% and personal context 60% of the memory budget, sharing unused space. Rank each by pin, relevance and recency. Only preferences and conventions with matching normalized topic keys conflict. A required company rule wins. Otherwise a personal preference or convention overrides a company convention. Background, interest, goal and project_learning always add context.",
       "severity": "must"
     },
     {
@@ -872,7 +883,7 @@
             "service": { "type": "string" },
             "capabilities": { "type": "object" }
           },
-          "notes": "Flat discovery includes invite_only_signup, waitlist_enabled, invite_codes, waitlist, in_app_docs, help_assistant, ai_models, speed_modes and ai_keys, all true under capabilities. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
+          "notes": "Flat discovery includes invite_only_signup, waitlist_enabled, invite_codes, waitlist, in_app_docs, help_assistant, ai_models, speed_modes, ai_keys, context_global, memory_clear, memory_export and clear_epoch, all true under capabilities. The reserved memory_import flag remains false until the importer ships. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
         },
         {
           "method": "GET",
@@ -2128,7 +2139,12 @@
         "bidirectional_sync",
         "context_pin",
         "context_forget",
-        "system_context"
+        "system_context",
+        "context_global",
+        "memory_clear",
+        "memory_export",
+        "memory_import",
+        "clear_epoch"
       ],
       "envelope": {
         "success_fields": [
@@ -2153,19 +2169,39 @@
           "method": "GET",
           "path": "/api/context/system",
           "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "Query user, global or all. All combines personal and approved company entries." },
+            "category": { "type": "string" },
+            "source_service": { "type": "string" },
+            "pinned": { "type": "boolean" },
+            "q": { "type": "string" },
+            "include_inactive": { "type": "boolean", "default": false },
+            "include_forgotten": { "type": "boolean", "default": false, "description": "Legacy alias for include_inactive." },
+            "include_suggested": { "type": "boolean", "default": false, "description": "Only admins can see suggestions." }
+          },
           "response_fields": {
             "ok": {
               "type": "boolean"
             },
             "api_version": {
-              "type": "string"
+              "type": "string", "description": "2026-12-22"
             },
             "data": {
               "type": "object"
             },
             "entries": {
-              "type": "array"
+              "type": "array",
+              "description": "Each entry has id, category, content, source_service, source_ref, confidence (0 to 1), active, pinned, version (at least 1) and UTC updated_at. Additive fields are scope (default user), required (default false, global only), status (approved by default or suggested), clear_epoch (default 0), org_id (global only) and updated_by (admin audit only)."
             },
+            "scope": { "type": "string" },
+            "can_edit_global": { "type": "boolean" },
+            "clear_epoch": { "type": "integer", "default": 0 },
+            "cleared_at": { "type": "string|null" },
+            "global_clear_epoch": { "type": "integer", "default": 0 },
+            "global_cleared_at": { "type": "string|null" },
+            "global_revision": { "type": "number" },
+            "global_auto_learn": { "type": "boolean", "default": false },
+            "peer_auth": { "type": "object", "description": "One boolean each for core, vibe, bots, pulse and command_center." },
             "revision": {
               "type": "number"
             },
@@ -2179,10 +2215,10 @@
               "type": "string"
             },
             "capabilities": {
-              "type": "array"
+              "type": "array", "description": "Includes context_global, memory_clear, memory_export, clear_epoch and the reserved memory_import name. Check /api/capabilities for feature availability."
             }
           },
-          "notes": "Search by q or category. Forgotten entries are hidden by default."
+          "notes": "Only the caller's own personal entries are visible. All System Context JSON successes include scope, can_edit_global, clear_epoch, global_clear_epoch, global_auto_learn and capabilities. Never return peer tokens."
         },
         {
           "method": "PUT",
@@ -2212,6 +2248,14 @@
           "path": "/api/context/system/sync",
           "auth": "bearer_or_session",
           "request_fields": {
+            "scope": { "type": "string", "description": "Manual sync accepts user (default), global or all. An incoming snapshot identifies its tiers by the supplied fields." },
+            "user_ref": { "type": "string", "description": "Core subject for personal sync, or owner for the standalone installation owner. Only an authenticated peer can select a user. A session always syncs its own personal context." },
+            "clear_epoch": { "type": "integer", "default": 0 },
+            "cleared_at": { "type": "string|null" },
+            "global_entries": { "type": "array", "description": "Company snapshot, separate from personal entries. Accept global writes only from an admin or trusted same-organization peer." },
+            "global_clear_epoch": { "type": "integer", "default": 0 },
+            "global_cleared_at": { "type": "string|null" },
+            "org_id": { "type": "string", "description": "For peer verification only. Must match the server organization." },
             "items": {
               "type": "array",
               "required": false
@@ -2260,15 +2304,76 @@
             },
             "failed_peers": {
               "type": "array"
-            }
+            },
+            "scope": { "type": "string" },
+            "user_ref": { "type": "string" },
+            "global_entries": { "type": "array" },
+            "global_revision": { "type": "number" },
+            "org_id": { "type": "string" },
+            "clear_epoch": { "type": "integer" },
+            "cleared_at": { "type": "string|null" },
+            "global_clear_epoch": { "type": "integer" },
+            "global_cleared_at": { "type": "string|null" },
+            "peer_status": { "type": "object", "description": "Each configured peer URL key maps to ok, failed or unsupported." },
+            "unsupported_scopes": { "type": "array", "description": "Includes global for peers without company context support." }
           },
-          "notes": "An empty object initiates peer sync with configured services including Blasto Core, the canonical source. Supply entries or revision for local merge and changes including forgotten records. The items and cursor fields are planned."
+          "notes": "An empty object starts personal sync with configured peers. Use scope all for both tiers. Preserve X-Blasto-Workspace-Id when syncing between Bots workspaces. Send the server-held peer token as a Bearer credential in Authorization and use the CORE binding when present. Supply entries or revision for a local merge and changes including tombstones. Outgoing entries are personal and omit required. Older peers can ignore the global fields. Use HTTPS for public peer credentials. Prefer the configured Core service credential when the peer is the Core SSO issuer. Without a verified owner, a service token needs user_ref for personal sync or receives 400 user_required. The items and cursor fields are planned."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/clear",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "user or global. Global requires admin access." },
+            "confirm": { "type": "string", "required": true, "description": "Must equal CLEAR." },
+            "disable_auto_learn": { "type": "boolean", "default": false }
+          },
+          "response_fields": {
+            "cleared_count": { "type": "number" },
+            "revision": { "type": "number" },
+            "clear_epoch": { "type": "integer" },
+            "cleared_at": { "type": "string|null" },
+            "global_clear_epoch": { "type": "integer" },
+            "global_cleared_at": { "type": "string|null" },
+            "peer_status": { "type": "object" },
+            "failed_peers": { "type": "array" },
+            "unsupported_scopes": { "type": "array" }
+          },
+          "notes": "Missing or incorrect confirmation returns 400 confirmation_required. Increment the chosen epoch and record the UTC clear time. Turn each active entry in that scope into an unpinned tombstone with that epoch and time. Increment each version and the scope's revision once per changed entry. Optionally stop learning in that scope only. Push the snapshot to peers."
+        },
+        {
+          "method": "GET",
+          "path": "/api/context/system/export",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "Query user, global or all." },
+            "format": { "type": "string", "default": "json", "description": "Query json or markdown." }
+          },
+          "response_fields": { "entries": { "type": "array" } },
+          "notes": "Export the caller's personal entries, approved company entries or both. Mark the scope of each entry. Redact secrets and sensitive financial and identity data in both JSON and text/markdown. Omit peer credentials."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/global/approve",
+          "auth": "bearer_or_session",
+          "request_fields": { "ids": { "type": "array", "required": true } },
+          "response_fields": { "approved_count": { "type": "number" } },
+          "notes": "Admins can change selected company suggestions from suggested to approved. Suggestions stay out of prompts until approval."
+        },
+        {
+          "method": "POST", "path": "/api/context/system/import/preview", "auth": "bearer_or_session",
+          "notes": "Planned: reserved for external memory import preview."
+        },
+        {
+          "method": "POST", "path": "/api/context/system/import/commit", "auth": "bearer_or_session",
+          "notes": "Planned: reserved for external memory import commit. Global imports require admin access."
         },
         {
           "method": "POST",
           "path": "/api/context/system/{id}/pin",
           "auth": "bearer_or_session",
           "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "Query user or global." },
             "pinned": {
               "type": "boolean",
               "required": false,
@@ -2276,6 +2381,8 @@
             }
           },
           "response_fields": {
+            "entry": { "type": "object" },
+            "revision": { "type": "number" },
             "ok": {
               "type": "boolean"
             },
@@ -2286,12 +2393,15 @@
               "type": "object"
             }
           },
-          "notes": "Planned: not implemented as of commit b59a6f6."
+          "notes": "Pin by default or send pinned false to unpin. Global changes require admin access."
         },
         {
           "method": "DELETE",
           "path": "/api/context/system/{id}",
           "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "Query user or global." }
+          },
           "response_fields": {
             "ok": {
               "type": "boolean"
@@ -2339,6 +2449,8 @@
             }
           },
           "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "user or global." },
+            "required": { "type": "boolean", "default": false, "description": "Only admins can mark a company rule as required." },
             "entry": {
               "type": "object",
               "required": false
@@ -2352,13 +2464,15 @@
               "required": false
             }
           },
-          "notes": "Save entries. Explicit saves work when automatic learning is disabled."
+          "notes": "An explicit save works even with automatic learning off. Omitted explicit keeps automatic behavior for personal entries and selects explicit saving for company entries. Admins can save company entries. Automatic company learning defaults off and creates only suggestions when enabled. Never promote a personal entry automatically."
         },
         {
           "method": "PUT",
           "path": "/api/context/system/settings",
           "auth": "bearer_or_session",
           "response_fields": {
+            "global_auto_learn": { "type": "boolean" },
+            "peer_auth": { "type": "object" },
             "ok": {
               "type": "boolean"
             },
@@ -2376,16 +2490,18 @@
             }
           },
           "request_fields": {
+            "global_auto_learn": { "type": "boolean", "description": "Admin only. Initially false." },
+            "peer_tokens": { "type": "object", "description": "Admin only. Optional core_token, vibe_token, bots_token, pulse_token and command_center_token. Send an empty string to remove a token. Store server-side. Never return, export or log a token." },
             "auto_learn": {
               "type": "boolean",
-              "required": false
+              "required": false, "description": "Personal setting, initially true."
             },
             "peers": {
               "type": "object",
-              "required": false
+              "required": false, "description": "Admin only. Optional core_url, vibe_url, bots_url, pulse_url and command_center_url. Missing URLs initially read as empty strings."
             }
           },
-          "notes": "Updates learning and trusted peer URLs. Automatic learning defaults to enabled."
+          "notes": "Omitted settings, URLs and tokens remain unchanged. Legacy top-level URL fields have the same admin requirement as peers. Only peer_auth booleans indicate which tokens are configured. Keep credentials in a separate server-side organization record."
         },
         {
           "method": "PATCH",
@@ -2406,6 +2522,8 @@
             }
           },
           "request_fields": {
+            "scope": { "type": "string", "default": "user", "description": "Query user or global." },
+            "required": { "type": "boolean", "description": "Global only." },
             "content": {
               "type": "string",
               "required": false
@@ -2427,7 +2545,7 @@
               "required": false
             }
           },
-          "notes": "Edit or pin an entry. Omitted fields remain unchanged."
+          "notes": "Edit, pin or restore an entry with active true. Omitted fields remain unchanged. Global changes require admin access."
         }
       ]
     },
@@ -3031,3 +3149,270 @@
         {
           "method": "POST",
           "path": "/api/tasks/submit",
+          "required_request_fields": [
+            "prompt",
+            "title",
+            "kind",
+            "provider"
+          ],
+          "required_response_fields": [
+            "task_ids"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs/{id}",
+          "required_response_fields": [
+            "task_id",
+            "status"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/github/repos"
+        }
+      ],
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots, X-Blasto-Provider and X-Blasto-Model. Older Core versions ignore the last two. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them. When a user steers, call POST /api/jobs/{id}/stop once for the stopped job. If that fails or is unsupported, ignore the job and its result. Read optional message events from GET /api/jobs/{id} to keep the text written so far. Without them, post a short note that the reply was stopped."
+    },
+    {
+      "service": "core",
+      "interface": "core.voice.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "voice_presets",
+        "voice_overrides"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/voice-models"
+        }
+      ],
+      "fallback_behavior": "Use the client's built-in voice list and show which voice is in use."
+    },
+    {
+      "service": "core",
+      "interface": "core.workers.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "worker_telemetry",
+        "live_browser"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/nodes/{id}/telemetry"
+        },
+        {
+          "method": "GET",
+          "path": "/api/browser/session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/browser/session"
+        }
+      ],
+      "fallback_behavior": "Show telemetry and the live browser as unavailable; never imply a takeover or hand back succeeded."
+    },
+    {
+      "service": "core",
+      "interface": "core.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "system_learned_context",
+        "bidirectional_sync",
+        "context_pin",
+        "context_forget"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/{id}/pin"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/context/system/{id}"
+        }
+      ],
+      "fallback_behavior": "Show context as unsynced and retry pin and forget later; never report them as applied."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.workspace.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "health",
+        "chat",
+        "code"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "required_response_fields": [
+            "ok"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/chat",
+          "required_request_fields": [
+            "projectId",
+            "flow",
+            "model",
+            "message"
+          ],
+          "required_response_fields": [
+            "reply",
+            "model",
+            "family",
+            "speed"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/code",
+          "required_request_fields": [
+            "projectId",
+            "flow",
+            "model",
+            "message"
+          ],
+          "required_response_fields": [
+            "reply",
+            "model",
+            "family",
+            "speed"
+          ]
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable and keep the user's draft."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.vcs.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "vcs_github",
+        "vcs_bitbucket",
+        "vcs_origin",
+        "pipelines",
+        "pulls"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines",
+          "required_response_fields": [
+            "pipelines"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls",
+          "required_response_fields": [
+            "pulls"
+          ]
+        }
+      ],
+      "fallback_behavior": "Show source control as unavailable, not as an empty list, and disable rerun, comment and merge."
+    },
+    {
+      "service": "core",
+      "interface": "core.tenants.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "per_user_tenant_isolation",
+        "opt_in_system_wide_bot_scope",
+        "shared_human_bot_spaces"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/tenants/me"
+        },
+        {
+          "method": "GET",
+          "path": "/api/spaces"
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces"
+        }
+      ],
+      "fallback_behavior": "Deny access that cannot be verified and keep bots tenant-scoped; never widen scope or report a space change as saved."
+    },
+    {
+      "service": "core",
+      "interface": "core.email.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "cloudflare_send_email",
+        "email_preferences"
+      ],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/email/send"
+        },
+        {
+          "method": "GET",
+          "path": "/api/email/preferences"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/email/preferences"
+        }
+      ],
+      "fallback_behavior": "Show email as unavailable; never report a message as sent or a preference as saved."
+    },
+    {
+      "service": "core",
+      "interface": "core.onboarding.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "guided_setup_wizard",
+        "architecture_walkthrough"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/onboarding/status"
+        }
+      ],
+      "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable. If Core walkthrough progress is missing or fails, skip the client acknowledgment and keep startup and login working."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.collaboration.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "bot_activity_updates",
+        "bot_item_marking"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/projects/{id}/activity"
+        },
+        {
+          "method": "POST",
+          "path": "/api/projects/{id}/activity"
+        },
+        {
+          "method": "POST",
+          "path": "/api/projects/{id}/marks"
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable; never report an activity update or mark as posted."
+    }
+  ]
+}

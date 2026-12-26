@@ -7,6 +7,8 @@ register("../scripts/loader.mjs", import.meta.url)
 const { BlastoRuntimeError, decide, invoke, recall, rule } = await import("../src/blasto-runtime.ts")
 
 const now = 1_790_000_000_000, hour = 3_600_000
+const note = { scope: "global", required: true, active: true, status: "approved", category: "convention", phrase: "Always use Dark Mode for reports." }
+const costs = { title: 10, costs: [[10, 10], [10, 10, 10, 10]] }
 const claims = { parts: 3, algorithm: "RS256", type_ok: true, critical: false, issuer_ok: true, audience_ok: true,
   has_expiry: true, expiry: 1000, has_issued: true, issued: 900, now: 950 }
 const access = { algorithm: "RS256", has_key: true, issuer_ok: true, audience_ok: true, has_expiry: true, expiry: 1000,
@@ -36,6 +38,9 @@ const job = { same_schedule: true, same_run: true, same_owner: true, same_bot: t
   same_conversation: true, kind: "bots", status: "done" }
 const push = { kind: "web", endpoint: true, https: true, p256dh: true, auth: true, token: false, platform: "", device: true }
 const entry = { category: "goal", source_service: "core", confidence: 1, version: 1, utc_time: true }
+const memoryAccess = { action: "sync", admin: false, peer: false, scope: "user", global_write: false, service: "core", org: "default" }
+const transition = { action: "clear", global: true, secret: false, active: true, pinned: true, suggested: false, required: true, current: 1, version: 1 }
+const syncPlan = { scope: "", admin: false, peer: false, global_fields: false, personal_fields: false, snapshot: false }
 const newer = { time: 0, versions: 0, active: true, old_active: true, pinned: false, old_pinned: false }
 const redeem = { path: "invites/redeem", status: 200, ok: "true", has_error: false, redeemed: true, has_request: false, request_status: "" }
 
@@ -148,8 +153,8 @@ const rules = {
   "sso-cooldown": [[["checked"], "90"], [["signed_in"], "0"], [["signed_out"], "0"],
     ...["started", "continue", "denied", "failed", "missing", ""].map(outcome => [[outcome], "keep"])],
   attempts: [[[now, now - 1, now - 900_000], { blocked: false, recent: [now - 1] }], [[now, ...Array(5).fill(now - 1)], { blocked: true }]],
-  "gate-path": [[["/api/setup"], "managed"], [["/api/worksheets/a"], "structured"], [["/api/worksheetsx"], "other"]],
-  "sso-permit": [[permit, "no"], [{ ...permit, method: "GET" }, "yes"], [{ ...permit, path: "/api/help/ask" }, "yes"],
+  "gate-path": [[["/api/context/system/global/approve"], "structured"], [["/api/setup"], "managed"], [["/api/worksheets/a"], "structured"], [["/api/worksheetsx"], "other"]],
+  "sso-permit": [[{ ...permit, path: "/api/context/system/learn", context_admin: true }, "yes"], [permit, "no"], [{ ...permit, method: "GET" }, "yes"], [{ ...permit, path: "/api/help/ask" }, "yes"],
     [{ ...permit, method: "PUT", personal_key: true }, "yes"], [{ ...permit, personal_key: true }, "no"]],
   identifier: [[["a-b"], "yes"], [["a/b"], "no"], [[""], "no"]],
   identity: [[{ account: "ann", has_user: false, user: "", workspace: "a/b" }, { valid: false }]],
@@ -211,8 +216,65 @@ const rules = {
     [{ ...upload, size: 0 }, "attachmentEmpty"], [{ ...upload, size: 0, nested: true }, "empty_entry"], [{ ...upload, size: 101 }, "attachmentTooLarge"], [{ ...upload, sent: "audio/wav" }, "attachmentMismatch"]],
   "attachment-total": [[{ count: 10, max_count: 10, bytes: 5, max_bytes: 5 }, ""], [{ count: 11, max_count: 10, bytes: 0, max_bytes: 5 }, "attachmentCount"], [{ count: 1, max_count: 10, bytes: 6, max_bytes: 5 }, "attachmentTotal"]],
   "attachment-disposition": [[{ inline: true, content_type: "image/png", inline_types: ["image/png"] }, "inline"], [{ inline: true, content_type: "text/plain", inline_types: ["image/png"] }, "attachment"]],
-  "memory-entry": [[entry, "yes"], [{ ...entry, confidence: 1.1 }, "no"], [{ ...entry, source_service: "x" }, "no"]],
-  "memory-merge": [[{ ...newer, time: 1 }, "replace"], [newer, "keep"], [{ ...newer, time: 9, versions: -1, old_active: false }, "keep"], [{ ...newer, time: -9, versions: 1, active: false }, "replace"]],
+  "memory-gate": [[["POST", "/api/context/system/sync"], "sync"], [["GET", "/api/context/system/sync"], "context"],
+    [["POST", "/api/context/system/sync/extra"], "context"], [["POST", "/api/context/systemx"], ""]],
+  "memory-route": [[["GET"], "list"], [["GET", "export"], "export"], [["POST", "global", "approve"], "approve"],
+    [["POST", "item", "pin"], "pin"], [["POST", "clear"], "clear"], [["PATCH", "item"], "edit"],
+    [["DELETE", "sync"], ""], [["POST", "import", "commit"], "reserved"], [["POST", "settings", "pin"], ""]],
+  "memory-owner": [[{ core_role: "owner", same_sub: false }, "set"], [{ core_role: "admin", same_sub: true }, "remove"],
+    [{ core_role: "member", same_sub: false }, "keep"]],
+  "memory-card": [[{ size: 13, sum: 20 }, "yes"], [{ size: 19, sum: 80 }, "yes"], [{ size: 16, sum: 41 }, "no"],
+    [{ size: 12, sum: 40 }, "no"], [{ size: 20, sum: 70 }, "no"]],
+  "memory-user": [[{ outbound: true, sub: "sam", local_owner: true }, "owner"],
+    [{ outbound: false, sub: "owner", account: "sam", sso: false }, "sam"],
+    [{ outbound: false, sub: "sam", account: "sam", sso: false }, "sam"],
+    [{ outbound: false, sub: "sam", account: "sam", sso: true, owner_sub: "boss" }, "core+sam"],
+    [{ outbound: false, sub: "boss", account: "sam", sso: true, owner_sub: "boss" }, "sam"]],
+  "memory-admin": [[{ local_owner: true }, "yes"], ...["owner", "admin"].map(core_role => [{ local_owner: false, core_role }, "yes"]),
+    [{ local_owner: false, core_role: "member", admin: false }, "no"], [{ local_owner: false, core_role: "member", admin: true }, "yes"]],
+  "memory-access": [[{ ...memoryAccess, scope: "global" }, "forbidden"], [{ ...memoryAccess, action: "approve" }, "forbidden"],
+    [{ ...memoryAccess, action: "clear", confirm: "Clear" }, "confirmation_required"],
+    [{ ...memoryAccess, action: "clear", confirm: "CLEAR" }, "allow"],
+    [{ ...memoryAccess, peer: true, personal: true, user_ref: "" }, "user_required"],
+    [{ ...memoryAccess, peer: true, personal: true, user_ref: "ana" }, "allow"],
+    [{ ...memoryAccess, peer: true, scope: "global", org: "other" }, "forbidden"]],
+  "memory-learn": [[{ suggested: false, global: true }, "learn"], [{ suggested: true, global: true }, "auto"],
+    [{ suggested: false, global: false }, "auto"], [{ suggested: false, explicit: true }, "learn"]],
+  "memory-clear": [[{ current: 2, enabled: true, disable: true }, { clear_epoch: 3, auto_learn: false }],
+    [{ current: 0, enabled: true, disable: false }, { clear_epoch: 1, auto_learn: true }]],
+  "memory-clock": [[{ current: 1, incoming: 0, utc_time: false }, "keep"], [{ current: 1, incoming: 2, utc_time: true }, "advance"],
+    [{ current: 1, incoming: 1, time: 2, utc_time: true }, "advance"], [{ current: 0, incoming: 2, utc_time: false }, "invalid_request"]],
+  "memory-change": [[transition, { active: false, pinned: false, version: 2, clear_epoch: 1 }],
+    [{ ...transition, action: "merge", clear_epoch: 0, since_clear: 0 }, { active: false, pinned: false, version: 1 }],
+    [{ ...transition, action: "merge", clear_epoch: 0, since_clear: 1 }, { active: true, pinned: true }],
+    [{ ...transition, action: "auto", enabled: true, exists: false, forgotten: false }, { required: false, status: "suggested" }],
+    [{ ...transition, action: "chat", secret: true }, "skip"], [{ ...transition, secret: true }, "secret_detected"]],
+  "memory-visible": [[{ active: true, filter_pin: "", suggested: false, admin: false }, "public"],
+    [{ active: true, filter_pin: "", suggested: true, admin: true, suggestions: true, export: false }, "full"],
+    [{ active: true, filter_pin: "", suggested: true, admin: false }, "hide"], [{ active: false, inactive: false }, "hide"]],
+  "memory-settings": [[{ peers: true, admin: false }, "forbidden"], [{ peers: true, admin: true, auto: true }, "both"],
+    [{ peers: false, tokens: true, admin: true, auto: false }, "global"],
+    [{ peers: false, tokens: false, legacy_urls: false, global_auto: false }, "user"]],
+  "memory-sync": [[syncPlan, { scope: "user", outbound: true }],
+    [{ ...syncPlan, peer: true }, { scope: "user", outbound: false }],
+    [{ ...syncPlan, global_fields: true, personal_fields: true }, { scope: "all", outbound: false }]],
+  "memory-reply": [[{ scope: "global", supported: true, same_org: false }, "failed"],
+    [{ scope: "all", rows: true, same_user: true, supported: true, same_org: true }, "all"],
+    [{ scope: "user", rows: true, same_user: false, owner: false }, "failed"],
+    [{ scope: "global", supported: false }, "unsupported"]],
+  "memory-peer": [[{ name: "bots" }, "skip"], [{ name: "core", trusted: true, secure: true, scope: "global" }, "global"],
+    [{ name: "vibe", trusted: false, owner: false }, "unsupported"], [{ name: "vibe", trusted: false, owner: true, scope: "all" }, "user"]],
+  "memory-entry": [[entry, "yes"], [{ ...entry, confidence: 1.1 }, "no"], [{ ...entry, source_service: "x" }, "no"],
+    [{ ...entry, source_service: "pulse-desktop", scope: "global", status: "suggested", required: true, clear_epoch: 3 }, "yes"],
+    ...[{ scope: "other" }, { scope: false }, { required: "x" }, { required: true }, { status: true }, { status: "other" },
+      { clear_epoch: "0" }, { clear_epoch: -1 }, { clear_epoch: 1.2 }].map(fields => [{ ...entry, ...fields }, "no"])],
+  "memory-merge": [[{ ...newer, time: 1 }, "replace"], [newer, "keep"],
+    [{ ...newer, time: 9, versions: -1, old_active: false }, "keep"], [{ ...newer, time: -9, versions: 1, active: false }, "replace"],
+    [{ ...newer, time: 9, old_active: false }, "keep"], [{ ...newer, time: -9, versions: 1, old_active: false }, "replace"],
+    [{ ...newer, time: -9, active: false }, "replace"], [{ ...newer, time: 9, versions: -1, active: false }, "keep"],
+    [{ ...newer, versions: 1, time: -9 }, "replace"], [{ ...newer, pinned: true }, "replace"],
+    [{ ...newer, time: -1, current: 2, clear_epoch: 1, since_clear: 0 }, "replace"],
+    [{ ...newer, scope: "global", old_scope: "user", versions: 20 }, "keep"]],
   "memory-refused": [[{ same_source: true, active: true, version: 1 }, "yes"], [{ same_source: true, active: true, version: 2 }, "no"],
     [{ same_source: false, active: true, version: 1 }, "no"], [{ same_source: true, active: false, version: 1 }, "no"]],
   "memory-categories": [[["i prefer tea", "i prefer", "we use tabs", "hello"], ["preference", "", "convention", ""]]],
@@ -276,6 +338,20 @@ const rules = {
     [{ ...poll, status: "completed", remaining: -90000000, late: true }, { action: "read" }],
   ],
   "next-step": [[{ turns: 1, queued: 1 }, "turn"], [{ turns: 0, queued: 1 }, "queued"], [{ turns: 0, queued: 0 }, "done"]],
+  "memory-priorities": [[[note, { ...note, scope: "user", required: false, category: "preference", phrase: "I prefer dark mode." },
+    { ...note, required: false, phrase: "We use dark mode when presenting." }, { ...note, category: "goal" },
+    { ...note, phrase: "No leading phrase" }, { ...note, status: "suggested" }, { ...note, active: false }], [
+    { tier: "global", key: "", excludes: "user/dark mode" },
+    { tier: "user", key: "user/dark mode", excludes: "global/dark mode" },
+    { tier: "global", key: "global/dark mode", excludes: "" },
+    { tier: "global", key: "", excludes: "" }, { tier: "global", key: "", excludes: "" },
+    { tier: "", key: "", excludes: "" }, { tier: "", key: "", excludes: "" },
+  ]]],
+  "memory-budget": [
+    [[{ tokens: 100, company: costs, personal: costs }], { company: [0, 1, 2], personal: [0, 1, 2, 3, 4] }],
+    [[{ tokens: 70, company: costs, personal: { title: 10, costs: [] } }], { company: [0, 1, 2, 3, 4, 5], personal: [] }],
+    [[{ tokens: 70, company: { title: 10, costs: [[65]] }, personal: costs }], { company: [], personal: [0, 1, 2, 3, 4, 5] }],
+  ],
 }
 
 test("every rule in the shipped module gives its documented answer", () => {

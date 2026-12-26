@@ -210,6 +210,8 @@ test("an outage refuses requests without signing anyone out", async t => {
   advance(15001)
   c.core.down = true
   assert.equal(await c.state(), 503)
+  const context = await memory(c, "/clear", post({ confirm: "CLEAR" }), 503)
+  assert.deepEqual(context.error, { code: "unavailable", message: en.ssoUnavailable })
   const home = await c.send("/")
   assert.equal(home.status, 503)
   assert.ok((await home.text()).includes(en.ssoUnavailable))
@@ -242,6 +244,93 @@ test("Core users stay in their own tenant whatever user ID they send", async () 
   assert.equal((await (await c.send("/api/security")).json()).apiKey, undefined)
   await c.login(installer)
   assert.equal(await who(), "u1")
+})
+
+async function memory(c, suffix = "", options, status = 200) {
+  const response = await c.send("/api/context/system" + suffix, options)
+  const body = await response.json()
+  assert.equal(response.status, status, suffix)
+  assert.equal(body.api_version, "2026-12-22")
+  assert.equal(body.ok, status === 200)
+  if (status === 403) assert.equal(body.error.code, "forbidden")
+  return body
+}
+
+test("Core owners, Core admins and Bots admins can edit company context under their own subject", async () => {
+  const c = client()
+  for (const user of [
+    { ...viewer, sub: "core-owner", core_role: "owner" },
+    { ...viewer, sub: "core-admin", core_role: "admin" },
+    { ...viewer, sub: "app-admin", app_role: "admin" },
+    { ...viewer, sub: "by-permission", permissions: ["bots:admin"] },
+  ]) {
+    await c.login(user)
+    const entry = { content: "Standard for " + user.sub, org_id: "elsewhere", updated_by: "forged" }
+    const saved = await memory(c, "/learn", post({ scope: "global", required: true, entry }))
+    assert.equal(saved.can_edit_global, true)
+    assert.equal(saved.learned[0].updated_by, user.sub)
+    assert.equal(saved.learned[0].org_id, "default")
+    assert.equal(saved.learned[0].required, true)
+    assert.equal(saved.learned[0].status, "approved")
+  }
+  const { entries } = await memory(c, "?scope=global")
+  assert.deepEqual(entries.map(e => e.updated_by).sort(), ["app-admin", "by-permission", "core-admin", "core-owner"])
+})
+
+test("chat access allows only approved company reads, even with caller-supplied identity and role headers", async () => {
+  const c = client()
+  await c.login(installer)
+  await memory(c, "/settings", { method: "PUT", body: { global_auto_learn: true } })
+  await memory(c, "/learn", post({ entry: { content: "Owner only" } }))
+  const entry = { id: "standard", content: "Use UTC" }
+  const { learned } = await memory(c, "/learn", post({ scope: "global", entry }))
+  await memory(c, "/learn", post({ scope: "global", explicit: false, entry: { id: "draft", content: "Use meters" } }))
+
+  await c.login({ ...member, permissions: ["bots:chat"] })
+  const headers = { "X-Blasto-User-Id": "default", "X-Blasto-Admin": "true", "X-Blasto-Core-Role": "owner",
+    "X-Blasto-Context-Admin": "true" }
+  for (const suffix of ["?scope=all&include_suggested=true", "/export?scope=global&format=json"]) {
+    const result = await memory(c, suffix, { headers })
+    assert.equal(result.can_edit_global, false)
+    assert.deepEqual(result.entries.map(e => e.content), ["Use UTC"])
+    assert.equal("updated_by" in result.entries[0], false)
+  }
+  for (const [method, path, body] of [
+    ["POST", "/learn", { scope: "global", entry, admin: true, core_role: "owner" }],
+    ["PATCH", "/standard?scope=global", { content: "Replace" }],
+    ["PATCH", "/standard?scope=global", { active: true }],
+    ["DELETE", "/standard?scope=global"],
+    ["POST", "/standard/pin?scope=global", {}],
+    ["POST", "/clear", { scope: "global", confirm: "CLEAR" }],
+    ["POST", "/global/approve", { ids: ["draft"] }],
+    ["POST", "/import/commit", { scope: "global" }],
+    ["PUT", "/settings", { global_auto_learn: false }],
+    ["PUT", "/settings", { peers: { vibe_url: "https://vibe.test" } }],
+    ["PUT", "/settings", { core_url: "https://core.test" }],
+    ["PUT", "/settings", { pulse_url: "https://pulse.test" }],
+    ["PUT", "/settings", { peer_tokens: { core_token: "test-only" } }],
+    ["POST", "/sync", { org_id: "default", global_entries: learned }],
+    ["POST", "/sync", { org_id: "default", global_clear_epoch: 1, global_cleared_at: new Date().toISOString() }],
+  ]) await memory(c, path, { method, body, headers }, 403)
+  await c.login(installer)
+  const company = await memory(c, "?scope=global&include_suggested=true")
+  assert.equal(company.global_auto_learn, true)
+  assert.deepEqual(company.entries.map(e => e.status).sort(), ["approved", "suggested"])
+})
+
+test("browser context sync ignores user_ref and uses only the signed-in Core user's personal store", async () => {
+  const c = client()
+  await c.login(member)
+  await memory(c, "/learn", post({ entry: { content: "Private note" } }))
+  await c.login({ ...member, sub: "u2" })
+  const incoming = { id: "remote", content: "Remote note", category: "goal", source_service: "core", source_ref: "",
+    confidence: 1, pinned: false, active: true, version: 1, updated_at: new Date().toISOString() }
+  const result = await memory(c, "/sync", { headers: { "X-Blasto-User-Id": member.sub },
+    ...post({ source_service: "core", user_ref: member.sub, entries: [incoming] }) })
+  assert.deepEqual(result.entries.map(e => e.content), ["Remote note"])
+  assert.deepEqual((await memory(c)).entries.map(e => e.content), ["Remote note"])
+  await c.login(member)
+  assert.deepEqual((await memory(c)).entries.map(e => e.content), ["Private note"])
 })
 
 test("local credentials are off while Core manages accounts, and paired API keys keep working", async () => {
@@ -489,4 +578,21 @@ test("every successful sign-in ends the wait", async () => {
   c.jar.clear()
   const { query } = await c.silent()
   assert.deepEqual(markers(await c.callback({ code: "test-code", state: query.get("state") })), cleared)
+})
+
+test("peer sync resolves a Core owner and a member whose subject equals the local owner account", async () => {
+  const c = client()
+  c.db.put("owner", { username: member.sub })
+  await c.login(installer)
+  await memory(c, "/settings", { method: "PUT", body: { peer_tokens: { vibe_token: "sample-peer" } } })
+  const send = user_ref => memory(c, "/sync", { ...post({ user_ref, entries: [
+    { id: "one", content: user_ref, category: "goal", source_service: "vibe", source_ref: "",
+      confidence: 1, active: true, pinned: false, updated_at: new Date().toISOString(), version: 1 },
+  ] }), headers: { Authorization: "Bearer sample-peer" }, cookies: false })
+  await send(installer.sub)
+  await send(member.sub)
+  assert.deepEqual((await memory(c)).entries.map(e => e.content), [installer.sub])
+  await c.login(member)
+  assert.deepEqual((await memory(c)).entries.map(e => e.content), [member.sub])
+  assert.equal((await memory(c, "/sync", post({ revision: 0 }))).user_ref, member.sub)
 })

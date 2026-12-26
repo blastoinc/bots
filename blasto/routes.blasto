@@ -25,3 +25,26 @@ export function workspaceRoute(path: string): string {
     if (under(path, "/api/attachments")) return "attachments";
     return "other";
 }
+
+// Decode path segments before comparing them. A reserved word is never an entry ID.
+export function memoryRoute(raw: string): string {
+    const parts: string[] = JSON.parse(raw);
+    const method = parts[0] ?? "";
+    const id = parts[1] ?? "";
+    const action = parts[2] ?? "";
+    if (parts.length > 3 || (parts.length === 3 && action === "")) return "";
+    if (id === "") return method === "GET" && action === "" ? "list" : "";
+    if (id === "import" && method === "POST" && action === "commit") return "reserved";
+    if (id === "global" && method === "POST" && action === "approve") return "approve";
+    if (["learn", "settings", "sync", "clear", "export", "import", "global"].includes(id)) {
+        if (action !== "") return "";
+        if (id === "settings" && method === "PUT") return id;
+        if (id === "export" && method === "GET") return id;
+        if (["learn", "sync", "clear"].includes(id) && method === "POST") return id;
+        return "";
+    }
+    if (method === "POST" && action === "pin") return "pin";
+    if (action !== "") return "";
+    if (method === "PATCH") return "edit";
+    return method === "DELETE" ? "forget" : "";
+}

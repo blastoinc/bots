@@ -25,8 +25,11 @@ export function principal(db: SyncKvStorage) {
 
 export function identity(req: Request, db: SyncKvStorage): Context {
   // The gate authenticates the installation owner, or sets the header for other Blasto Core users.
-  const header = req.headers.get("X-Blasto-User-Id"), account = ownerAccount(db)
-  const workspace = req.headers.get("X-Blasto-Workspace-Id") ?? "default"
+  return workspaceIdentity(db, req.headers.get("X-Blasto-User-Id"), req.headers.get("X-Blasto-Workspace-Id") ?? "default")
+}
+
+export function workspaceIdentity(db: SyncKvStorage, header: string | null, workspace: string): Context {
+  const account = ownerAccount(db)
   const { valid, user, prefix } = rule<{ valid: boolean, user: string, prefix: string }>("identity", {
     account: typeof account === "string" ? account : "", has_user: header !== null, user: header ?? "", workspace,
   })

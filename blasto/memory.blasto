@@ -1,32 +1,152 @@
-// Saved context entries: what is valid, which peer copy wins and what a message teaches.
-import { Facts, flag, number, text } from "./facts.blasto";
-import { yesNo } from "./text.blasto";
+// Saved context entries, scoped changes and synchronization.
+import { Facts, bool, flag, number, quoted, record, text } from "./facts.blasto";
+import { wordy, yesNo } from "./text.blasto";
+
+export function memoryService(value: string): boolean {
+    return ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app",
+        "pulse", "command-center", "pulse-mobile", "pulse-app", "command-center-mobile", "command-center-app",
+        "core-desktop", "vibe-desktop", "bots-desktop", "pulse-desktop", "command-center-desktop"].includes(value);
+}
+
+export function validCounter(value: float): boolean {
+    return value >= 0.0 && value <= 9007199254740991.0 && Math.floor(value) === value;
+}
 
 export function entryOk(raw: string): string {
     const input: Facts = JSON.parse(raw);
     const category = ["background", "interest", "preference", "convention", "project_learning", "goal"]
         .includes(text(input, "category"));
-    const service = ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app"]
-        .includes(text(input, "source_service"));
     const confidence = number(input, "confidence");
-    return yesNo(category && service && confidence >= 0.0 && confidence <= 1.0
-        && number(input, "version") > 0.0 && flag(input, "utc_time"));
+    const version = number(input, "version");
+    const scope = input.texts.has("scope") ? text(input, "scope") : "user";
+    const status = input.texts.has("status") ? text(input, "status") : "approved";
+    for (const name of ["scope", "status"]) {
+        if (input.flags.has(name) || input.numbers.has(name) || input.lists.has(name)) return "no";
+    }
+    if (input.flags.has("clear_epoch") || input.texts.has("clear_epoch") || input.lists.has("clear_epoch")) return "no";
+    if (input.texts.has("required") || input.numbers.has("required") || input.lists.has("required")) return "no";
+    return yesNo(category && memoryService(text(input, "source_service")) && confidence >= 0.0 && confidence <= 1.0
+        && validCounter(version) && version > 0.0 && flag(input, "utc_time")
+        && (scope === "global" || scope === "user") && (status === "approved" || status === "suggested")
+        && (scope === "global" || (status === "approved" && !(input.flags.has("required") && flag(input, "required"))))
+        && (!input.numbers.has("clear_epoch") || validCounter(number(input, "clear_epoch"))));
 }
 
-// time and versions are the incoming copy minus the saved one. A stale live copy cannot supersede an
-// explicit forget, even with clock skew.
+export function globalContextAdmin(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(flag(input, "local_owner") || ["owner", "admin"].includes(text(input, "core_role")) || flag(input, "admin"));
+}
+
+// The text scanner sends only the length and Luhn sum.
+export function memoryCard(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const size = number(input, "size");
+    return yesNo(size >= 13.0 && size <= 19.0 && number(input, "sum") % 10.0 === 0.0);
+}
+
+// Decide access before looking up any ID. Only a verified peer may delegate a personal snapshot.
+export function memoryAccess(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const action = text(input, "action");
+    const scope = text(input, "scope");
+    const read = action === "list" || action === "export";
+    if (read) {
+        if (!["user", "global", "all"].includes(scope)) return "invalid_request";
+        if (text(input, "service") !== "" && !memoryService(text(input, "service"))) return "invalid_request";
+        if (!["", "true", "false"].includes(text(input, "filter_pin"))) return "invalid_request";
+        if (action === "export" && !["json", "markdown"].includes(text(input, "format"))) return "invalid_request";
+        return "allow";
+    }
+    const peer = flag(input, "peer");
+    if (peer && action !== "sync") return "forbidden";
+    const global = scope === "global" || scope === "all" || action === "approve" || flag(input, "global_write");
+    if (global && !flag(input, "admin") && !peer) return "forbidden";
+    if (scope !== "user" && scope !== "global" && !(action === "sync" && scope === "all")) return "invalid_request";
+    if (action === "reserved") return "not_found";
+    if (action === "learn" && text(input, "service") !== "" && !memoryService(text(input, "service"))) return "invalid_request";
+    if (action === "sync") {
+        const org = text(input, "org");
+        if ((peer && global && org !== "default") || (org !== "" && org !== "default")) return "forbidden";
+        if (peer && flag(input, "personal") && text(input, "user_ref") === "") return "user_required";
+        if (peer && text(input, "user_ref") !== "" && (text(input, "user_ref").length > 128
+            || !wordy(text(input, "user_ref"), ".@+-"))) return "invalid_request";
+        if (text(input, "service") !== "" && !memoryService(text(input, "service"))) return "invalid_request";
+    }
+    if (action === "clear" && text(input, "confirm") !== "CLEAR") return "confirmation_required";
+    return "allow";
+}
+
+// Peer addresses and credentials belong to the organization. Keep names and values
+// separate so credentials never enter the rule engine.
+export function memorySettings(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const shared = flag(input, "peers") || flag(input, "tokens") || flag(input, "legacy_urls") || flag(input, "global_auto");
+    if (!shared) return "user";
+    if (!flag(input, "admin")) return "forbidden";
+    return flag(input, "auto") ? "both" : "global";
+}
+
+// Select the newest watermark independently of the entry versions. A concurrent clear can share an epoch.
+export function memoryClock(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const current = number(input, "current");
+    const incoming = number(input, "incoming");
+    if (!validCounter(incoming) || (incoming > 0.0) !== flag(input, "utc_time")) return "invalid_request";
+    return incoming > current || (incoming > 0.0 && incoming === current && number(input, "time") > 0.0) ? "advance" : "keep";
+}
+
+export function liveAt(input: Facts): boolean {
+    return flag(input, "active") && !(input.numbers.has("current") && number(input, "clear_epoch") < number(input, "current")
+        && number(input, "since_clear") <= 0.0);
+}
+
+// Versions decide before clocks. Only a strictly newer live copy can replace a tombstone.
 export function entryMerge(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    const old_active = flag(input, "old_active");
-    const active = flag(input, "active");
+    const scope = input.texts.has("scope") ? text(input, "scope") : "user";
+    const oldScope = input.texts.has("old_scope") ? text(input, "old_scope") : "user";
+    if (scope !== oldScope) return "keep";
+    const active = liveAt(input);
+    const old = flag(input, "old_active");
     const versions = number(input, "versions");
-    if (!old_active && active && versions < 0.0) return "keep";
-    if (old_active && !active && versions > 0.0) return "replace";
-    let order = number(input, "time");
-    if (order === 0.0) order = versions;
-    if (order === 0.0) order = (old_active ? 1.0 : 0.0) - (active ? 1.0 : 0.0);
-    if (order === 0.0) order = (flag(input, "pinned") ? 1.0 : 0.0) - (flag(input, "old_pinned") ? 1.0 : 0.0);
-    return order > 0.0 ? "replace" : "keep";
+    if (versions !== 0.0) return versions > 0.0 ? "replace" : "keep";
+    if (active !== old) return active ? "keep" : "replace";
+    const time = number(input, "time");
+    return time > 0.0 || (time === 0.0 && active && flag(input, "pinned") && !flag(input, "old_pinned")) ? "replace" : "keep";
+}
+
+// The same state transition applies to local changes, learned statements and incoming copies.
+export function memoryChange(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const action = text(input, "action");
+    const global = flag(input, "global");
+    const automatic = action === "auto" || action === "chat";
+    if (global && flag(input, "secret")) return action === "chat" ? "skip" : "secret_detected";
+    if (automatic) {
+        if (!flag(input, "enabled") || flag(input, "forgotten") || (global && flag(input, "exists"))) return "skip";
+        if (global && action === "chat" && text(input, "category") !== "convention"
+            && !text(input, "start").startsWith("our goal is ")) return "skip";
+    }
+    if (action === "approve" && (!flag(input, "suggested") || !flag(input, "active"))) return "skip";
+    const clearing = action === "clear" || action === "sweep";
+    if (clearing && (!flag(input, "active") || (action === "sweep" && liveAt(input)))) return "skip";
+    const active = action !== "forget" && !clearing && (action === "merge" ? liveAt(input) : flag(input, "active"));
+    const suggested = global && (automatic || (action !== "approve" && action !== "learn" && flag(input, "suggested")));
+    const version = number(input, "version") + (action === "merge" ? 0.0 : 1.0);
+    if (!validCounter(version)) return "invalid_request";
+    const epoch = action === "merge" && active === flag(input, "active") ? number(input, "clear_epoch") : number(input, "current");
+    return record(["active", bool(active), "clear_epoch", JSON.stringify(epoch), "pinned", bool(active && flag(input, "pinned")),
+        "required", bool(global && !automatic && flag(input, "required")),
+        "status", quoted(suggested ? "suggested" : "approved"), "version", JSON.stringify(version)]);
+}
+
+export function memoryVisible(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "active") && !flag(input, "inactive")) return "hide";
+    const pin = text(input, "filter_pin");
+    if (pin !== "" && (pin === "true") !== flag(input, "pinned")) return "hide";
+    if (flag(input, "suggested") && !(flag(input, "admin") && flag(input, "suggestions") && !flag(input, "export"))) return "hide";
+    return flag(input, "admin") ? "full" : "public";
 }
 
 // A refused message must not return as a saved note. Keep notes that existed before it or that the user changed.
@@ -52,4 +172,155 @@ export function categoryOf(content: string): string {
 export function learnCategories(raw: string): string {
     const lines: string[] = JSON.parse(raw);
     return JSON.stringify(lines.map(line => categoryOf(line)));
+}
+
+// An explicit save can restore a note. New company entries default to manual saves,
+// while personal clients retain the original automatic learning default.
+export function memoryLearn(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (flag(input, "suggested")) return "auto";
+    const manual = input.flags.has("explicit") ? flag(input, "explicit") : flag(input, "global");
+    return manual ? "learn" : "auto";
+}
+
+export function memoryClear(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const epoch = number(input, "current") + 1.0;
+    if (!validCounter(epoch)) return "invalid_request";
+    return record(["clear_epoch", JSON.stringify(epoch), "auto_learn", bool(flag(input, "enabled") && !flag(input, "disable"))]);
+}
+
+// A snapshot can carry one tier or both. A peer request is always inbound, even with no entries.
+export function memorySync(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const peer = flag(input, "peer");
+    const global = flag(input, "global_fields");
+    const personal = flag(input, "personal_fields");
+    const outbound = !peer && !personal && !global && !flag(input, "snapshot");
+    let scope = text(input, "scope");
+    if (scope === "") {
+        if (global) scope = personal ? "all" : "global";
+        else scope = "user";
+    }
+    if ((global && scope === "user") || (personal && scope === "global")) scope = "invalid";
+    return record(["scope", quoted(scope), "outbound", bool(outbound)]);
+}
+
+// A legacy unauthenticated peer can only exchange the original owner snapshot.
+// The Bots URL identifies this service and is never a replication destination.
+export function memoryPeer(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (text(input, "name") === "bots") return "skip";
+    if (flag(input, "trusted")) return flag(input, "secure") ? text(input, "scope") : "failed";
+    if (!flag(input, "owner") || text(input, "scope") === "global") return "unsupported";
+    return "user";
+}
+
+// A legacy response without a user reference is only safe for an owner. Never merge
+// another user's snapshot or a company snapshot without a matching organization.
+export function memoryReply(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const scope = text(input, "scope");
+    if (scope !== "global" && (!flag(input, "rows") || !(flag(input, "same_user")
+        || (flag(input, "owner") && !flag(input, "has_user"))))) return "failed";
+    if (scope === "user") return "user";
+    if (!flag(input, "supported")) return scope === "global" ? "unsupported" : "user";
+    return flag(input, "same_org") ? scope : "failed";
+}
+
+// The bridge normalizes Unicode words and whitespace. Keep the first object phrase only:
+// "Always use UTC for logs" and "I prefer UTC" have the same key, "utc".
+export function topicKey(phrase: string): string {
+    let line = phrase.toLowerCase().trim();
+    for (const mark of [".", ",", ":", ";", "!", "?"]) {
+        line = line.slice(0, i64(line.indexOf(mark) ?? line.length));
+    }
+    for (const start of ["always use ", "never use ", "we use ", "i prefer to use ", "i prefer using ",
+        "i prefer ", "use ", "my preference is ", "our convention is "]) {
+        if (!line.startsWith(start)) continue;
+        const words: string[] = [];
+        for (const word of line.stripPrefix(start).split(" ")) {
+            if (["for", "in", "on", "when", "with", "over", "instead", "and", "or", "to", "as"].includes(word)) break;
+            if (word !== "") words.push(word);
+        }
+        return words.join(" ");
+    }
+    return "";
+}
+
+export interface PromptNote {
+    active: boolean;
+    status: string;
+    scope: string;
+    required: boolean;
+    category: string;
+    phrase: string;
+}
+
+// A key only matches an exclusion in the other tier. A note without a topic never conflicts.
+export interface NotePriority {
+    tier: string;
+    key: string;
+    excludes: string;
+}
+
+export function notePriority(note: PromptNote): NotePriority {
+    if (!note.active || note.status !== "approved") return { tier: "", key: "", excludes: "" };
+    if (note.category === "preference" || note.category === "convention") {
+        const key = topicKey(note.phrase);
+        if (key !== "") {
+            if (note.scope === "user") return { tier: "user", key: "user/" + key, excludes: "global/" + key };
+            if (note.required) return { tier: "global", key: "", excludes: "user/" + key };
+            if (note.category === "convention") return { tier: "global", key: "global/" + key, excludes: "" };
+        }
+    }
+    return { tier: note.scope, key: "", excludes: "" };
+}
+
+export function memoryPriorities(raw: string): string {
+    const notes: PromptNote[] = JSON.parse(raw);
+    return JSON.stringify(notes.map(notePriority));
+}
+
+export interface MemoryTier {
+    title: u32;
+    costs: u32[][];
+}
+
+export interface MemoryBudget {
+    tokens: u32;
+    company: MemoryTier;
+    personal: MemoryTier;
+}
+
+export interface MemoryFit {
+    used: u32;
+    indexes: string;
+}
+
+// Titles cost nothing for empty tiers. Ranked batches keep long lists within the runtime's array limit.
+export function fitTier(tier: MemoryTier, budget: u32): MemoryFit {
+    let used: u32 = 0;
+    let indexes = "";
+    let index: u32 = 0;
+    for (const batch of tier.costs) {
+        for (const cost of batch) {
+            const price = cost + (used === 0 ? tier.title : 0);
+            if (used + price <= budget) {
+                indexes = indexes + (used === 0 ? "" : ",") + index.toString();
+                used = used + price;
+            }
+            index = index + 1;
+        }
+    }
+    return { used: used, indexes: "[" + indexes + "]" };
+}
+
+export function memoryBudget(raw: string): string {
+    const input: MemoryBudget[] = JSON.parse(raw);
+    const plan = input[0];
+    const reserved = fitTier(plan.company, plan.tokens * 2 / 5);
+    const personal = fitTier(plan.personal, plan.tokens - reserved.used);
+    const company = fitTier(plan.company, plan.tokens - personal.used);
+    return "{\"company\":" + company.indexes + ",\"personal\":" + personal.indexes + "}";
 }

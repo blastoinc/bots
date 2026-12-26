@@ -153,6 +153,13 @@ export const publicUser = ({ sub, username, email, role, permissions }: CoreUser
 
 const revoked = (db: SyncKvStorage, sid: string) => db.get(revokedPrefix + sid) !== undefined
 
+// Only introspected Core identities may associate a peer user_ref with the installation owner.
+function rememberOwner(db: SyncKvStorage, user: CoreUser) {
+  const action = recall("memory-owner", { core_role: user.core_role ?? "", same_sub: db.get("core_owner_sub") === user.sub })
+  if (action === "set") db.put("core_owner_sub", user.sub)
+  if (action === "remove") db.delete("core_owner_sub")
+}
+
 /** Saves a local session, unless Core ended its session while Bots was waiting. */
 async function save(db: SyncKvStorage, token: string, core_sid: string, user: CoreUser, until: number) {
   const key = sessionPrefix + await digest(token)
@@ -162,6 +169,7 @@ async function save(db: SyncKvStorage, token: string, core_sid: string, user: Co
     for (const [old, value] of Array.from(db.list<{ until: number }>({ prefix }))) if (value.until <= now) db.delete(old)
   const session: Session = { core_sid, ...user, until, checked_at: now }
   db.put(key, session)
+  rememberOwner(db, user)
   return session
 }
 function endSessions(db: SyncKvStorage, sid: string) {
@@ -299,6 +307,7 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
   if (!found || found.user.sub !== session.sub || !allowed(found.user) || revoked(db, session.core_sid)) return end()
   const next: Session = { ...session, ...found.user, checked_at: Date.now() }
   db.put(key, next)
+  rememberOwner(db, next)
   return next
 }
 

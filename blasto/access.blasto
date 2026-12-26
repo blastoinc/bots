@@ -113,5 +113,32 @@ export function ssoPermit(raw: string): string {
     const input: Facts = JSON.parse(raw);
     return yesNo(flag(input, "write") || text(input, "method") === "GET" || text(input, "method") === "HEAD" || text(input, "path") === "/api/help/ask"
         || text(input, "path") === "/api/profile/theme"
+        || (text(input, "path").startsWith("/api/context/system/") && flag(input, "context_admin"))
         || (flag(input, "personal_key") && (text(input, "method") === "PUT" || text(input, "method") === "DELETE")));
+}
+
+// Only this exact endpoint can be authenticated with an organization peer credential.
+export function memoryGate(raw: string): string {
+    const parts: string[] = JSON.parse(raw);
+    const path = parts[1] ?? "";
+    if (parts[0] === "POST" && path === "/api/context/system/sync") return "sync";
+    if (path === "/api/context/system" || path.startsWith("/api/context/system/")) return "context";
+    return "";
+}
+
+// Record the verified owner for peer delivery, including a later change of role.
+export function memoryOwner(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (text(input, "core_role") === "owner") return "set";
+    return flag(input, "same_sub") ? "remove" : "keep";
+}
+
+// Use the same account collision convention as the Core sign-in gate.
+export function memoryUser(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const sub = text(input, "sub");
+    if (flag(input, "outbound")) return flag(input, "local_owner") ? "owner" : sub;
+    if (!flag(input, "sso")) return sub === "owner" ? text(input, "account") : sub;
+    if (sub === text(input, "owner_sub")) return text(input, "account");
+    return sub === text(input, "account") ? "core+" + sub : sub;
 }

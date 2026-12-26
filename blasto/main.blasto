@@ -2,7 +2,7 @@ import { requestRoute, workspaceRoute } from "./routes.blasto";
 import { fleetStatus } from "./health.blasto";
 import { replyBudget, usageLevel, windowFor } from "./context.blasto";
 import { catalogJson, defaultGroup, describeModel, migrateModel, nameCheck } from "./models.blasto";
-import { handoffRule, turnDefaults, turnRoute } from "./turns.blasto";
+import { coreRoute, handoffRule, promptHistory, turnDefaults, turnResolve, turnRoute } from "./turns.blasto";
 import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit, trustRoute, trustSurface } from "./trust.blasto";
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 import { acceptedLanguage, languageOf } from "./language.blasto";
@@ -19,10 +19,11 @@ import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } 
 import { subscriptionError } from "./push.blasto";
 import { worksheetAnswer, worksheetQuestion, worksheetStatus } from "./worksheets.blasto";
 import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attachments.blasto";
-import { entryMerge, entryOk, learnCategories } from "./memory.blasto";
+import { entryMerge, entryOk, entryRefused, learnCategories } from "./memory.blasto";
 import { controllerFor, remoteRoute, viewportOk } from "./remote.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
+import { backoff, jobCheck, lateNote, turnRotate, workBusy } from "./polling.blasto";
 import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
 
 function dispatch(op: string, input: string): string {
@@ -50,6 +51,9 @@ function dispatch(op: string, input: string): string {
     if (op === "model-group") return defaultGroup(input);
     if (op === "turn-defaults") return turnDefaults(input);
     if (op === "turn-route") return turnRoute(input);
+    if (op === "turn-resolve") return turnResolve(input);
+    if (op === "core-route") return coreRoute(input);
+    if (op === "prompt-history") return promptHistory(input);
     if (op === "handoff") return handoffRule(input);
     if (op === "trust-risk") return riskOp(input);
     if (op === "trust-surface") return trustSurface(input);
@@ -121,6 +125,7 @@ function dispatch(op: string, input: string): string {
     if (op === "attachment-disposition") return attachmentDisposition(input);
     if (op === "memory-entry") return entryOk(input);
     if (op === "memory-merge") return entryMerge(input);
+    if (op === "memory-refused") return entryRefused(input);
     if (op === "memory-categories") return learnCategories(input);
     if (op === "remote-route") return remoteRoute(input);
     if (op === "remote-controller") return controllerFor(input);
@@ -139,6 +144,9 @@ function dispatch(op: string, input: string): string {
     if (op === "queue-action") return queueAction(input);
     if (op === "stopped-reply") return stoppedReply(input);
     if (op === "next-step") return nextStep(input);
+    if (op === "job-check") return jobCheck(input);
+    if (op === "work-busy") return workBusy(input);
+    if (op === "turn-rotate") return turnRotate(input);
     return "!unknown";
 }
 
@@ -187,14 +195,23 @@ test(dispatch("send-mode", "[\"\",\"\"]") === "queue");
 test(dispatch("send-mode", "[\"\",\"steer\"]") === "steer");
 test(dispatch("send-mode", "[\"queue\",\"steer\"]") === "queue");
 test(dispatch("send-mode", "[\"later\",\"steer\"]") === "");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "busy");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"steer\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "steer");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":19},\"lists\":{}}") === "queue");
-test(dispatch("send-action", "{\"flags\":{\"busy\":true},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "full");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "busy");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"steer\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "steer");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":19},\"lists\":{}}") === "queue");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":false},\"texts\":{\"mode\":\"queue\"},\"numbers\":{\"queued\":20},\"lists\":{}}") === "full");
+test(dispatch("send-action", "{\"flags\":{\"busy\":true,\"late\":true},\"texts\":{\"mode\":\"\"},\"numbers\":{\"queued\":0},\"lists\":{}}") === "steer");
 test(dispatch("schedule-send", "{\"flags\":{},\"texts\":{\"action\":\"send\"},\"numbers\":{},\"lists\":{}}") === "create");
 test(dispatch("schedule-send", "{\"flags\":{},\"texts\":{\"action\":\"queue\"},\"numbers\":{},\"lists\":{}}") === "turn");
 test(dispatch("next-step", "{\"flags\":{},\"texts\":{},\"numbers\":{\"turns\":1,\"queued\":2},\"lists\":{}}") === "turn");
 test(dispatch("next-step", "{\"flags\":{},\"texts\":{},\"numbers\":{\"turns\":0,\"queued\":2},\"lists\":{}}") === "queued");
+test(backoff(0.0) === 2000.0);
+test(backoff(1.0) === 2000.0);
+test(backoff(3.0) === 8000.0);
+test(backoff(5.0) === 30000.0);
+test(backoff(9000.0) === 30000.0);
+test(lateNote("running") === "replyRunning");
+test(lateNote("queued") === "replyQueued");
+test(lateNote("") === "replySlow");
 
 test(replyBudget(1) === 0);
 test(replyBudget(8191) === 4095);
@@ -258,6 +275,10 @@ test(dispatch("loopback", "[\"localhost.evil.test\"]") === "no");
 test(dispatch("schedule-interval", "[60]") === "{\"key\":\"scheduleMinute\",\"count\":1}");
 test(dispatch("worksheet-status", "[\"\",\"draft\"]") === "in_progress");
 test(dispatch("memory-categories", "[\"i prefer tea\",\"hello\"]") === "[\"preference\",\"\"]");
+// "I prefer tea. I prefer tea." is one note at version 1. Version 2 means the note existed before the message.
+test(dispatch("memory-categories", "[\"i prefer tea.\",\"i prefer tea.\"]") === "[\"preference\",\"preference\"]");
+test(dispatch("memory-refused", "{\"flags\":{\"same_source\":true,\"active\":true},\"numbers\":{\"version\":1},\"texts\":{},\"lists\":{}}") === "yes");
+test(dispatch("memory-refused", "{\"flags\":{\"same_source\":true,\"active\":true},\"numbers\":{\"version\":2},\"texts\":{},\"lists\":{}}") === "no");
 test(dispatch("remote-route", "[\"DELETE\",\"/remote-sessions\"]") === "no");
 test(dispatch("remote-route", "[\"GET\",\"/secrets/match\"]") === "yes");
 test(dispatch("remote-controller", "[\"takeover\"]") === "human");

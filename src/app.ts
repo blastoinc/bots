@@ -1,4 +1,4 @@
-import { BlastoRuntimeError, blastoFailure, decide, invoke, recall } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, decide, invoke, recall, rule } from "./blasto-runtime.ts"
 import { actionContext, discover, invokeConnector, previewJob, redactJob, safetyFailure, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import {
@@ -18,15 +18,15 @@ import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
-  chatTurn, handoff, parseDirectives, pinnedFirst, recipients, withDefaults,
+  chatTurn, handoff, parseDirectives, pinnedFirst, promptHistory, recipients, withDefaults,
 } from "./team.ts"
 import { HISTORY_LIMIT, type ContextUsage } from "./context-budget.ts"
 import {
   ATTACHMENT_POLICY, attachmentRecord, attachmentResponse, blank, conversationFiles, inspection, ownsAttachment,
   readUpload, resolveAttachments, saveAttachment, withImages,
 } from "./attachments.ts"
-import { defaults, type Settings, type Result, callCore, answer, acknowledgeWalkthrough } from "./core-connection.ts"
-import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, learn, object } from "./system-context.ts"
+import { defaults, type Settings, type Result, type CoreRoute, callCore, coreRoute, answer, acknowledgeWalkthrough } from "./core-connection.ts"
+import { api_version, capabilities as planningCapabilities, context, contextRoute, extractAutoLearnedEntries, forgetRefused, learn, object } from "./system-context.ts"
 import { decision, parseAnswer, worksheetRoute, type HumanQuestion } from "./worksheets.ts"
 import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
@@ -107,7 +107,17 @@ interface Turn {
   bot: string
   hop: number
   job?: string
+  /** The provider and model running the job. */
+  route?: CoreRoute
   deadline?: number
+  // The Core connection that accepted the job. No other one can report on it.
+  core?: string
+  // The next check, the failed checks in a row and the last status Core reported.
+  due?: number
+  failures?: number
+  seen?: string
+  // Set when the deadline passed and the chat said so. The job is still checked.
+  late?: boolean
   dispatching?: boolean
   pending?: PendingJob
   redact?: boolean
@@ -125,6 +135,15 @@ interface ScheduleRequest {
   language: Language
 }
 
+interface JobCheck {
+  action: "read" | "wait" | "gone" | "fail" | "expire"
+  late: boolean
+  note: "" | "replyRunning" | "replyQueued" | "replySlow"
+  seen: string
+  failures: number
+  delay: number
+}
+
 interface Work extends TurnOptions {
   guard?: ActionContext
   context?: Context
@@ -134,7 +153,7 @@ interface Work extends TurnOptions {
   // Changes when the user steers, so an alarm that is still waiting on Core cannot act for a stopped turn.
   revision?: string
   // Core jobs of stopped turns. The next alarm stops them.
-  stop?: string[]
+  stop?: (string | { job: string, core?: string })[]
   // This turn creates a schedule instead of asking the bot.
   schedule?: ScheduleRequest
 }
@@ -158,6 +177,7 @@ const workKey = (thread: string, parent?: string) => "work/" + thread + (parent 
 // Zero-padded keys keep the list in the order the messages were queued.
 const queuePrefix = (thread: string, parent?: string) => "queue/" + messagePrefix(thread, parent)
 const sendModeText = (value: unknown) => value == null ? "" : typeof value === "string" ? value.slice(0, 16) : "invalid"
+const connectionOf = (s: Settings) => s.core_url + "\n" + s.core_project
 const withBubble = (icon: Icon) => ({ ...icon, bubble: bubbleColors(icon.color) })
 function check(ok: unknown, message = en.invalid): asserts ok {
   if (!ok) throw Error(message)
@@ -366,9 +386,19 @@ class Workspace {
     this.db = workspaceStorage(shared, context.prefix)
   }
 
-  private busy() {
-    return Array.from(this.db.list<Work | SchedulePoll>({ prefix: "work/" }))
-      .some(([, work]) => !("scheduleId" in work) && (work.context?.prefix ?? "") === this.context.prefix)
+  private works(prefix = "work/") {
+    return Array.from(this.db.list<Work | SchedulePoll>({ prefix })).filter((row): row is [string, Work] =>
+      !("scheduleId" in row[1]) && (row[1].context?.prefix ?? "") === this.context.prefix)
+  }
+
+  // A reply past its deadline does not hold up settings, edits or removals.
+  private busy(works = this.works()) {
+    return works.some(([, work]) => decide("work-busy", { late: !!work.turns[0]?.late }) === "yes")
+  }
+
+  private threadWorks(id: string) {
+    const main = this.db.get<Work>(workKey(id))
+    return [...(main ? [[workKey(id), main] as [string, Work]] : []), ...this.works(workKey(id) + "/")]
   }
 
   private get coreUrl() { return this.env.CORE_URL || this.env.FOREMAN_URL }
@@ -432,6 +462,28 @@ class Workspace {
     ).reverse()
   }
 
+  /** What a bot may read. The chat itself still shows every message. */
+  history(thread: string, parent?: string, limit = HISTORY_LIMIT, answering = false) {
+    // Refusal membership is decided on the whole conversation, so a notice older than the limit still hides its turn.
+    return promptHistory(this.messages(thread, undefined, parent), answering).slice(-limit)
+  }
+
+  // Vibe entries copy chat messages, so leave out the copies of a refused turn too.
+  private linkedContext(vibe: VibeBridgeClient, thread: string) {
+    const link = vibe.linked(thread)
+    if (!link) return
+    const hidden = new Set<unknown>()
+    for (const id of new Set([thread, ...link.entries.map(e => e.thread_id)])) {
+      if (typeof id !== "string") continue
+      for (const parent of [undefined, ...Object.keys(this.replyCounts(id))]) {
+        const messages = this.messages(id, undefined, parent)
+        const kept = new Set(promptHistory(messages))
+        for (const m of messages) if (!kept.has(m)) hidden.add(m.id)
+      }
+    }
+    return { ...link, entries: link.entries.filter(e => !hidden.has(e.event_id)) }
+  }
+
   replyCounts(thread: string) {
     return this.db.get<Record<string, number>>("replies/" + thread) ?? {}
   }
@@ -485,6 +537,7 @@ class Workspace {
   }
 
   wipeConversation(id: string) {
+    for (const [key] of this.threadWorks(id)) this.db.delete(key)
     this.db.delete("vibe/link/" + id)
     for (const prefix of ["msg/", "reply/", "queue/msg/", "queue/reply/"])
       for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
@@ -578,7 +631,7 @@ class Workspace {
     }
   }
 
-  private start(thread: string, item: Outgoing, stop: string[] = []) {
+  private start(thread: string, item: Outgoing, stop: (string | { job: string, core?: string })[] = []) {
     const { id, created_at, text, targets, attachments, ...options } = item
     const work: Work = {
       context: this.context,
@@ -593,21 +646,44 @@ class Workspace {
     return work
   }
 
-  // Keeps what the bot already wrote and hands its Core job over to be stopped.
+  // Keeps what each bot already wrote and hands their Core jobs over to be stopped.
   private interrupt(team: Team, thread: string, parent?: string) {
     const work = this.db.get<Work>(workKey(thread, parent))
-    if (!work) return { stop: [] }
-    const [turn] = work.turns
-    const bot = team.bots.find(b => b.id === turn.bot)
-    const text = turn.received?.trim() ?? ""
-    const partial = decide("stopped-reply", { received: !!text }) === "partial"
-      ? this.add(thread, text, "bot", bot?.name ?? turn.bot, turn.hop, undefined, {
+    if (!work) return { partial: [], stop: [] }
+    const partial = work.turns.flatMap(turn => {
+      const bot = team.bots.find(b => b.id === turn.bot)
+      const text = turn.received?.trim() ?? ""
+      if (decide("stopped-reply", { received: !!text }) !== "partial") return []
+      return [this.add(thread, text, "bot", bot?.name ?? turn.bot, turn.hop, undefined, {
         parent_id: parent, bot_id: turn.bot, interrupted: true,
         meta: bot && botModel(withDefaults(bot, this.settings(team.settings)), work.model),
         voice: work.voice ? describe(work.voice) : undefined,
-      })
-      : void this.add(thread, en.replyStopped, "system", "System", turn.hop, undefined, { parent_id: parent })
-    return { partial, stop: [...work.stop ?? [], ...(turn.job ? [turn.job] : [])] }
+      })]
+    })
+    if (!partial.length) this.add(thread, en.replyStopped, "system", "System", work.turns[0].hop, undefined, { parent_id: parent })
+    const current = connectionOf(this.settings(team.settings))
+    const stops = [
+      ...(work.stop ?? []).map(entry => typeof entry === "string" ? { job: entry, core: current } : entry),
+      ...work.turns.flatMap(turn => turn.job ? [{ job: turn.job, core: turn.core ?? current }] : []),
+    ].filter(entry => entry.core === current)
+    return { partial, stop: stops }
+  }
+
+  // A failed check is a value here, so the polling rule can tell a slow Core from a refusal.
+  private async readJob(s: Settings, turn: Turn, job: string): Promise<{ result: Result, failure?: unknown, moved?: boolean }> {
+    const current = connectionOf(s)
+    if (turn.core === undefined) turn.core = current
+    else if (turn.core !== current) return { result: {}, moved: true }
+    check(s.core_url, en.offline)
+    try {
+      const raw = await callCore({ ...s, core_route: turn.route }, "/api/jobs/" + encodeURIComponent(job))
+      turn.route = coreRoute(turn.route, raw)
+      const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob({ ...s, core_route: turn.route }, raw) : raw
+      if (result.status === "running") await this.receive(s, turn, raw)
+      return { result }
+    } catch (failure) {
+      return { result: {}, failure }
+    }
   }
 
   // Core streams reply text as message events and returns the most recent ones on every read.
@@ -622,8 +698,10 @@ class Workspace {
     let text = fresh.map(m => m.text).join("\n\n")
     if (turn.redact) {
       try {
-        text = (await redactJob(s, { text })).text
-      } catch {
+        text = (await redactJob({ ...s, core_route: turn.route }, { text })).text
+      } catch (e) {
+        // A refusal ends the turn, so the turn handler marks it and forgets its notes.
+        if (trustFailure(e)?.code === "safety_blocked") throw e
         // Never keep text that could not be checked. The next read tries again.
         return
       }
@@ -892,12 +970,14 @@ class Workspace {
 
   // Every chat path builds its job here, so prompts, previews and reported usage always agree.
   private async turn(bot: Bot, bots: Bot[], thread: string, history: Message[], options: TurnOptions) {
-    const { parent } = options
+    // A reply can discuss a message that was refused in the main chat.
+    const parent = options.parent && promptHistory(this.messages(thread)).find(m => m.id === options.parent!.id)
     const settings = this.connection()
     const vibe = new VibeBridgeClient(this.db, settings)
-    return chatTurn(withDefaults(await this.hydrate(bot), settings), bots, history, options, vibe.linked(thread), {
+    return chatTurn(withDefaults(await this.hydrate(bot), settings), bots, history, { ...options, parent }, this.linkedContext(vibe, thread), {
       workspace_id: this.context.workspace,
       entries: context(this.db).entries,
+      catalog: this.catalog.peek(settings),
       attachments: conversationFiles(this.shared, parent ? [parent, ...history] : history),
     })
   }
@@ -989,7 +1069,8 @@ class Workspace {
       migrateBots(data.bots, this.catalog.peek(this.settings(team.settings))?.model_aliases)
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
-      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/"])
+      for (const [key] of this.works()) this.db.delete(key)
+      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/", "queue/msg/", "queue/reply/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
       for (const [key, msg] of data.messages) this.db.put(key, msg)
       for (const [key, icon] of data.icons ?? []) this.db.put(key, icon)
@@ -1387,7 +1468,7 @@ class Workspace {
           const targets = bot ? [bot] : bots.filter(b => room!.members.includes(b.id))
           check(targets.length, en.addMembers)
           const model = modelName(searchParams.get("model") ?? undefined, aliases)
-          const history = this.messages(id, HISTORY_LIMIT, parent?.id)
+          const history = this.history(id, parent?.id)
           return result({ context_usage: await this.usage(targets, bots, id, history, { model, parent }) })
         }
         // Workers open a bot file here when the prompt holds only part of it.
@@ -1547,7 +1628,7 @@ class Workspace {
       if (route === "threads" && method === "POST" && (sub === "messages" || sub === "voice") && !fileId && (room || bot)) {
         check(!parentId || parent, "Message not found")
         const action = decide("send-action", {
-          busy: !!busy, mode: sendModeText(d.send_mode), queued: this.queued(id, parent?.id).length,
+          busy: !!busy, late: !!busy?.turns[0]?.late, mode: sendModeText(d.send_mode), queued: this.queued(id, parent?.id).length,
         })
         check(action !== "invalid", en.sendModeInvalid)
         check(action !== "busy", en.threadBusy)
@@ -1573,7 +1654,8 @@ class Workspace {
         const options = { model, provider, smart_routing, speed_mode, voice, parent }
         const guard = actionContext(req, d, "worker")
         if (d.dry_run === true) {
-          const history = this.messages(id, HISTORY_LIMIT - 1, parent?.id)
+          await this.catalog.read(s)
+          const history = this.history(id, parent?.id, HISTORY_LIMIT - 1)
           history.push({ id: uuid(), thread: id, sender_type: "user", sender: "You", text, hop: 0, created_at: new Date().toISOString(), ...files })
           const previews = await Promise.all(targets.map(async target => {
             const { body, context_usage } = await this.turn(target, bots, id, history, options)
@@ -1610,9 +1692,9 @@ class Workspace {
             created_at: item.created_at, ...files, queued: true,
           })
         }
-        const { partial, stop } = action === "steer" ? this.interrupt(team, id, parent?.id) : { partial: undefined, stop: [] }
+        const { partial, stop } = action === "steer" ? this.interrupt(team, id, parent?.id) : { partial: [], stop: [] }
         const msg = this.send(team, id, item, action === "steer")
-        const history = this.messages(id, HISTORY_LIMIT, parent?.id)
+        const history = this.history(id, parent?.id)
         if (!s.core_url)
           this.add(
             id, en.offline,
@@ -1620,7 +1702,7 @@ class Workspace {
           )
         else this.start(id, item, stop)
         this.db.put("team", team)
-        await this.record(vibe, partial ? [partial, msg] : [msg])
+        await this.record(vibe, [...partial, msg])
         if (s.core_url) await this.schedule(Date.now())
         if (schedule) return json(msg)
         try {
@@ -1646,7 +1728,7 @@ class Workspace {
         const { partial, stop } = this.interrupt(team, id, parent?.id)
         const msg = this.send(team, id, item, true)
         this.start(id, item, stop)
-        await this.record(vibe, partial ? [partial, msg] : [msg])
+        await this.record(vibe, [...partial, msg])
         await this.schedule(Date.now())
         return json(msg)
       }
@@ -1660,7 +1742,7 @@ class Workspace {
         const kind = this.conversationKind(id, bots, rooms)!
         const name = (kind === "bot" ? bot : room)!.name
         if (conversationAction === "delete") {
-          check(!this.db.get(workKey(id)) && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length, en.waitThread)
+          check(!this.busy(this.threadWorks(id)), en.waitThread)
           this.wipeConversation(id)
           return json({ ok: true, deleted: true, id })
         }
@@ -1776,10 +1858,7 @@ class Workspace {
           return save(next)
         }
       } else return missing()
-      check(
-        !busy && !Array.from(this.db.list({ prefix: "work/" + id + "/", limit: 1 })).length,
-        en.waitThread,
-      )
+      check(!this.busy(this.threadWorks(id)), en.waitThread)
       if (bot) syncParticipant(this.shared, this.context, bot, true)
       this.wipeConversation(id)
       this.db.delete("icon/" + id)
@@ -1809,6 +1888,7 @@ class Workspace {
     const bot = team.bots.find((b) => b.id === turn.bot)
     let notice: keyof typeof notices | undefined
     const posted: Message[] = []
+    let wait = 2000
     // Steering can replace this turn during any wait below. Then nothing here may post or save.
     const active = () => {
       const saved = this.db.get<Work>(key)
@@ -1818,7 +1898,12 @@ class Workspace {
     // Best effort. An older or unreachable Core finishes the job, and its result is ignored.
     const stop = (job: string) => callCore(s, "/api/jobs/" + encodeURIComponent(job) + "/stop", {}, 5000).catch(() => {})
     if (work.stop) {
-      await Promise.all(work.stop.map(stop))
+      const current = connectionOf(s)
+      const jobs = work.stop
+        .map(entry => typeof entry === "string" ? { job: entry, core: undefined } : entry)
+        .filter(entry => entry.core === undefined || entry.core === current)
+        .map(entry => entry.job)
+      await Promise.all(jobs.map(stop))
       delete work.stop
       if (!active()) return steered
     }
@@ -1840,7 +1925,9 @@ class Workspace {
       } else if (!turn.job) {
         let body = turn.pending?.body
         if (!body) {
-          const built = await this.turn(bot, team.bots, thread, this.messages(thread, HISTORY_LIMIT, parent?.id), work)
+          // An alarm can wake an evicted worker, so load the catalog before "auto" is resolved.
+          await this.catalog.read(s)
+          const built = await this.turn(bot, team.bots, thread, this.history(thread, parent?.id, HISTORY_LIMIT, true), work)
           if (!active()) return steered
           this.db.put(usageKey(thread, parent?.id), built.context_usage)
           body = built.body
@@ -1861,51 +1948,69 @@ class Workspace {
           }
           // Image data is added again for the approved retry.
           turn.pending = { ...submission.pending, body }
+          wait = 10000
         } else {
           const job = submission.result.task_ids?.[0]
           check(typeof job === "string" && job && job !== "." && job !== "..", en.noTask)
           delete turn.pending
           turn.redact = submission.redact
           turn.job = job
+          turn.core = connectionOf(s)
+          turn.route = coreRoute(body)
           turn.deadline = Date.now() + s.poll_timeout_s * 1000
+          wait = Math.min(wait, s.poll_timeout_s * 1000)
         }
       } else {
-        const remaining = turn.deadline! - Date.now()
-        check(remaining > 0, en.timedOut)
-        const raw = await callCore(s, "/api/jobs/" + encodeURIComponent(turn.job), undefined, Math.min(remaining, 15000))
-        const result = turn.redact && (raw.report || raw.human_question || raw.error) ? await redactJob(s, raw) : raw
-        if (result.status === "running") await this.receive(s, turn, raw)
+        const { result, failure, moved } = await this.readJob(s, turn, turn.job)
         if (!active()) return steered
+        const status = (failure as { status?: unknown } | undefined)?.status
+        const next = rule<JobCheck>("job-check", {
+          source: moved ? "moved" : !failure ? "job" : typeof status === "number" ? "http" : "network",
+          http: typeof status === "number" ? status : 0, refused: !!safetyFailure(failure),
+          status: typeof result.status === "string" ? result.status.slice(0, 64) : "", seen: turn.seen ?? "",
+          failures: turn.failures ?? 0, remaining: turn.deadline! - Date.now(), late: !!turn.late,
+        })
+        if (next.action === "fail") throw failure
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
-        const question = jobQuestion(result, s.core_token)
-        const report = question ? null : answer(result)
-        if (question || report !== null) {
-          notice = question || result.status === "review" || /planning worksheet.*awaiting input/i.test(report ?? "") ? "human_needed" : "bot_activity"
+        if (next.action === "wait") {
+          if (next.note) this.add(thread, en[next.note], "system", "System", turn.hop, undefined, scope)
+          Object.assign(turn, { seen: next.seen, failures: next.failures, late: next.late })
+          wait = next.delay
+        } else if (next.action !== "read") {
+          if (next.action === "expire") notice = "worker_health"
           turns.shift()
-          const { visible, sends } = parseDirectives(
-            redact(report ?? "", s.core_token),
-          )
-          // Prefer the model Blasto Core reports over the requested one.
-          const used = typeof result.model === "string" && result.model ? result.model : work.model
-          const extra: Partial<Message> = {
-            ...scope,
-            bot_id: bot.id,
-            meta: botModel(withDefaults(bot, s), used),
-            voice: work.voice ? describe(work.voice) : undefined,
-          }
-          const reply = (text: string, hop: number, to?: string) =>
-            posted.push(this.add(thread, text, "bot", bot.name, hop, to, extra))
-          if (question) {
-            extra.human_question = question
-            reply(question.question, turn.hop)
-          }
-          if (visible) reply(visible, turn.hop)
-          for (const send of sends) {
-            const target = handoff(team.bots, bot, send.to, turn.hop, s.max_hops)
-            if (typeof target === "string") this.add(thread, target, "system", "System", turn.hop, undefined, scope)
-            else {
-              reply(send.message, turn.hop + 1, target.name)
-              turns.push({ bot: target.id, hop: turn.hop + 1 })
+          this.add(thread, next.action === "gone" ? en.jobGone : en.replyExpired, "system", "System", turn.hop, undefined, scope)
+        } else {
+          const question = jobQuestion(result, s.core_token)
+          const report = question ? null : answer(result)
+          if (question || report !== null) {
+            notice = question || result.status === "review" || /planning worksheet.*awaiting input/i.test(report ?? "") ? "human_needed" : "bot_activity"
+            turns.shift()
+            const { visible, sends } = parseDirectives(
+              redact(report ?? "", s.core_token),
+            )
+            // Prefer the model Blasto Core reports over the requested one.
+            const used = typeof result.model === "string" && result.model ? result.model : work.model
+            const extra: Partial<Message> = {
+              ...scope,
+              bot_id: bot.id,
+              meta: botModel(withDefaults(bot, s), used),
+              voice: work.voice ? describe(work.voice) : undefined,
+            }
+            const reply = (text: string, hop: number, to?: string) =>
+              posted.push(this.add(thread, text, "bot", bot.name, hop, to, extra))
+            if (question) {
+              extra.human_question = question
+              reply(question.question, turn.hop)
+            }
+            if (visible) reply(visible, turn.hop)
+            for (const send of sends) {
+              const target = handoff(team.bots, bot, send.to, turn.hop, s.max_hops)
+              if (typeof target === "string") this.add(thread, target, "system", "System", turn.hop, undefined, scope)
+              else {
+                reply(send.message, turn.hop + 1, target.name)
+                turns.push({ bot: target.id, hop: turn.hop + 1 })
+              }
             }
           }
         }
@@ -1914,14 +2019,26 @@ class Workspace {
       if (!active()) return steered
       notice ??= "worker_health"
       turns.shift()
-      this.add(thread, errorText(trustFailure(e) ?? e, s.core_token), "system", "System", turn.hop, undefined, scope)
+      const failure = trustFailure(e)
+      const safety_blocked = failure?.code === "safety_blocked"
+      if (safety_blocked) {
+        const refused = this.messages(thread, undefined, parent?.id).filter(m => m.sender_type === "user").at(-1)
+        if (refused) forgetRefused(this.db, refused.id)
+      }
+      this.add(thread, errorText(failure ?? e, s.core_token), "system", "System", turn.hop, undefined,
+        { ...scope, ...(safety_blocked && { safety_blocked }) })
     }
     const sent: Message[] = []
     const [next] = this.queued(thread, parent?.id)
     const step = decide("next-step", { turns: turns.length, queued: next ? 1 : 0 })
     if (step === "turn") {
       work.due = Date.now()
-      if (turns[0] === turn) work.due = turn.pending ? work.due + 10000 : Math.min(work.due + 2000, turn.deadline!)
+      if (turns[0] === turn) {
+        turn.due = work.due + wait
+        // The other bots in a group do not wait for a late one.
+        if (decide("turn-rotate", { late: !!turn.late }) === "rotate") turns.push(turns.shift()!)
+      }
+      work.due = Math.max(work.due, turns[0].due ?? 0)
       this.db.put(key, work)
     } else if (step === "queued") {
       this.db.delete(next[0])

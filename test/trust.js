@@ -33,6 +33,8 @@ function setup(t, flags, handler) {
   t.mock.method(globalThis, "fetch", async (target, init) => {
     const url = new URL(target)
     if (url.pathname === "/api/capabilities") return flags ? Response.json(discovery(flags)) : new Response(null, { status: 404 })
+    // Turns read the model catalog first. This Core does not have one.
+    if (["/api/ai/models", "/api/config"].includes(url.pathname)) return new Response(null, { status: 404 })
     const call = { url, path: url.pathname, method: init.method, headers: init.headers, body: init.body && JSON.parse(init.body) }
     calls.push(call)
     return handler(call)

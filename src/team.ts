@@ -1,11 +1,11 @@
-import { decide, recall } from "./blasto-runtime.ts"
-import { translator } from "./i18n/messages.ts"
+import { decide, recall, rule } from "./blasto-runtime.ts"
+import { en, translator } from "./i18n/messages.ts"
 import type { Pointer } from "./storage.ts"
 import type { Context } from "./vibe.ts"
 import type { AttachmentRef } from "./attachments.ts"
 import type { Entry } from "./system-context.ts"
 import { buildContext, headings, type ContextFile } from "./context-budget.ts"
-import { describe, type ModelInfo, type SpeedMode } from "./models.ts"
+import { describe, usable, type CoreCatalog, type ModelInfo, type SpeedMode } from "./models.ts"
 import type { Settings } from "./core-connection.ts"
 
 export interface Bot {
@@ -54,6 +54,8 @@ export interface Message {
   meta?: ModelInfo
   voice?: ModelInfo
   attachments?: AttachmentRef[]
+  /** Marks the notice that Core Safety refused this turn. */
+  safety_blocked?: boolean
   /** The user steered away before this reply finished. The text is what had arrived by then. */
   interrupted?: true
   /** This message stopped the reply before it. */
@@ -80,6 +82,7 @@ export interface TurnContext {
   workspace_id: string
   entries: Entry[]
   attachments: { file: ContextFile; job: JobFile }[]
+  catalog?: CoreCatalog
 }
 export interface TurnOptions {
   model?: string
@@ -163,13 +166,59 @@ export function routeTurn(routing: Bot["routing"], options: TurnOptions) {
   }
 }
 
+// Name the provider and model that will run, so Core Safety can tell which job it is checking.
+function resolveTurn(routing: ReturnType<typeof routeTurn>, voice = "", live?: CoreCatalog) {
+  if (!live) return routing
+  const { providers } = live
+  const { provider, model } = rule<Record<"provider" | "model", string>>("turn-resolve", {
+    provider: routing.provider ?? "", model: routing.model ?? "", voice,
+    smart: String(routing.auto_model_selection ?? ""), catalog_smart: live.auto_model_selection,
+    providers: providers.map(p => p.provider), types: providers.map(p => p.type),
+    usable: providers.map(p => p.online && (!p.models.length || p.models.some(usable)) ? "yes" : "no"),
+    defaults: providers.map(p => p.models.find(m => m.model === p.default_model && usable(m))?.model ?? ""),
+    serving: live.models.filter(m => m.model === routing.model && usable(m)).map(m => m.provider!),
+  })
+  return { ...routing, provider: provider || undefined, model: model || undefined }
+}
+
+// Blasto reads at most 1,024 list items per call, so long conversations go through in batches.
+const HISTORY_BATCH = 512
+
+/** Leaves out every turn that Core Safety refused. Set answering while the last turn is still running. */
+export function promptHistory(messages: Message[], answering = false) {
+  // blasto/turns.blasto decides turns, refusals and what stays. Older notices only have their text.
+  const yes = (value: unknown) => value ? "yes" : "no"
+  const facts = (batch: Message[]) => ({
+    sender: batch.map(m => m.sender_type), blocked: batch.map(m => yes(m.safety_blocked)),
+    legacy: batch.map(m => yes(m.text === en.trust_safety_blocked)), scheduled: batch.map(m => yes(m.schedule_id)),
+  })
+  const batches: Message[][] = []
+  for (let start = 0; start < messages.length; start += HISTORY_BATCH) batches.push(messages.slice(start, start + HISTORY_BATCH))
+  // First find every refused turn, so a notice also hides the earlier messages of its turn.
+  let turn = 0, refused = ""
+  for (const batch of batches) {
+    const found: { turn: number, refused: string } = rule("prompt-history", { ...facts(batch), phase: "find", turn, refused })
+    turn = found.turn
+    refused = found.refused
+  }
+  const last = turn
+  const kept: Message[] = []
+  turn = 0
+  for (const batch of batches) {
+    const result: { turn: number, kept: string } = rule("prompt-history", { ...facts(batch), phase: "keep", turn, refused, last, answering })
+    turn = result.turn
+    if (result.kept !== "") for (const i of result.kept.split(",")) kept.push(batch[Number(i)])
+  }
+  return kept
+}
+
 const byteLength = (text: string) => new TextEncoder().encode(text).length
 
 /** Builds the job for one bot turn. The shared context budget decides what fits. */
 export function chatTurn(bot: Bot, bots: Bot[], history: Message[], options: TurnOptions = {}, vibe?: Context,
                          context: Partial<TurnContext> = {}, notes = "") {
-  const { workspace_id = bot.workspace_id ?? "default", entries, attachments = [] } = context
-  const routing = routeTurn(bot.routing, options)
+  const { workspace_id = bot.workspace_id ?? "default", entries, attachments = [], catalog } = context
+  const routing = resolveTurn(routeTurn(bot.routing, options), options.voice, catalog)
   const files = bot.files.map((f): { file: ContextFile; job: JobFile } => {
     const id = f.id ?? f.name, size_bytes = byteLength(f.content)
     return {

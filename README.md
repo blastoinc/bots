@@ -149,20 +149,22 @@ Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps
 
 For a manual deployment from a checkout, maintainers run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. A model picked in the composer or saved on the bot is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
+Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. The job then names the connected Claude provider, or the only provider that can run it. With several other providers, Blasto Core chooses. A model picked in the composer or saved on the bot is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
 
 `GET /api/state` and `GET /api/ai/models` list configured models and providers, including their online status. Bots caches Core's catalog for 30 seconds per workspace connection and falls back to `/api/config` for older Core versions. `models` keeps one entry per name with Automatic first. `core_models` keeps each provider's entry. Offline entries remain visible. Bots uses built-in suggestions when no catalog is available. Known older chat IDs migrate on read and persist on the next write. History, custom IDs and voice models stay intact. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
 
-Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives, an error occurs, or the timeout expires (default 180 seconds). One exchange runs per thread at a time. A message sent during an exchange needs a `send_mode`:
+Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review report arrives or the job fails. Timeouts, network errors, HTTP 408, 429 and 5xx are retried with a backoff of 2 to 30 seconds. After `poll_timeout_s` (default 180 seconds) the chat says that the reply is still running or waiting in line, and Bots keeps checking the same job for up to 24 hours. A late reply does not block settings or other bots in a group. A removed or cancelled job ends with a short note. One exchange runs per thread at a time. A message sent during an exchange needs a `send_mode`:
 
 | Bots API | Request |
 | --- | --- |
-| POST `/api/threads/:id/messages` | `send_mode` `queue` or `steer`. Without it, a busy thread returns 400 |
+| POST `/api/threads/:id/messages` | `send_mode` `queue` or `steer`. Without it, a busy thread returns 400, or steers once the reply is past `poll_timeout_s` |
 | POST `/api/threads/:id/queue/:queuedId` | `send_mode` `steer` sends a queued message now |
 | DELETE `/api/threads/:id/queue/:queuedId` | Remove a queued message |
 | PUT `/api/settings` | `chat_send_mode` `queue` (default) or `steer`, saved per user |
 
 `GET /api/threads/:id/messages` lists waiting messages in `queued`, up to 20 per conversation or reply thread. Steering asks Core to stop the old job with `POST /api/jobs/<id>/stop` and never removes messages.
+
+Every request of a turn names its provider and model in `X-Blasto-Provider` and `X-Blasto-Model`, so Core Safety can recognize frontier models. The headers always match the job body. When the provider is unknown, Bots sends neither header and Core Safety screens the job in full. If Core Safety refuses a turn, its messages stay in the chat but are left out of every later prompt.
 
 ### Push notifications
 

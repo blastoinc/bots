@@ -522,7 +522,8 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
     assert.ok(visible(box).startsWith(plain), raw)
     assert.equal(box.querySelector("details.tech small").textContent, raw, "The original stays available")
   }
-  for (const text of [crisis, en.trust_safety_blocked, en.trust_approval_required, en.trust_uncertain, en.removed]) {
+  for (const text of [crisis, en.trust_safety_blocked, en.trust_approval_required, en.trust_uncertain, en.removed,
+    en.replyRunning, en.replyQueued, en.replySlow, en.replyExpired, en.jobGone]) {
     const box = draw(note(text))
     assert.ok(visible(box).startsWith(text), text)
     assert.equal(box.querySelector("details"), null)

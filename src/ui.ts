@@ -224,6 +224,11 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
 .waitlist-row input{margin-top:4px}
 .license{border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:14px}
 .license .row{flex-wrap:wrap}
+.licenseOffer,.trialNotice{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--blasto-surface);color:var(--ink)}
+.licenseOffer p,.trialNotice p{margin:0 0 10px;color:var(--ink)}
+.trialNotice{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px var(--gutter) 0}
+.trialNotice[hidden]{display:none}
+.trialNotice p{flex:1 1 16em;margin:0}
 [data-legacy-ui] .tint{--tint:var(--light);--edge:var(--light-edge);--name:var(--light-name);padding:12px 16px;border:1px solid var(--edge);border-radius:14px;background:var(--tint)}
 :root[data-legacy-ui][data-theme=dark] .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}
 @media(prefers-color-scheme:dark){:root[data-legacy-ui]:not([data-theme=light]) .tint{--tint:var(--dark);--edge:var(--dark-edge);--name:var(--dark-name)}}
@@ -316,6 +321,7 @@ ${topBar(lang, urls, hostname, {
   })}
 ${navSheet(t)}
 <main>
+<div id="trialNotice" class="trialNotice" hidden role="status"></div>
 <section class="stack" id="chatPane">
 <div class="row" id="titleRow" data-hidden-feature="chat-tools"><span id="avatar"></span><h2 id="title"></h2><button id="liveBrowser" hidden>${t("browser")}</button><button id="edit" hidden></button></div>
 <div class="row wrap" id="vibe" data-hidden-feature="vibe" hidden>
@@ -668,6 +674,30 @@ async function load(id=current?.id){
   $('voiceModel').innerHTML=options(state.voice_models,$('voiceModel').value||'auto',shortInfo)
   const first=state.bots.find(b=>!b.archived)?.id||state.rooms.find(r=>!r.archived)?.id
   select(id||(!state.onboarding.complete?'setup':first))
+  trialNotice()
+}
+async function trialNotice(){
+  const host=$('trialNotice')
+  if(!host)return
+  try{
+    const s=await api('license/status')
+    const days=s.trial_days_remaining
+    const ending=s.is_trial&&days!=null&&days>0&&days<=3
+    const ended=s.is_trial&&(s.status==='expired'||days===0)
+    if(!ending&&!ended){host.hidden=true;host.innerHTML='';return}
+    const key=ended?'trialEnded':days===1?'trialEndingOne':'trialEnding'
+    const stamp='blasto.bots.trial-notice'
+    const until=Number(localStorage.getItem(stamp)||0)
+    if(sessionStorage.getItem(stamp)==='1'||until>Date.now()){host.hidden=true;return}
+    sessionStorage.setItem(stamp,'1')
+    host.hidden=false
+    host.innerHTML='<p>'+t(key,{days})+'</p><button type="button" id="trialPlan">'+t('evaluationUpgrade')+'</button><button type="button" id="trialDismiss">'+t('dismiss')+'</button>'
+    $('trialPlan').onclick=()=>openSettings('license')
+    $('trialDismiss').onclick=()=>{
+      host.hidden=true
+      localStorage.setItem(stamp,String(Date.now()+14*86400000))
+    }
+  }catch{host.hidden=true}
 }
 // Only an opaque sign-in ID may be known, so show a name only when it reads like one.
 function identifyAccount(){
@@ -2241,21 +2271,30 @@ function showSheet(w){
 function licensePanel(root=$('modal')){
   const panel=document.createElement('div')
   panel.className='license stack'
-  panel.innerHTML='<div class="row"><strong>'+t('licenseTitle')+'</strong></div><div class="licenseStatus"></div>'+
+  panel.innerHTML='<div class="row"><strong>'+t('licenseTitle')+'</strong></div><div class="licenseStatus"></div><div class="licenseOffer" hidden></div>'+
     '<form><label>'+t('licenseKey')+'<input name="license_key" type="password" autocomplete="off" placeholder="BLASTO-…" required></label>'+
     '<button>'+t('licenseActivate')+'</button></form>'+
     '<form><label>'+t('licenseEmail')+'<input name="email" type="email" autocomplete="email" required></label>'+
     '<label>'+t('licenseCode')+'<input name="code" autocomplete="off" required></label><button>'+t('licenseRedeem')+'</button></form>'
   root.append(panel)
   const host=panel.querySelector('.licenseStatus')
+  const offer=panel.querySelector('.licenseOffer')
+  function planLabel(s){
+    if(s.mode==='self_hosted')return t('licenseSelfHosted')
+    if(s.is_free||s.plan==='free')return t('licenseFree')
+    return [(s.plan||'').replaceAll('_',' '),s.status].filter(Boolean).join(' · ')
+  }
   function show(s){
-    report(host,{kind:s.valid?'success':'danger',
-      label:s.mode==='self_hosted'?'Self-hosted':[(s.plan||'').replaceAll('_',' '),s.status].filter(Boolean).join(' · '),
+    report(host,{kind:s.valid?'success':s.evaluation_available?'warning':'danger',
+      label:planLabel(s),
       summary:[
-        s.trial_days_remaining!=null?s.trial_days_remaining+' trial days left':'',
-        s.expires_at?'Expires '+formatDateTime(s.expires_at):'',
-        s.mode==='grace'?'Offline grace until '+formatDateTime(s.grace_until):''
+        s.trial_days_remaining!=null?(s.trial_days_remaining===1?t('trialDayLeft'):t('trialDaysLeft',{days:s.trial_days_remaining})):'',
+        s.expires_at?t('licenseExpires',{when:formatDateTime(s.expires_at)}):'',
+        s.mode==='grace'?t('licenseGraceUntil',{when:formatDateTime(s.grace_until)}):''
       ].filter(Boolean).join(' · ')})
+    const ended=s.is_trial&&(s.status==='expired'||s.trial_days_remaining===0)
+    offer.hidden=!(s.evaluation_available||ended)
+    offer.innerHTML=offer.hidden?'':'<p>'+t(ended?'trialEnded':'evaluationBody')+'</p>'
   }
   async function check(){
     showLoading(host)
@@ -2780,6 +2819,20 @@ ${authHead}
 ${authBar(lang, "billingLocked", urls, hostname)}
 <main class="auth-card">${authLogo}<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
 <a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main>
+${kitScript}
+<script>
+${authScript(lang)}
+</script></body></html>`
+}
+
+export function evaluationOffer(lang: Language, renewUrl: string, urls: Record<string, string> = {}, hostname = "") {
+  const t = translator(lang)
+  return `<!doctype html><html lang="${lang}" dir="ltr"${legacyAttribute()}>
+${authHead}
+${authBar(lang, "evaluationTitle", urls, hostname)}
+<main class="auth-card">${authLogo}<h1>${t("evaluationTitle")}</h1><p>${t("evaluationBody")}</p>
+<a class="button primary" href="${escapeAttr(renewUrl)}">${t("evaluationStart")}</a>
+<a href="${escapeAttr(renewUrl)}">${t("evaluationUpgrade")}</a></main>
 ${kitScript}
 <script>
 ${authScript(lang)}

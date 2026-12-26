@@ -42,6 +42,17 @@ external Blasto Core instance remain under its control. No customer records
 are deleted on suspension. Legacy workspace HMAC verification cannot authorize
 the installation.
 
+Blasto Bots remains a paid app. The permanent `free` plan covers an individual
+Blasto Vibe workspace and does not include Bots. A Free workspace may start an
+opt-in 14-day evaluation of Bots with no card required. The evaluation clock
+starts only when the evaluation is activated. When a current license does not
+include `bots` or `*`, the installation shows a calm evaluation card instead of
+the workspace. The card invites the owner to start the evaluation or choose a
+plan, states that the Free Vibe workspace stays free forever, and does not list
+unannounced prices. The app switcher never adds locked, upgrade or upsell rows.
+When a trial or paid license ends, customer data stays in place and the Free
+Vibe workspace continues uninterrupted.
+
 ## Run one instance
 
 Run the compiled Blasto packages. You never clone a repository or build

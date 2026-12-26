@@ -25,7 +25,8 @@ const key = sign(trial)
 const verified = { ...trial, valid: true, ok: true, status: "active" }
 const selfHosted = {
   ok: true, api_version: "1", mode: "self_hosted", valid: true, status: "active", plan: "self_hosted",
-  is_comped: false, is_trial: false, trial_days_remaining: null, expires_at: null,
+  is_comped: false, is_free: false, is_trial: false, bots_entitled: true, evaluation_available: false,
+  trial_days_remaining: null, expires_at: null,
   entitlements: {
     products: ["core","vibe","bots","pulse"], max_users: 0, max_workers: 0, max_bots: 0,
     max_projects: 0, storage_gb: 0, shared_spaces: true, ai_features: true,
@@ -150,6 +151,26 @@ test("workspace activation stays separate from the installation key and other wo
   assert.equal((await request("default")).is_trial, true)
 })
 
+test("workspace status recognizes the permanent free plan and offers evaluation", async () => {
+  const app = new App(storage(), { BLASTO_LICENSE_SIGNING_SECRET: secret }, async () => {})
+  const request = async (license_key) => {
+    const response = await app.fetch(new Request("https://bots.example/api/license/" + (license_key ? "activate" : "status"), {
+      ...(license_key && { method: "POST", body: JSON.stringify({ license_key }) }),
+    }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const status = await request(sign({
+    plan: "free", expires_at: null, entitlements: { products: ["core", "vibe"], max_bots: 0 },
+  }))
+  assert.equal(status.is_free, true)
+  assert.equal(status.is_comped, false)
+  assert.equal(status.is_trial, false)
+  assert.equal(status.bots_entitled, false)
+  assert.equal(status.evaluation_available, true)
+  assert.equal(status.valid, true)
+})
+
 const { runtime } = await import("../src/runtime.ts")
 const { privateKey, publicKey } = generateKeyPairSync("ed25519")
 const installationCache = "license/installation"
@@ -254,4 +275,22 @@ test("cold outage returns retryable unavailability on API and home", async t => 
   const home = await request("/")
   assert.equal(home.status, 503)
   assert.doesNotMatch(await home.text(), /License suspended/i)
+})
+
+test("a current license without Bots shows the evaluation offer and keeps the switcher free of upsells", async t => {
+  const { env, http, reply, request } = installation(t)
+  http.mock.mockImplementation(async () => reply({
+    plan: "free", entitlements: { products: ["core", "vibe"] },
+  }))
+  const home = await request("/")
+  assert.equal(home.status, 200)
+  const page = await home.text()
+  assert.match(page, /Start a 14-day free evaluation/)
+  assert.match(page, /Free Vibe workspace stays free forever/)
+  assert.doesNotMatch(page, /\$\d/)
+  assert.doesNotMatch(page, /License suspended/i)
+  const api = await request("/api/setup")
+  assert.equal(api.status, 403)
+  assert.equal((await api.json()).code, "BOTS_EVALUATION_REQUIRED")
+  assert.equal(await new Installation(storage(), env).allowed(), false)
 })

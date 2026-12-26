@@ -13,11 +13,17 @@ export function licenseStatus(raw: string): string {
         days = 0;
         if (number(input, "remaining_ms") > 0.0) days = i64(Math.ceil(number(input, "remaining_ms") / 86400000.0));
     }
+    const bots = listed(input, "products", "bots") || listed(input, "products", "*");
+    const plan = text(input, "plan");
+    const offer = !bots && status !== "invalid" && status !== "revoked" && status !== "unconfigured" && status !== "unavailable";
     return record([
         "status", quoted(status),
         "valid", bool(status === "active"),
-        "is_comped", bool(text(input, "plan") === "free_comp"),
-        "is_trial", bool(text(input, "plan") === "trial"),
+        "is_comped", bool(plan === "free_comp"),
+        "is_free", bool(plan === "free"),
+        "is_trial", bool(plan === "trial"),
+        "bots_entitled", bool(bots),
+        "evaluation_available", bool(offer),
         "trial_days", JSON.stringify(days)
     ]);
 }
@@ -46,7 +52,8 @@ export function licenseMatches(input: Facts): boolean {
 
 export function licenseFresh(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    return licenseMatches(input) && text(input, "access") === "active" && number(input, "now") < number(input, "saved_at") + 60000.0 ? "allow" : "deny";
+    const access = text(input, "access");
+    return licenseMatches(input) && (access === "active" || access === "evaluate") && number(input, "now") < number(input, "saved_at") + 60000.0 ? "allow" : "deny";
 }
 
 // A saved approval applies only to the same key and Admin origin, inside its window.
@@ -57,15 +64,17 @@ export function licenseOffline(raw: string): string {
     return open ? "allow" : "deny";
 }
 
-// other means the manifest belongs to another tenant or product.
+// other means the manifest belongs to another tenant. evaluate means a current
+// license that does not include Bots, such as permanent Blasto Free.
 export function licenseAccess(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    if (!flag(input, "same_tenant") || !(listed(input, "products", "bots") || listed(input, "products", "*"))) return "other";
+    if (!flag(input, "same_tenant")) return "other";
     if (flag(input, "payment_required") || text(input, "access") !== "active") return "suspended_unpaid";
     if (text(input, "state") !== "active" && text(input, "state") !== "grace") return "suspended_unpaid";
     if (!flag(input, "has_issued") || number(input, "issued") > number(input, "now") + 300000.0) return "suspended_unpaid";
     if (!flag(input, "unlimited") && !(flag(input, "has_expiry") && number(input, "now") < number(input, "expiry"))) return "suspended_unpaid";
     if (!flag(input, "has_due") || !flag(input, "has_grace") || number(input, "grace_hours") < 0.0) return "suspended_unpaid";
     if (number(input, "now") >= number(input, "due") + number(input, "grace_hours") * 3600000.0) return "suspended_unpaid";
+    if (!(listed(input, "products", "bots") || listed(input, "products", "*"))) return "evaluate";
     return number(input, "now") < number(input, "due") ? "active" : "grace";
 }

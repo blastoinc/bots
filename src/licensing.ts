@@ -37,15 +37,18 @@ const empty = { plan: null, expires_at: null, entitlements: null }
 function describe(mode: string, claims: Claims, grace_until = claims.grace_until ?? null) {
   const { plan, expires_at = null, entitlements, tenant_id, license_id } = claims
   const remaining = expires_at === null ? 0 : Date.parse(expires_at) - Date.now()
-  const { trial_days, status, valid, is_comped, is_trial } = rule<{
-    status: string, valid: boolean, is_comped: boolean, is_trial: boolean, trial_days: number
+  const products = Array.isArray(entitlements?.products) ? entitlements.products.filter(p => typeof p === "string") : []
+  const { trial_days, status, valid, is_comped, is_free, is_trial, bots_entitled, evaluation_available } = rule<{
+    status: string, valid: boolean, is_comped: boolean, is_free: boolean, is_trial: boolean,
+    bots_entitled: boolean, evaluation_available: boolean, trial_days: number
   }>("license-status", {
     status: String(claims.status ?? "active"), refused: claims.valid === false, has_terms: !!plan && !!entitlements,
     plan: String(plan ?? ""), expiry: expires_at === null ? "none" : Number.isFinite(remaining) ? "time" : "invalid",
-    remaining_ms: Number.isFinite(remaining) ? remaining : 0,
+    remaining_ms: Number.isFinite(remaining) ? remaining : 0, products,
   })
   return {
-    ok: true, api_version: "1", mode, valid, status, plan, is_comped, is_trial,
+    ok: true, api_version: "1", mode, valid, status, plan, is_comped, is_free, is_trial,
+    bots_entitled, evaluation_available,
     trial_days_remaining: trial_days < 0 ? null : trial_days,
     expires_at, entitlements, grace_until,
     ...(tenant_id && { tenant_id }), ...(license_id && { license_id }),
@@ -187,7 +190,7 @@ export interface Manifest {
   renewUrl: string
 }
 
-type Access = "active" | "grace" | "suspended_unpaid" | "other"
+type Access = "active" | "grace" | "evaluate" | "suspended_unpaid" | "other"
 function accessState(m: Manifest, now: number, same_tenant: boolean, payment_required: boolean) {
   const time = (value: unknown) => typeof value === "string" ? Date.parse(value) : NaN
   const known = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
@@ -202,6 +205,10 @@ function accessState(m: Manifest, now: number, same_tenant: boolean, payment_req
   }) as Access
 }
 
+export type InstallationGate =
+  | { kind: "allow" | "evaluate", manifest: Manifest }
+  | { kind: "deny" | "unavailable" }
+
 export async function verifyManifest(token: string, publicKey: string): Promise<Manifest | null> {
   try {
     if (!/^[\w-]+\.[\w-]{86}$/.test(token)) return null
@@ -213,12 +220,9 @@ export async function verifyManifest(token: string, publicKey: string): Promise<
   } catch { return null }
 }
 
-// false is an installation denial, null means verification is temporarily unavailable.
-type Authorization = Manifest | false | null
-
 export class Installation {
   renewUrl?: string
-  private pending?: Promise<Authorization>
+  private pending?: Promise<Manifest | false | null>
   constructor(private db: SyncKvStorage, private env: LicenseConfig) {}
 
   get admin() {
@@ -227,23 +231,31 @@ export class Installation {
     return url.origin
   }
 
-  async allowed() { return !!await this.authorize() }
+  async allowed() { return (await this.inspect()).kind === "allow" }
 
-  authorize() {
-    return this.pending ??= this.check().catch(() => null).finally(() => { this.pending = undefined })
+  inspect() {
+    return this.pendingGate ??= this.check().catch(() => ({ kind: "unavailable" } as const)).finally(() => { this.pendingGate = undefined })
   }
 
-  private async check(): Promise<Authorization> {
+  authorize() {
+    return this.pending ??= this.inspect().then(gate =>
+      gate.kind === "allow" ? gate.manifest : gate.kind === "unavailable" ? null : false,
+    ).finally(() => { this.pending = undefined })
+  }
+
+  private pendingGate?: Promise<InstallationGate>
+
+  private async check(): Promise<InstallationGate> {
     this.renewUrl = undefined
     const key = this.env.BLASTO_LICENSE_KEY?.trim() || this.db.get<string>("license/key")
     const pub = this.env.LICENSE_ED25519_PUBLIC_KEY
-    if (!key || !pub) return false
+    if (!key || !pub) return { kind: "deny" }
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
     const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")
     const cache = "license/installation"
     const tenant = this.env.LICENSE_TENANT_ID?.trim() || undefined
     let admin: string
-    try { admin = this.admin } catch { return false }
+    try { admin = this.admin } catch { return { kind: "deny" } }
     const saved = this.db.get<{ token: string, at: number, hash: string, admin: string }>(cache)
     const prior = saved && await verifyManifest(saved.token, pub)
     const cached = (operation: "license-fresh" | "license-offline") => {
@@ -255,10 +267,12 @@ export class Installation {
       return decide(operation, {
         same_key: saved.hash === hash, same_admin: saved.admin === admin, saved_at: saved.at,
         hours: Number.isFinite(hours) ? hours : 0, now, access,
-      }) === "allow" ? prior : null
+      }) === "allow" ? { manifest: prior, access } : null
     }
+    const granted = (manifest: Manifest, access: Access): InstallationGate =>
+      access === "evaluate" ? { kind: "evaluate", manifest } : { kind: "allow", manifest }
     const fresh = cached("license-fresh")
-    if (fresh) return fresh
+    if (fresh) return granted(fresh.manifest, fresh.access)
 
     let response: Response | undefined
     try {
@@ -276,16 +290,19 @@ export class Installation {
     const action = decide("license-response", {
       status: response?.status ?? 0, verified: !!m,
     })
-    if (action === "offline") return cached("license-offline")
+    if (action === "offline") {
+      const offline = cached("license-offline")
+      return offline ? granted(offline.manifest, offline.access) : { kind: "unavailable" }
+    }
 
     const now = Date.now()
     const access = m && accessState(m, now, !tenant || m.tenant_id === tenant, action === "deny")
     if (m && access !== "other") this.renewUrl = m.renewUrl
-    if (!m || access === "other" || access === "suspended_unpaid") {
+    if (!m || !access || access === "other" || access === "suspended_unpaid") {
       this.db.delete(cache)
-      return false
+      return { kind: "deny" }
     }
     this.db.put(cache, { token, at: now, hash, admin })
-    return m
+    return granted(m, access)
   }
 }

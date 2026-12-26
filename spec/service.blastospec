@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 27,
+  "revision": 28,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -215,7 +215,12 @@
     },
     {
       "id": "installation-license",
-      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Allow up to five minutes of future skew for issuedAt and cache timestamps only. Coalesce concurrent checks and reuse active approvals for the same key hash and Admin origin for less than 60 seconds. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). Transport errors, redirects, HTTP 408, 429, 5xx and unverifiable success responses preserve approval without extending it. Without usable grace, return HTTP 503 with Retry-After and API code LICENSE_UNAVAILABLE. HTTP 401, 402, 403 and verified denials clear approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
+      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for the configured tenant, if set. Allow up to five minutes of future skew for issuedAt and cache timestamps only. Coalesce concurrent checks and reuse active approvals for the same key hash and Admin origin for less than 60 seconds. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). Transport errors, redirects, HTTP 408, 429, 5xx and unverifiable success responses preserve approval without extending it. Without usable grace, return HTTP 503 with Retry-After and API code LICENSE_UNAVAILABLE. HTTP 401, 402, 403 and verified denials clear approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data. A current signed license whose products omit bots and * is not a suspension: pause Bots work, keep customer data, and show the evaluation offer. GET / serves that offer. Other routes return HTTP 403, status evaluation_required, code BOTS_EVALUATION_REQUIRED and renewUrl.",
+      "severity": "must"
+    },
+    {
+      "id": "freemium-evaluation",
+      "rule": "Recognize the permanent free plan separately from free_comp. Blasto Bots stays a paid app with an opt-in 14-day evaluation and no card required. When a Free workspace opens Bots without a Bots entitlement or active trial, show a calm evaluation card that invites the owner to start the 14-day evaluation or choose a plan, states that the Free Vibe workspace stays free forever, and lists no unannounced prices. Use no countdown timers, interrupting modals, fake urgency or pulsing badges. Keep the app switcher free of locked, disabled, upgrade or upsell rows. When a trial or license ends, preserve data and state that the Free Vibe workspace continues uninterrupted. Workspace license status adds is_free, bots_entitled and evaluation_available without removing existing fields.",
       "severity": "must"
     },
     {
@@ -2757,6 +2762,15 @@
             "is_trial": {
               "type": "boolean"
             },
+            "is_free": {
+              "type": "boolean"
+            },
+            "bots_entitled": {
+              "type": "boolean"
+            },
+            "evaluation_available": {
+              "type": "boolean"
+            },
             "trial_days_remaining": {
               "type": "number|null"
             },
@@ -2776,7 +2790,7 @@
               "type": "string"
             }
           },
-          "notes": "Inside an authorized installation, workspace status defaults to self-hosted when no workspace key is configured. A cached verification may grant bounded grace during an outage. Returns flat status fields without the license key."
+          "notes": "Inside an authorized installation, workspace status defaults to self-hosted when no workspace key is configured. A cached verification may grant bounded grace during an outage. Returns flat status fields without the license key. is_free is true only for plan free, not free_comp. bots_entitled is true when products include bots or *. evaluation_available is true when Bots is not entitled and the status can still offer a 14-day evaluation."
         },
         {
           "method": "POST",
@@ -2811,6 +2825,15 @@
               "type": "boolean"
             },
             "is_trial": {
+              "type": "boolean"
+            },
+            "is_free": {
+              "type": "boolean"
+            },
+            "bots_entitled": {
+              "type": "boolean"
+            },
+            "evaluation_available": {
               "type": "boolean"
             },
             "trial_days_remaining": {
@@ -2871,6 +2894,15 @@
               "type": "boolean"
             },
             "is_trial": {
+              "type": "boolean"
+            },
+            "is_free": {
+              "type": "boolean"
+            },
+            "bots_entitled": {
+              "type": "boolean"
+            },
+            "evaluation_available": {
               "type": "boolean"
             },
             "trial_days_remaining": {

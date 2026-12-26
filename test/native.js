@@ -117,11 +117,15 @@ test("Admin check-in verifies signed claims and tenant before granting access", 
   for (const fields of [
     { expires_at: date(-1000) }, { issuedAt: date(301000) }, { state: "revoked" },
     { nextCheckInAt: date(-72 * 3600000) }, { tenant_id: "other" },
-    { entitlements: { products: ["core"] } }, { access: "suspended_unpaid" },
+    { access: "suspended_unpaid" },
   ]) {
     data = manifest(fields)
     assert.equal((await page()).status, 402)
   }
+  data = manifest({ entitlements: { products: ["core"] } })
+  const evaluation = await page()
+  assert.equal(evaluation.status, 200)
+  assert.match(await evaluation.text(), /14-day free evaluation/)
   data = manifest()
   data.signed = data.signed.replace(/\.(.)/, (_, c) => c === "A" ? ".B" : ".A")
   assert.equal((await page()).status, 503)

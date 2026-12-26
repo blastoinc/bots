@@ -7,7 +7,7 @@ const { App } = await import("../src/app.ts")
 const { digest, gate } = await import("../src/auth.ts")
 const { sessionPrefix } = await import("../src/core-sso.ts")
 const { runtime } = await import("../src/runtime.ts")
-const { html, loginPage, ssoPage, billingLocked } = await import("../src/ui.ts")
+const { html, loginPage, ssoPage, billingLocked, evaluationOffer } = await import("../src/ui.ts")
 const { render } = await import("../scripts/vendor-blasto-ui.mjs")
 
 const path = "https://bots.test/api/profile/theme"
@@ -67,7 +67,7 @@ test("without a Core profile the device choice stands", async () => {
 })
 
 test("every page sets the theme before any style loads", () => {
-  const pages = [html("en"), html("es"), loginPage(true, false), loginPage(false, true, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew")]
+  const pages = [html("en"), html("es"), loginPage(true, false), loginPage(false, true, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew"), evaluationOffer("en", "https://admin.test/renew")]
   for (const page of pages) {
     assert.match(page, /<head><script>\s*\(function \(\) \{\s*var p = "system"/)
     assert.ok(page.indexOf("data-theme") < page.search(/<style|<link/))

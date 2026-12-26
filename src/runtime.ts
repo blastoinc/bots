@@ -6,7 +6,7 @@ import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
 import { css, js } from "./blasto-ui.ts"
-import { billingLocked } from "./ui.ts"
+import { billingLocked, evaluationOffer } from "./ui.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { localize, translator } from "./i18n/messages.ts"
 
@@ -34,10 +34,10 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     } })
     const icon = req.method === "GET" && switcherIcon(url.pathname)
     if (icon) return icon
-    const manifest = await license.authorize()
-    if (!manifest) {
+    const licenseGate = await license.inspect()
+    if (licenseGate.kind !== "allow") {
       const lang = requestLanguage(req, db)
-      if (manifest === null) {
+      if (licenseGate.kind === "unavailable") {
         const error = translator(lang)("licenseUnavailable")
         const init = { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } }
         return route === "home" ? new Response(error, init)
@@ -49,11 +49,19 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
         if (target.protocol === "https:" && !target.username && !target.password) renewUrl = target.href
       } catch { /* invalid configuration */ }
       const headers = { "Cache-Control": "no-store" }
+      if (licenseGate.kind === "evaluate") {
+        if (route === "home")
+          return new Response(evaluationOffer(lang, renewUrl, configuredSwitcherUrls(env, licenseGate.manifest, url.hostname), url.hostname),
+            { status: 200, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
+        return Response.json({ ok: false, status: "evaluation_required", code: "BOTS_EVALUATION_REQUIRED",
+          error: translator(lang)("evaluationTitle"), renewUrl }, { status: 403, headers })
+      }
       if (route === "home")
         return new Response(billingLocked(lang, renewUrl, configuredSwitcherUrls(env, undefined, url.hostname), url.hostname), { status: 402, headers: { ...headers, "Content-Type": "text/html;charset=utf-8" } })
       return Response.json({ ok: false, status: "suspended_unpaid", code: "LICENSE_SUSPENDED",
         error: translator(lang)("billingLocked"), renewUrl }, { status: 402, headers })
     }
+    const manifest = licenseGate.manifest
     if (database && !await database.ready())
       return Response.json({ ok: false, code: "DATABASE_UNAVAILABLE", error: localize(database.message, requestLanguage(req, db)) },
         { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } })

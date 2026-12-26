@@ -606,7 +606,7 @@ function preferences(){
     '<div class="pref"><span>'+t('aiKeys')+'</span><button type="button" id="settingsAiKeys">'+t('aiKeys')+'</button></div>'+
     '<div class="pref"><span>'+t('accountName')+'<small>'+esc(state.user_id)+'</small></span><button type="button" id="settingsSignOut">'+t('logout')+'</button></div>'+
     '<div class="pref licenseStatus" id="licenseStatus"><span>'+t('licenseTitle')+'</span><small id="licenseLabel"></small></div>'+
-    '<div class="pref"><span>'+t('moreInCore')+'</span><div class="row wrap">'+coreLink(t('trust_title'))+coreLink(t('schedules'))+coreLink(t('setup'))+'</div></div></div>')
+    '<div class="pref">'+(coreLink(t('moreInCore'))||'<span>'+t('moreInCore')+'</span>')+'</div></div>')
   $('modal').classList.remove('wide')
   BlastoUI.syncThemeControls()
   $('prefLanguage').value=document.documentElement.lang

@@ -228,7 +228,7 @@ test("Settings shows only appearance, language, sending and account, and signs o
   assert.equal(rows.length, 6)
   rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.aiKeys, en.accountName, en.licenseTitle, en.moreInCore][i])))
   assert.deepEqual(Array.from(home.querySelectorAll("a"), a => a.getAttribute("href")),
-    ["https://core.blasto.dev", "https://core.blasto.dev", "https://core.blasto.dev"])
+    ["https://core.blasto.dev"])
   assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
   const language = $("prefLanguage")
   language.value = "es"

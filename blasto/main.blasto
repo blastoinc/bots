@@ -267,6 +267,8 @@ test(dispatch("workspace", "/api/github/repos") === "vcs");
 test(dispatch("workspace", "/api/vcs/github/repos") === "vcs");
 test(dispatch("retired-key", "[\"system_context\"]") === "yes");
 test(dispatch("retired-key", "[\"team\"]") === "no");
+test(dispatch("retired-key", "[\"tenant/ada/remote/team\"]") === "no");
+test(dispatch("retired-key", "[\"tenant/ada/remote/system_context\"]") === "yes");
 test(dispatch("strip-routing", "[\"team\",\"yes\"]") === "yes");
 test(dispatch("loopback", "[\"app.localhost\"]") === "yes");
 test(dispatch("loopback", "[\"localhost.evil.test\"]") === "no");

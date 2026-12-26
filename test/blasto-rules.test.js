@@ -189,9 +189,16 @@ const rules = {
   loopback: [[["app.localhost"], "yes"], [["127.0.0.1"], "yes"], [["localhost.evil.test"], "no"], [["evillocalhost"], "no"], [["127.0.0.2"], "no"]],
   "retired-key": [[["system_context"], "yes"], [["tenant/ada/project/system_context"], "yes"], [["worksheet/a"], "yes"],
     [["storage/config"], "yes"], [["remote/s1"], "yes"], [["remote-alias/s1"], "yes"], [["chat_send_mode"], "yes"],
-    [["team"], "no"], [["msg/1"], "no"]],
+    [["team"], "no"], [["msg/1"], "no"],
+    // Workspace and user IDs can match a retired name. Only the part after the namespace counts.
+    ...["remote", "remote-alias", "worksheet", "login", "frame", "connector", "system_context"].flatMap(id => [
+      [["tenant/ada/" + id + "/team"], "no"], [["tenant/ada/" + id + "/msg/chief/1"], "no"],
+      [["tenant/" + id + "/project/team"], "no"], [["tenant/ada/" + id + "/remote/s1"], "yes"],
+    ]),
+    [["tenant/ada/project/remote/s1"], "yes"], [["tenant/ada/project/storage/config"], "yes"],
+    [["database/outbox/system_context"], "no"], [["icon/connector"], "no"]],
   "strip-routing": [[["team", "yes"], "yes"], [["tenant/ada/project/team", "yes"], "yes"], [["team", "no"], "no"],
-    [["settings", "yes"], "no"]],
+    [["settings", "yes"], "no"], [["tenant/ada/team/settings", "yes"], "no"], [["icon/team", "yes"], "no"]],
   "database-choice": [[{ pinned: false, chosen: false, hyperdrive: true, d1: true }, "hyperdrive"],
     [{ pinned: false, chosen: false, hyperdrive: false, d1: true }, "d1"],
     [{ pinned: false, chosen: false, hyperdrive: false, d1: false }, "durable_object"],

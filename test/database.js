@@ -104,6 +104,23 @@ for (const { name, provider, binding, skip, create, offline } of targets) {
     assert.deepEqual(c.local.get("team"), owned.team)
   })
 
+  test(name + " saves the cleanup of restored retired records", { skip }, async t => {
+    const { start, driver } = await setup(t)
+    const team = { bots: [{ id: "chief", routing: { model: "opus" } }], rooms: [], settings: {} }
+    const a = await start({ ...owned, team, system_context: { entries: [] }, "remote/s1": 1, "tenant/ada/remote/team": team })
+    await a.database.select(choice)
+    await a.database.flush()
+
+    const b = await start({}, true)
+    await b.database.ready()
+    await b.database.flush()
+    assert.equal(b.database.status().pending_writes, 0)
+    const [rows] = await driver.batch([["SELECT k,v FROM bots_kv"]])
+    const clean = { ...team, bots: [{ id: "chief" }] }
+    assert.deepEqual(Object.fromEntries(rows.map(({ k, v }) => [k, decode(v)])),
+      { ...owned, team: clean, "tenant/ada/remote/team": clean })
+  })
+
   test(name + " saves edits and deletions made while a write is in progress", { skip }, async t => {
     const { start } = await setup(t)
     const a = await start(owned)

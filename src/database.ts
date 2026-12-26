@@ -221,6 +221,8 @@ export class Database {
       this.local.put(installationKey, id)
       this.local.put(stateKey, choice)
       this.local.delete(restoringKey)
+      // This installation owns the database now, so the tracked store also removes retired records there.
+      cleanupRemoved(this.kv, true)
       // Resume restored work.
       await this.wake(Date.now() + 1000)
     } else {
@@ -282,7 +284,6 @@ export class Database {
       }
       if (rows.length < 20) {
         save()
-        cleanupRemoved(this.local, true)
         return
       }
     }

@@ -66,7 +66,7 @@
         "Durable and blob backends are chosen independently.",
         "With D1, Hyperdrive or direct MySQL, the Durable Object or local SQLite file is the working copy for synchronous reads. Record each change in the durable outbox before committing it to the database.",
         "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces.",
-        "Schema version 3 and startup cleanup delete retired bots_kv keys system_context, worksheet/*, storage/config, remote/*, remote-alias/* and chat_send_mode, and strip routing from stored bot records. Blasto decides which keys to drop. Cleanup runs at boot migration and after database restore, writes an instance-local completion marker, and later requests skip the store scan until the next forced run."
+        "Schema version 3 and startup cleanup delete retired bots_kv keys system_context, worksheet/*, storage/config, remote/*, remote-alias/* and chat_send_mode, and strip routing from stored bot records. Blasto decides which keys to drop and matches names only after the tenant namespace, so user and workspace IDs such as remote or login never match. After a restore the changes are also saved to the connected database. Cleanup runs at boot migration and after database restore, writes an instance-local completion marker, and later requests skip the store scan until the next forced run."
       ]
     },
     "auth": {

@@ -22,7 +22,8 @@ import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attac
 import { viewportOk } from "./browser.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
-import { backoff, jobCheck, lateNote, turnRotate, workBusy } from "./polling.blasto";
+import { assetCache, assetSeen } from "./delivery.blasto";
+import { backoff, chatPolling, jobCheck, lateNote, turnRotate, workBusy } from "./polling.blasto";
 import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
 
 function dispatch(op: string, input: string): string {
@@ -140,6 +141,9 @@ function dispatch(op: string, input: string): string {
     if (op === "job-check") return jobCheck(input);
     if (op === "work-busy") return workBusy(input);
     if (op === "turn-rotate") return turnRotate(input);
+    if (op === "chat-polling") return chatPolling();
+    if (op === "asset-cache") return assetCache(input);
+    if (op === "asset-seen") return assetSeen(input) ? "yes" : "no";
     return "!unknown";
 }
 
@@ -281,3 +285,8 @@ test(dispatch("sso-cooldown", "[\"signed_in\"]") === "0");
 test(dispatch("sso-cooldown", "[\"signed_out\"]") === "0");
 test(dispatch("sso-cooldown", "[\"started\"]") === "keep");
 test(dispatch("sso-cooldown", "[\"failed\"]") === "keep");
+test(dispatch("chat-polling", "") === "{\"active\":1500,\"idle\":6000,\"hidden\":60000}");
+test(dispatch("asset-cache", "{\"flags\":{\"current\":true},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "public, max-age=31536000, immutable");
+test(dispatch("asset-cache", "{\"flags\":{\"current\":false},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "public, max-age=300, stale-while-revalidate=86400");
+test(dispatch("asset-seen", "{\"flags\":{},\"texts\":{\"etag\":\"\\\"a\\\"\",\"seen\":\"\\\"x\\\", W/\\\"a\\\"\"},\"numbers\":{},\"lists\":{}}") === "yes");
+test(dispatch("asset-seen", "{\"flags\":{},\"texts\":{\"etag\":\"\\\"a\\\"\",\"seen\":\"\\\"ab\\\"\"},\"numbers\":{},\"lists\":{}}") === "no");

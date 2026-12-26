@@ -1,4 +1,4 @@
-import { BlastoRuntimeError, blastoFailure, invoke, recall } from "./blasto-runtime.ts"
+import { BlastoRuntimeError, blastoFailure, decide, invoke, recall } from "./blasto-runtime.ts"
 import type { App, Config } from "./app.ts"
 import type { Database } from "./database.ts"
 import { cleanupRemoved } from "./cleanup.ts"
@@ -6,7 +6,7 @@ import { appSwitcher, configuredSwitcherUrls, switcherIcon } from "./app-switche
 import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
-import { css, js } from "./blasto-ui.ts"
+import { css, cssHash, js, jsHash } from "./blasto-ui.ts"
 import { billingLocked } from "./ui.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { localize, translator } from "./i18n/messages.ts"
@@ -15,9 +15,9 @@ function loopback(url: URL) {
   return /^https?:$/.test(url.protocol) && recall("loopback", [url.hostname]) === "yes"
 }
 
-const assets: Record<string, [string, string] | undefined> = {
-  "/blasto-ui.css": [css, "text/css"],
-  "/blasto-ui.js": [js, "text/javascript"],
+const assets: Record<string, [string, string, string] | undefined> = {
+  "/blasto-ui.css": [css, "text/css", cssHash],
+  "/blasto-ui.js": [js, "text/javascript", jsHash],
 }
 
 export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>, database?: Database) {
@@ -29,10 +29,16 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     if (route === "probe") return Response.json({ ok: true })
     // Public brand files, also needed by the sign-in and renewal pages.
     const asset = req.method === "GET" && assets[url.pathname]
-    if (asset) return new Response(asset[0], { headers: {
-      "Content-Type": asset[1] + "; charset=utf-8", "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=" + (url.search ? "31536000, immutable" : "3600"),
-    } })
+    if (asset) {
+      const [body, type, hash] = asset
+      const etag = '"' + hash + '"'
+      const headers = {
+        "Content-Type": type + "; charset=utf-8", "X-Content-Type-Options": "nosniff", ETag: etag,
+        "Cache-Control": recall("asset-cache", { current: url.searchParams.get("v") === hash }),
+      }
+      const seen = decide("asset-seen", { seen: req.headers.get("If-None-Match") ?? "", etag })
+      return seen === "yes" ? new Response(null, { status: 304, headers }) : new Response(body, { headers })
+    }
     const icon = req.method === "GET" && switcherIcon(url.pathname)
     if (icon) return icon
     const manifest = await license.authorize()

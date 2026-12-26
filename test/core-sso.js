@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 
-const { gate } = await import("../src/auth.ts")
+const { digest, gate } = await import("../src/auth.ts")
 const { App } = await import("../src/app.ts")
 const { loginPage, ssoPage } = await import("../src/ui.ts")
 const { catalogs: { en, es } } = await import("../src/i18n/messages.ts")
@@ -202,6 +202,40 @@ test("Core is asked again after 15 seconds and a withdrawn permission ends the s
   advance(15001)
   assert.equal(await c.state(), 401)
   assert.deepEqual(c.sessions(), [])
+})
+
+test("requests that arrive together share one Core check, and a refusal ends them all", async t => {
+  const c = client(), advance = clock(t)
+  await c.login()
+  const start = c.count("/introspect"), answer = c.core.fetch
+  c.core.fetch = async request => { await new Promise(resolve => setTimeout(resolve, 20)); return answer(request) }
+  const together = () => Promise.all([c.state(), c.state(), c.state()])
+  advance(15001)
+  assert.deepEqual(await together(), [200, 200, 200])
+  assert.equal(c.count("/introspect"), start + 1)
+  // The answer is shared only while it is on the way.
+  advance(15001)
+  c.core.down = true
+  assert.deepEqual(await together(), [503, 503, 503])
+  c.core.down = false
+  assert.equal(await c.state(), 200)
+  assert.equal(c.count("/introspect"), start + 3)
+  advance(15001)
+  c.core.user = noAccess
+  assert.deepEqual(await together(), [401, 401, 401])
+  assert.deepEqual(c.sessions(), [])
+})
+
+test("each Core session is checked on its own", async t => {
+  const c = client(), advance = clock(t)
+  await c.login()
+  const [key] = c.sessions()
+  c.map.set("sso_session:" + await digest("other"), { ...c.map.get(key), core_sid: "other-sid", sub: "u2" })
+  advance(15001)
+  // The fake Core answers with the first person for both, which must not admit the second.
+  const other = c.send("/api/state", { cookies: false, headers: { Authorization: "Bearer other" } })
+  assert.deepEqual([await c.state(), (await other).status], [200, 401])
+  assert.deepEqual(c.core.calls.slice(-2).map(call => call.form.get("token")).sort(), ["core-sid", "other-sid"])
 })
 
 test("an outage refuses requests without signing anyone out", async t => {

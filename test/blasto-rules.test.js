@@ -250,6 +250,11 @@ const rules = {
   "stopped-reply": [[{ received: true }, "partial"], [{ received: false }, "note"]],
   "work-busy": [[{ late: false }, "yes"], [{ late: true }, "no"]],
   "turn-rotate": [[{ late: false }, "keep"], [{ late: true }, "rotate"]],
+  "chat-polling": [[{}, { active: 1500, idle: 6000, hidden: 60000 }]],
+  "asset-seen": [[{ etag: '"a"', seen: '"x", W/"a"' }, "yes"], [{ etag: '"a"', seen: "*" }, "yes"],
+    [{ etag: '"a"', seen: '"ab"' }, "no"], [{ etag: '"a"', seen: "" }, "no"]],
+  "asset-cache": [[{ current: true }, "public, max-age=31536000, immutable"],
+    [{ current: false }, "public, max-age=300, stale-while-revalidate=86400"]],
   "job-check": [
     [poll, { action: "wait", late: false, note: "", seen: "running", failures: 0, delay: 2000 }],
     ...["waiting", "queued"].map(status => [{ ...poll, status }, { action: "wait", seen: status }]),

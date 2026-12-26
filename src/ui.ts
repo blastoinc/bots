@@ -1,3 +1,4 @@
+import { recall } from "./blasto-runtime.ts"
 import { switcherMenu } from "./app-switcher.ts"
 import { switcherScript, topBar, topBarStyle } from "./app-switcher-ui.ts"
 import { aiKeysScript } from "./ai_keys_ui.ts"
@@ -118,6 +119,7 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 .bubble.user{align-self:flex-end;width:fit-content;max-width:76%;padding:10px 16px;border-radius:18px;background:var(--bubble)}
 .bubble:not(.user){font:var(--reply);color:var(--soft)}
 #log>.bubble:not(.user,:last-child){padding-bottom:var(--reply-gap);border-bottom:1px solid var(--reply-line)}
+.bubble[aria-busy=true]{opacity:.65}
 .bubble form{margin-top:12px;white-space:normal;font:400 15px/1.5 var(--blasto-font-body)}
 .bubble small{margin-top:6px;font-family:var(--blasto-font-body)}
 .who{display:flex;align-items:center;gap:8px;margin-bottom:6px;font:500 13px/1.4 var(--blasto-font-body);color:var(--muted)}
@@ -356,6 +358,13 @@ const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 // Technical detail stays reachable, but closed until someone asks for it.
 const tech=text=>text?'<details class="tech"><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
 let state,current,room,timer,version=0,last='',newest='',navQuery='',parkedFrom='',recents=[],showArchived=false,chatMenuId='',spaces=[]
+// How often to read, from blasto/polling.blasto. Coming back to the tab reads at once.
+const paces=${recall("chat-polling", {})}
+const pace=busy=>document.hidden?paces.hidden:busy?paces.active:paces.idle
+let reading=0,again=false,wake=()=>{},wakePanel=()=>{}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){wake();wakePanel()}})
+// Chats opened before, in memory only, and messages that failed after the person moved to another chat.
+const opened=new Map(),unsent=new Map()
 ${markdownScript}
 // Only bots write Markdown. What a person types stays exactly as typed.
 const messageBody=(text,fromBot)=>fromBot?renderMarkdown(text):'<div>'+esc(text)+'</div>'
@@ -404,6 +413,11 @@ async function viewed(unread,parent){
 }
 // Views without a conversation still keep badges current.
 async function watch(v){
+  clearTimeout(timer)
+  if(v!==version)return
+  wake=()=>watch(v)
+  if(reading===v)return
+  reading=v
   try{
     const unread=await api('state/unread')
     if(v===version)badges(unread)
@@ -411,7 +425,8 @@ async function watch(v){
   }catch(error){
     if(v===version)connection(error)
   }finally{
-    if(v===version)timer=setTimeout(()=>watch(v),6000)
+    if(reading===v)reading=0
+    if(v===version)timer=setTimeout(()=>watch(v),pace(false))
   }
 }
 ${actionScript}
@@ -448,6 +463,7 @@ function displayRole(bot){
 }
 ${themeScript}
 async function load(id=current?.id){
+  const shared=api('spaces').catch(()=>({spaces:[]}))
   try { state=await api('state') }
   catch(error){
     applyLanguage(document.documentElement.lang)
@@ -455,6 +471,7 @@ async function load(id=current?.id){
     if(!wide.matches)BlastoUI.openNavSheet(sheet,$('menu'))
     throw error
   }
+  opened.clear()
   helpCenter.identify(state)
   applyLanguage(state.settings.locale)
   appSwitch.identify(state)
@@ -464,7 +481,8 @@ async function load(id=current?.id){
   badges(state.unread)
   $('model').innerHTML=options(modelOptions(),$('model').value||'auto',shortInfo)
   const first=state.bots.find(b=>!b.archived)?.id||state.rooms.find(r=>!r.archived)?.id
-  try{({spaces}=await api('spaces'))}catch{spaces=[]}
+  ;({spaces}=await shared)
+  if(spaces.length)drawNavList()
   select(id||(!state.onboarding.complete?'setup':first))
 }
 // Only an opaque sign-in ID may be known, so show a name only when it reads like one.
@@ -666,6 +684,7 @@ function select(id){
     }
     if(id)parkedFrom=''
   }
+  returnUnsent(id)
   usageSeen=''
   drawQueue($('queued'))
   sendButtons($('send'),null,false)
@@ -690,8 +709,13 @@ function select(id){
   }
   $('send').disabled=true
   $('draft').ariaLabel=$('draft').placeholder=t('direct',{name:current.name})
-  showLoading($('log'))
-  poll(++version)
+  openChat(id,++version)
+}
+// A chat opened before shows its last messages while the current ones load.
+function openChat(id,v){
+  if(opened.has(id))drawChat(opened.get(id),v)
+  else showLoading($('log'))
+  poll(v)
 }
 function clearErrors(){
   document.querySelectorAll('#composer .action-error,#setupChat .action-error').forEach(x=>x.remove())
@@ -919,13 +943,17 @@ function openThread(id){
   const send=form.lastChild.querySelector('button')
   const other=null
   const open=()=>panel.firstChild===root&&!panel.hidden
-  let wait,seen
+  let wait,seen,busyReading,readAgain,sending
   root.querySelector('button').onclick=()=>panel.hidden=true
   async function refresh(){
-    if(!open())return
+    clearTimeout(wait)
+    if(!open()||sending||document.hidden&&seen)return
+    if(busyReading){readAgain=true;return}
+    busyReading=true
+    readAgain=false
     try{
       const [{parent,messages,thinking,queued},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
-      if(!open())return
+      if(!open()||sending||readAgain)return
       connection()
       viewed(unread,id)
       working(busy,thinking,[parent,...messages])
@@ -943,10 +971,12 @@ function openThread(id){
     }catch(error){
       if(open())connection(error)
     }finally{
+      busyReading=false
       clearTimeout(wait)
-      if(open())wait=setTimeout(refresh,busy.hidden?6000:1500)
+      if(open())wait=setTimeout(refresh,readAgain?0:pace(!busy.hidden))
     }
   }
+  wakePanel=refresh
   text.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
       e.preventDefault()
@@ -960,19 +990,40 @@ function openThread(id){
     run(button,'send',async()=>{
       const value=text.value.trim()
       if(!value)return CANCELLED
+      const sent=showSent(log,busy.hidden?null:waiting,value)
+      text.value=''
+      sending=true
       try{
         await api(path,'POST',{text:value,parent_id:id,...turn(),send_mode:'queue'})
-        if(text.value.trim()===value)text.value=''
-      }finally{refresh()}
+        sent.done()
+        seen=''
+      }catch(error){
+        sent.undo()
+        text.value=joined(value,text.value)
+        throw error
+      }finally{
+        sending=false
+        refresh()
+      }
     },{toast:false,once:true})
   }
   refresh()
 }
+// One read at a time. A read asked for meanwhile starts right after the running one, whose answer may be too old.
 async function poll(v){
+  clearTimeout(timer)
+  if(v!==version)return
+  wake=()=>poll(v)
+  if(reading===v){again=true;return}
+  reading=v
+  again=false
+  const id=current.id
   try{
-    const [{messages,thinking,queued,vibe,context_usage},unread]=await Promise.all([api(thread()),api('state/unread')])
-    if(v!==version)return
+    const [data,unread]=await Promise.all([document.hidden&&last?null:api(thread()),api('state/unread')])
+    if(v!==version||again)return
     connection()
+    if(!data)return badges(unread)
+    const {messages,thinking,queued}=data
     if(current.kind==='shared_space'){
       badges(unread)
     }else{
@@ -981,30 +1032,82 @@ async function poll(v){
     working($('thinking'),thinking,messages)
     $('send').disabled=current.kind==='shared_space'&&!current.can_post
     sendButtons($('send'),null,!!thinking)
-    const id=current.id
     drawQueue($('queued'),queued,thread(),'',()=>{if(current?.id===id)poll(version)})
-    const tail=messages.at(-1)?.id||'empty'
-    const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
-    if(last===key)return
-    last=key
-    $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
-      '<div class="empty"><h2>'+t('greeting')+'</h2></div>'
-    questionForms($('log'),messages,async answer=>{
-      if($('send').disabled)throw Error(t('threadBusy'))
-      await api(thread(),'POST',{answer,...turn(),send_mode:'queue'})
-      if(v===version){markConversationActive(current.id);clearTimeout(timer);poll(v)}
-    })
-    // A new reply count alone should not move the reader.
-    if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
-    newest=tail
+    opened.delete(id)
+    opened.set(id,messages)
+    if(opened.size>20)opened.delete(opened.keys().next().value)
+    drawChat(messages,v)
   }catch(error){
-    if(v===version)connection(error)
+    if(v!==version)return
+    // Someone who lost access must not keep reading a saved copy.
+    if(error.status===403||error.status===404){
+      opened.delete(id)
+      last=''
+      $('log').textContent=''
+    }
+    connection(error)
   }finally{
+    if(reading===v)reading=0
     if(v===version){
       clearTimeout(timer)
-      timer=setTimeout(()=>poll(v),$('thinking').hidden?6000:1500)
+      timer=setTimeout(()=>poll(v),again?0:pace(!$('thinking').hidden))
     }
   }
+}
+function drawChat(messages,v){
+  const tail=messages.at(-1)?.id||'empty'
+  const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
+  if(last===key)return
+  last=key
+  $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
+    '<div class="empty"><h2>'+t('greeting')+'</h2></div>'
+  questionForms($('log'),messages,async answer=>{
+    if($('send').disabled)throw Error(t('threadBusy'))
+    await api(thread(),'POST',{answer,...turn(),send_mode:'queue'})
+    if(v===version){markConversationActive(current.id);poll(v)}
+  })
+  // A new reply count alone should not move the reader.
+  if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
+  newest=tail
+}
+// Shows a message at once, in the queue while a bot replies. done keeps it until the next read and undo removes it.
+function showSent(log,queue,text,files=[],shared=false){
+  const names=files.map(({file})=>file.name),host=queue||log
+  const box=document.createElement('div')
+  box.innerHTML=queue?'<div class="row" role="listitem"><span class="badge">'+t(queue.children.length?'queued':'nextUp')+'</span><span class="t">'+esc(text||names.join(', '))+'</span></div>':
+    bubble(shared?{author:{kind:'human',display_name:t('you')},content:text}:{sender_type:'user',text})
+  const item=box.firstChild,empty=log.querySelector('.empty')
+  item.setAttribute('aria-busy','true')
+  if(queue)delete queue.dataset.key
+  else{
+    if(names.length)item.insertAdjacentHTML('beforeend','<div class="files">'+names.map(name=>'<span class="badge">'+esc(name)+'</span>').join('')+'</div>')
+    if(empty)empty.hidden=true
+  }
+  host.hidden=false
+  host.append(item)
+  log.scrollTop=log.scrollHeight
+  return {
+    done(){item.removeAttribute('aria-busy')},
+    undo(){
+      item.remove()
+      if(queue)queue.hidden=!queue.children.length
+      else if(empty)empty.hidden=false
+    },
+  }
+}
+const joined=(...texts)=>texts.filter(text=>text.trim()).join('\n')
+// Text typed since then stays below the message that comes back.
+function giveBack(id,draft,files){
+  if(current?.id!==id)return unsent.set(id,{draft,files})
+  $('draft').value=joined(draft,$('draft').value)
+  pending=[...files,...pending]
+  drawFiles()
+}
+function returnUnsent(id){
+  const message=unsent.get(id)
+  if(!message)return
+  unsent.delete(id)
+  giveBack(id,message.draft,message.files)
 }
 $('draft').onkeydown=e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
@@ -1022,20 +1125,25 @@ function sendDraft(button){
   run(button,'send',async()=>{
     const draft=$('draft').value,text=draft.trim(),files=pending
     if(!text&&!files.length)return CANCELLED
-    const v=++version
+    const id=current.id
+    version++
     clearTimeout(timer)
+    const path=thread(),shared=current.kind==='shared_space'
+    const body=shared?{content:text}:{text,...turn(),send_mode}
+    const sent=showSent($('log'),$('thinking').hidden?null:$('queued'),text,files,shared)
+    $('draft').value=''
+    clearFiles()
     try{
-      const path=thread(),shared=current.kind==='shared_space'
-      const body=shared?{content:text}:{text,...turn(),send_mode}
-      Object.assign(body,await uploadFiles(files,shared?{space_id:current.id}:{thread_id:current.id}))
+      Object.assign(body,await uploadFiles(files,shared?{space_id:id}:{thread_id:id}))
       await api(path,'POST',body)
-      if(v===version){
-        if(!shared)markConversationActive(current.id)
-        if($('draft').value===draft)$('draft').value=''
-        pending=pending.filter(x=>!files.includes(x))
-        drawFiles()
-      }
-    }finally{if(v===version)poll(v)}
+      sent.done()
+      if(!shared)markConversationActive(id)
+      if(current?.id===id)last=''
+    }catch(error){
+      sent.undo()
+      giveBack(id,draft,files)
+      throw error
+    }finally{if(current?.id===id)poll(version)}
   },{toast:false,once:true})
 }
 function input(label,key,value='',type='text',extra=''){
@@ -1267,9 +1375,9 @@ async function openSpace(id){
     clearFiles()
   }
   $('draft').placeholder=t('direct',{name:current.name})
-  showLoading($('log'))
+  returnUnsent(id)
   $('send').disabled=true
-  poll(v)
+  openChat(current.id,v)
 }
 function shareChat(id){
   const chat=[...state.bots,...state.rooms].find(x=>x.id===id)||current

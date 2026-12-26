@@ -721,3 +721,203 @@ test("Help Assistant formats answers and keeps questions plain", async t => {
   assert.equal(window.hacked, undefined)
   assert.deepEqual(page.errors, [])
 })
+
+/** A window that can move to the background and back. */
+function tabs({ window, document }) {
+  let hidden = false
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden })
+  return value => {
+    hidden = value
+    document.dispatchEvent(new window.Event("visibilitychange"))
+  }
+}
+const isRead = c => c.method === "GET" && c.path.endsWith("/messages")
+const isSend = c => c.method === "POST" && c.path.endsWith("/messages")
+const held = () => {
+  const gate = {}
+  gate.answer = new Promise(resolve => { gate.open = (body, status = 200) => resolve(Response.json(body, { status })) })
+  return gate
+}
+
+test("the page starts with one request per answer, side by side", async t => {
+  const state = held()
+  let blocked = true
+  const { $, calls, errors } = await open(t, { reply: ({ path }) => path === "/api/state" && blocked ? state.answer.then(() => undefined) :
+    path === "/api/app-switcher" ? Response.json({ switcher: { revision: 1, entitled_apps: [] } }) : undefined })
+  await until(() => calls.some(c => c.path === "/api/state"), "state")
+  assert.ok(calls.some(c => c.path === "/api/spaces"), "Shared chats do not wait for the state")
+  blocked = false
+  state.open({})
+  await until(() => $("newChat"), "sidebar")
+  await until(() => calls.some(c => c.path === "/api/state/unread"), "first read")
+  for (const path of ["/api/state", "/api/spaces", "/api/app-switcher", "/api/profile/theme"])
+    assert.equal(calls.filter(c => c.path === path).length, 1, path)
+  assert.deepEqual(errors, [])
+})
+
+test("shared chats are listed after a reload even when the open chat is already a recent one", async t => {
+  const page = await workspace(t, { reply: ({ path, method }) => path === "/api/spaces" && method === "GET"
+    ? Response.json({ spaces: [{ id: "s1", name: "Launch team", can_post: true }] }) : undefined })
+  await until(() => page.$("nav").textContent.includes("Launch team"), "shared chat")
+  assert.deepEqual(page.errors, [])
+})
+
+test("a hidden tab reads only unread counts, and coming back reads the chat at once", async t => {
+  const page = await workspace(t)
+  const { $, window, calls } = page
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  const hide = tabs(page)
+  hide(true)
+  assert.equal(window.eval("pace(true)"), 60000)
+  let before = calls.length
+  await window.eval("poll(version)")
+  assert.deepEqual(calls.slice(before).map(c => c.path), ["/api/state/unread"])
+  before = calls.length
+  hide(false)
+  assert.equal(calls.slice(before).filter(isRead).length, 1)
+  assert.deepEqual([window.eval("pace(true)"), window.eval("pace(false)")], [1500, 6000])
+})
+
+test("chat reads never overlap, and a request made meanwhile runs right after", async t => {
+  let gate
+  const page = await workspace(t, { reply: c => isRead(c) && gate ? gate.answer : undefined })
+  const { $, window, calls } = page
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  gate = held()
+  const before = calls.length, reads = () => calls.slice(before).filter(isRead).length
+  window.eval("poll(version);poll(version);poll(version)")
+  await wait(30)
+  assert.equal(reads(), 1)
+  const first = gate
+  gate = undefined
+  first.open({ messages: [], thinking: false })
+  await until(() => reads() === 2, "one more read")
+  await wait(50)
+  assert.equal(reads(), 2)
+})
+
+test("a sent message shows at once and stays until the chat is read again", async t => {
+  const send = held()
+  const messages = []
+  const page = await workspace(t, { reply: c => isSend(c) ? send.answer : isRead(c) ? Response.json({ messages, thinking: false }) : undefined })
+  const { $, errors } = page
+  await createBot(page, "Ada")
+  await until(() => $("log").querySelector(".empty"), "empty chat")
+  $("draft").value = "Hello <b>Ada</b>"
+  $("send").click()
+  const bubble = $("log").querySelector(".bubble.user")
+  assert.match(bubble.textContent, /Hello <b>Ada<\/b>/)
+  assert.equal(bubble.getAttribute("aria-busy"), "true")
+  assert.equal($("log").querySelector(".empty").hidden, true)
+  assert.equal($("draft").value, "")
+  $("draft").value = "Next thought"
+  messages.push({ id: "u1", sender: "You", sender_type: "user", text: "Hello <b>Ada</b>", created_at: Date.now() })
+  send.open({ id: "u1" })
+  await until(() => !bubble.isConnected, "read again")
+  assert.equal($("log").querySelectorAll(".bubble").length, 1, "The message is never shown twice")
+  assert.equal($("draft").value, "Next thought", "What was typed meanwhile stays")
+  assert.deepEqual(errors, [])
+})
+
+test("a failed message leaves the chat and comes back with files and later text", async t => {
+  const send = held()
+  const page = await workspace(t, { reply: c => isSend(c) ? send.answer :
+    c.path === "/api/attachments" ? Response.json({ attachment: { id: "f1" } }) : undefined })
+  // Uploads carry FormData, which the harness cannot parse as JSON.
+  const { $, window, calls } = page, request = window.fetch
+  window.fetch = (path, init) => request(path, init?.body instanceof window.FormData ? { ...init, body: undefined } : init)
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  window.eval("addFiles([new File(['hello'],'note.txt',{type:'text/plain'})])")
+  $("draft").value = "First"
+  $("send").click()
+  assert.match($("log").querySelector(".bubble.user").textContent, /First.*note\.txt/s)
+  assert.equal($("attachments").hidden, true)
+  await until(() => calls.some(isSend), "sending")
+  $("draft").value = "Second"
+  send.open({ error: "Broken" }, 500)
+  await until(() => !$("log").querySelector(".bubble"), "removed")
+  assert.equal($("draft").value, "First\nSecond")
+  assert.match($("attachments").textContent, /note\.txt/)
+  assert.equal($("log").querySelector(".empty").hidden, false)
+  await until(() => $("composer").querySelector(".action-error:not([hidden])"), "error")
+  assert.equal($("composer").querySelectorAll(".action-error:not([hidden])").length, 1)
+})
+
+test("a message that fails after leaving the chat waits in that chat only", async t => {
+  const send = held()
+  const page = await workspace(t, { reply: c => isSend(c) ? send.answer : undefined })
+  const { $, window, calls } = page
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  const id = window.eval("current.id")
+  $("draft").value = "For Ada"
+  $("send").click()
+  await until(() => calls.some(isSend), "sending")
+  window.select("chief")
+  send.open({ error: "Broken" }, 500)
+  await until(() => window.eval("unsent.size") === 1, "kept")
+  assert.equal($("draft").value, "")
+  window.select(id)
+  assert.equal($("draft").value, "For Ada")
+  assert.equal(window.eval("unsent.size"), 0)
+})
+
+test("while a bot replies, a new message appears in the queue at once and leaves it after a failure", async t => {
+  const { page: { $, window }, chat } = await replying(t)
+  const send = held(), request = window.fetch
+  window.fetch = (path, init) => init?.method === "POST" && path.endsWith("/messages") ? send.answer : request(path, init)
+  $("draft").value = "Later"
+  $("send").click()
+  assert.equal($("queued").hidden, false)
+  assert.match($("queued").textContent, /Later/)
+  assert.doesNotMatch($("log").textContent, /Later/)
+  send.open({ error: "Full" }, 400)
+  await until(() => $("queued").hidden, "removed")
+  assert.equal($("draft").value, "Later")
+  assert.equal(chat.messages.length, 1)
+})
+
+test("a chat opened before shows at once, and access that ended clears it", async t => {
+  let gate, status = 200
+  const text = "Kept answer"
+  const messages = [{ id: "b1", sender: "Ada", sender_type: "bot", text, created_at: Date.now() }]
+  const page = await workspace(t, { reply: c => !isRead(c) || c.path.includes("/chief/") ? undefined :
+    gate ? gate.answer : Response.json(status === 200 ? { messages, thinking: false } : { error: "Not found" }, { status }) })
+  const { $, window, errors } = page
+  await createBot(page, "Ada")
+  await until(() => $("log").textContent.includes(text), "first visit")
+  const id = window.eval("current.id")
+  window.select("chief")
+  assert.doesNotMatch($("log").textContent, /Kept answer/)
+  await until(() => !$("send").disabled, "other chat")
+  gate = held()
+  window.select(id)
+  assert.match($("log").textContent, /Kept answer/)
+  assert.equal($("send").disabled, true, "Sending waits for the current state")
+  gate.open({ error: "Not found" }, 404)
+  await until(() => !$("log").textContent.includes(text), "cleared")
+  assert.equal(window.eval("opened.has(current.id)"), false)
+  assert.deepEqual(errors, [])
+})
+
+test("a reply in a thread shows at once and comes back after a failure", async t => {
+  const { page: { $, window }, chat } = await replying(t)
+  chat.thinking = false
+  chat.parent = chat.messages[0]
+  chat.messages = [{ id: "b1", sender: "Ada", sender_type: "bot", text: "Done", created_at: Date.now() }]
+  window.openThread("u1")
+  await until(() => $("panel").textContent.includes("Done"), "thread")
+  const send = held(), request = window.fetch
+  window.fetch = (path, init) => init?.method === "POST" && path.endsWith("/messages") ? send.answer : request(path, init)
+  const form = $("panel").querySelector("form"), text = form.querySelector("textarea")
+  text.value = "Thanks"
+  form.lastChild.querySelector("button").click()
+  assert.equal(text.value, "")
+  assert.match($("panel").querySelector("[aria-busy=true].bubble").textContent, /Thanks/)
+  send.open({ error: "Broken" }, 400)
+  await until(() => text.value === "Thanks", "given back")
+  assert.equal($("panel").querySelectorAll(".bubble").length, 2)
+})

@@ -15,7 +15,7 @@ export const markdownStyle = String.raw`
 .blasto-md hr{margin:1.25em 0}
 .blasto-md :is(pre,code){font:.875em/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .blasto-md code{padding:.12em .35em;background:var(--blasto-surface-hover);border-radius:5px}
-.blasto-md pre{padding:12px 14px;overflow-x:auto;white-space:pre;overflow-wrap:normal;background:var(--blasto-surface-hover);border:1px solid var(--line);border-radius:10px}
+.blasto-md pre{padding:12px 14px;overflow-x:auto;white-space:pre;tab-size:4;overflow-wrap:normal;background:var(--blasto-surface-hover);border:1px solid var(--line);border-radius:10px}
 .blasto-md pre code{padding:0;background:none;font:inherit}
 .blasto-md .md-table{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
 .blasto-md table{width:100%;border-collapse:collapse;font:400 .875em/1.5 var(--blasto-font-body)}
@@ -157,6 +157,12 @@ const renderMarkdown=(()=>{
   const quote=/^ {0,3}> ?/
   const item=/^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/
   const indent=line=>line.length-line.trimStart().length
+  // Removes up to n columns of indentation and keeps the rest as typed. A tab counts as four columns.
+  function outdent(line,n){
+    let i=0
+    for(;n>0&&(line[i]===' '||line[i]==='\t');i++)n-=line[i]==='\t'?4:1
+    return ' '.repeat(Math.max(0,-n))+line.slice(i)
+  }
   function cells(line){
     const row=line.trim(),parts=['']
     for(let i=0;i<row.length;i++){
@@ -180,7 +186,8 @@ const renderMarkdown=(()=>{
     return fence.test(line)||heading.test(line)||rule.test(line)||quote.test(line)||!!(m&&m[4]?.trim()&&(m[2].length===1||/^1[.)]$/.test(m[2])))
   }
 
-  function blocks(lines,depth,tight){
+  // lines have spaces for indentation and decide the structure. raw has the same lines as typed, for code.
+  function blocks(lines,raw,depth,tight){
     let html='',i=0
     while(i<lines.length){
       const line=lines[i]
@@ -189,9 +196,9 @@ const renderMarkdown=(()=>{
       if(depth<MAX_DEPTH){
         if(m=line.match(fence)){
           // An open fence runs to the end, so code shows while a reply is still arriving.
-          const close=new RegExp('^ {0,3}'+m[1][0]+'{'+m[1].length+',}\\s*$'),strip=new RegExp('^ {0,'+indent(line)+'}')
+          const close=new RegExp('^ {0,3}'+m[1][0]+'{'+m[1].length+',}\\s*$')
           const code=[]
-          for(i++;i<lines.length&&!close.test(lines[i]);i++)code.push(lines[i].replace(strip,''))
+          for(i++;i<lines.length&&!close.test(lines[i]);i++)code.push(outdent(raw[i],indent(line)))
           i++
           const lang=m[2].trim().match(/^[\w+#.-]+/)?.[0]
           html+='<pre><code'+(lang?' class="language-'+escape(lang)+'"':'')+'>'+escape(code.join('\n'))+'</code></pre>'
@@ -199,7 +206,7 @@ const renderMarkdown=(()=>{
         }
         if(indent(line)>3){
           const code=[]
-          for(;i<lines.length&&(indent(lines[i])>3||!lines[i].trim());i++)code.push(lines[i].slice(4))
+          for(;i<lines.length&&(indent(lines[i])>3||!lines[i].trim());i++)code.push(outdent(raw[i],4))
           html+='<pre><code>'+escape(code.join('\n').trimEnd())+'</code></pre>'
           continue
         }
@@ -211,31 +218,34 @@ const renderMarkdown=(()=>{
         }
         if(rule.test(line)){html+='<hr>';i++;continue}
         if(quote.test(line)){
-          const inner=[]
-          for(;i<lines.length&&quote.test(lines[i]);i++)inner.push(lines[i].replace(quote,''))
-          html+='<blockquote>'+blocks(inner,depth+1)+'</blockquote>'
+          const start=i,unquote=x=>x.replace(quote,'')
+          while(i<lines.length&&quote.test(lines[i]))i++
+          html+='<blockquote>'+blocks(lines.slice(start,i).map(unquote),raw.slice(start,i).map(unquote),depth+1)+'</blockquote>'
           continue
         }
         if(m=line.match(item)){
-          const base=m[1].length,kind=m[2].at(-1),ordered=m[2].length>1,items=[]
+          const base=m[1].length,kind=m[2].at(-1),ordered=m[2].length>1,items=[],raws=[]
+          const add=(row,typed=row)=>{items.at(-1).push(row);raws.at(-1).push(typed)}
           let loose=false,blank=false,width=0
           for(;i<lines.length;i++){
             const row=lines[i],own=row.match(item)
-            if(!row.trim()){blank=true;items.at(-1).push('');continue}
+            if(!row.trim()){blank=true;add('',outdent(raw[i],width));continue}
             // Models often indent nested items by two spaces, so that is enough here.
-            if(items.length&&indent(row)>base+1)items.at(-1).push(row.slice(Math.min(indent(row),width)))
+            if(items.length&&indent(row)>base+1)add(row.slice(Math.min(indent(row),width)),outdent(raw[i],width))
             else if(own&&own[2].at(-1)===kind&&own[2].length>1===ordered&&!rule.test(row)){
               const gap=own[3]?.length||1
               width=own[1].length+own[2].length+(gap>4?1:gap)
-              items.push([' '.repeat(gap>4?gap-1:0)+(own[4]||'')])
-            }else if(!blank&&!interrupts(row)&&!own&&!columns(lines,i))items.at(-1).push(row.trimStart())
+              items.push([])
+              raws.push([])
+              add(' '.repeat(gap>4?gap-1:0)+(own[4]||''))
+            }else if(!blank&&!interrupts(row)&&!own&&!columns(lines,i))add(row.trimStart())
             else break
             if(blank)loose=true
             blank=false
           }
           const tag=ordered?'ol':'ul',start=parseInt(m[2])
           html+='<'+tag+(ordered&&start!==1?' start="'+start+'"':'')+'>'+
-            items.map(x=>'<li>'+blocks(x,depth+1,!loose)+'</li>').join('')+'</'+tag+'>'
+            items.map((x,n)=>'<li>'+blocks(x,raws[n],depth+1,!loose)+'</li>').join('')+'</'+tag+'>'
           continue
         }
         if(align=columns(lines,i)){
@@ -258,7 +268,9 @@ const renderMarkdown=(()=>{
     }
     return html
   }
-  return text=>'<div class="blasto-md">'+blocks(String(text??'').replace(/\r\n?/g,'\n').split('\n')
-    .map(line=>line.replace(/^[ \t]+/,x=>x.replaceAll('\t','    '))),0)+'</div>'
+  return text=>{
+    const raw=String(text??'').replace(/\r\n?/g,'\n').split('\n')
+    return '<div class="blasto-md">'+blocks(raw.map(line=>line.replace(/^[ \t]+/,x=>x.replaceAll('\t','    '))),raw,0)+'</div>'
+  }
 })()
 `

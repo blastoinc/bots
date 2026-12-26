@@ -36,6 +36,17 @@ cases("inline and fenced code keep their text", [
   ['```"onload=x\ny\n```', "<pre><code>y</code></pre>"], ["Tree:\n\n    a\n      b", "<p>Tree:</p><pre><code>a\n  b</code></pre>"],
 ])
 
+const makefile = '<pre><code class="language-make">all:\n\tprintf &quot;done&quot;\n\t\tx\ty</code></pre>'
+cases("code keeps literal tabs, while tabs elsewhere still indent blocks", [
+  ['```make\nall:\n\tprintf "done"\n\t\tx\ty\n```', makefile], ['```make\nall:\n\tprintf "done"\n\t\tx\ty', makefile],
+  ['1. Run\n   ```make\n   all:\n   \tprintf "done"\n   \t\tx\ty\n   ```', `<ol><li>Run${makefile}</li></ol>`],
+  ['- Run\n\t```make\n\tall:\n\t\tprintf "done"\n\t\t\tx\ty\n\t```', `<ul><li>Run${makefile}</li></ul>`],
+  ['> ```make\n> all:\n> \tprintf "done"\n> \t\tx\ty\n> ```', `<blockquote>${makefile}</blockquote>`],
+  ["  ```\n  a\n  \tb\n  ```", "<pre><code>a\n\tb</code></pre>"], ["```\na\n\t\n  b\n```", "<pre><code>a\n\t\n  b</code></pre>"],
+  ["\tall:\n\t\tx", "<pre><code>all:\n\tx</code></pre>"],
+  ["- a\n\t- b\n\t\t- c", "<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>"], [">\ta\n> \tb", "<blockquote><p>a<br>b</p></blockquote>"],
+])
+
 cases("lists, nesting and numbering", [
   ["- a\n- b", "<ul><li>a</li><li>b</li></ul>"], ["* a\n+ b", "<ul><li>a</li></ul><ul><li>b</li></ul>"],
   ["1. a\n2. b", "<ol><li>a</li><li>b</li></ol>"], ["3) a\n4) b", '<ol start="3"><li>a</li><li>b</li></ol>'],

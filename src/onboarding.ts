@@ -69,6 +69,13 @@ function prompt(x: Setup): [string, string[]] {
 const connect = (s: Settings) =>
   recall("setup-start", { ask_database: false, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
 
+export function resume(x: Setup, s: Settings): Setup {
+  x.step = recall("setup-resume", {
+    step: x.step, has_url: !!s.core_url, has_token: !!s.core_token, has_providers: Object.keys(x.providers).length > 0,
+  }) as Step
+  return x
+}
+
 export function initial(s: Settings, saved?: Setup, _askDatabase = false): Setup {
   const x: Setup = {
     step: connect(s),
@@ -163,8 +170,8 @@ export async function advance(x: Setup, s: Settings, d: Record<string, unknown>,
   )
   const token = typeof d.token === "string" ? d.token.trim() : ""
   const { error, next, label: key } = rule<{ error: keyof typeof en | ""; next: Step; label: keyof typeof en | "" }>("setup-step", {
-    step: x.step, reply: reply ?? "", value, choice: x.choice ?? "", url_ok: validUrl(value), has_token: !!token,
-    has_database: !!database, has_providers: Object.keys(x.providers).length > 0,
+    step: x.step, reply: reply ?? "", value, choice: x.choice ?? "", url_ok: validUrl(value), has_token: !!token || !!s.core_token,
+    has_url: !!s.core_url, has_database: !!database, has_providers: Object.keys(x.providers).length > 0,
   })
   requireValue(!error, error ? en[error] : undefined)
   const label = key ? en[key] : reply

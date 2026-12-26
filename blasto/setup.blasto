@@ -42,7 +42,8 @@ export function setupStep(raw: string): string {
         if (chosen) return step("", "provider", "");
         return step(ownerRepo(value) ? "" : "enterRepo", "provider", "selectedRepo");
     }
-    if (current === "routing" || current === "database") return step("", "provider", "");
+    if (current === "database") return step("", connectStep(raw), "");
+    if (current === "routing") return step("", "provider", "");
     if (current === "provider") {
         const custom = ["Workers AI", "Ollama", "Custom"].includes(reply);
         return step(chosen ? "" : "choose", custom ? "endpoint" : "model", "");
@@ -59,4 +60,13 @@ export function setupStep(raw: string): string {
     if (current === "team")
         return step(chosen && flag(input, "has_providers") ? "" : "choose", reply === "Finish" ? "done" : "provider", "");
     return step("already", "", "");
+}
+
+// Saved database and routing steps resume without those questions.
+export function resumeStep(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const current = text(input, "step");
+    if (current === "database") return connectStep(raw);
+    if (current === "routing") return flag(input, "has_providers") ? "team" : "provider";
+    return current;
 }

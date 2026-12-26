@@ -14,7 +14,7 @@ import { remote, capabilities as remoteCapabilities } from "./remote_control.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
 import { approveWaitlist, approveWaitlistBulk, listWaitlist } from "./signup.ts"
 import { metadata as vcsMetadata, repository, vcsRequest, type VcsConfig } from "./vcs.ts"
-import { advance, initial, validUrl, view, type Setup } from "./onboarding.ts"
+import { advance, initial, resume, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
@@ -1374,8 +1374,7 @@ class Workspace {
         // A redeploy can supply previously missing credentials.
         if ((x.step === "url" && s.core_url) || (x.step === "token" && s.core_token))
           return initial(s, x)
-        if (x.step === "database" || x.step === "routing") x.step = x.providers && Object.keys(x.providers).length ? "team" : "provider"
-        return x
+        return resume(x, s)
       }
       const bot = bots.find((b) => b.id === id)
       const room = rooms.find((r) => r.id === id)

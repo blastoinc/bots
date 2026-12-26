@@ -1,3 +1,4 @@
+import { recall } from "./blasto-runtime.ts"
 import { d1, mysql, type Driver, type Statement } from "./drivers.ts"
 import { en, type Key } from "./i18n/messages.ts"
 
@@ -143,10 +144,11 @@ export class Database {
 
   /** Picks Hyperdrive when it is connected, otherwise D1, otherwise built-in storage. */
   async autoChoose() {
-    if (this.pinned || this.chosen) return
     const available = this.status().available
-    const provider = available.hyperdrive ? "hyperdrive" : available.d1 ? "d1" : "durable_object"
-    await this.select(standard(provider))
+    const provider = recall("database-choice", {
+      pinned: !!this.pinned, chosen: this.chosen, hyperdrive: !!available.hyperdrive, d1: !!available.d1,
+    })
+    if (provider) await this.select(standard(provider as Provider))
   }
 
   /** Applies a setup choice. Existing workspace data is copied in the background. */

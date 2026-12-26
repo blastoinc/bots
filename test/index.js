@@ -548,6 +548,14 @@ function concierge(t, bindings = {}) {
   return { ...app, calls, read, reply }
 }
 
+test("saved database setup resumes at the Core connection", async () => {
+  const { api, db } = setup()
+  db.put("onboarding", { step: "database", revision: 1, messages: [], providers: {} })
+  assert.equal((await api()).onboarding.step, "url")
+  db.put("onboarding", { step: "routing", revision: 2, messages: [], providers: {} })
+  assert.equal((await api()).onboarding.step, "provider")
+})
+
 test("Setup resumes at the saved step and stores the token only in settings", async t => {
   const prompts = []
   const { reply, api, read, db, reload, calls, writes } = concierge(t, {

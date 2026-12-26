@@ -1,3 +1,4 @@
+import { switcherMenu } from "./app-switcher.ts"
 import { switcherScript, topBar, topBarStyle } from "./app-switcher-ui.ts"
 import { aiKeysScript } from "./ai_keys_ui.ts"
 import { helpDialog, helpScript } from "./help_ui.ts"
@@ -577,7 +578,8 @@ function drawNavList(){
   $('nav').querySelectorAll('[data-chat-menu]').forEach(b=>b.onclick=e=>{e.stopPropagation();openChatMenu(b,b.dataset.chatMenu)})
 }
 function coreLink(label){
-  const base=appUrls.core||''
+  let base=appUrls.core||''
+  if(!base)try{base=JSON.parse($('blastoSwitcherApps').textContent).find(app=>app.id==='core')?.web_url||''}catch{}
   return base?'<a href="'+esc(base)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':''
 }
 function preferences(){
@@ -1227,7 +1229,7 @@ async function changeLanguage(e){
 ${switcherScript(lang)}
 ${helpScript}
 ${aiKeysScript}
-const appUrls=${JSON.stringify(urls).replaceAll("<", "\\u003c")}
+const appUrls=${JSON.stringify(Object.fromEntries(switcherMenu(hostname, urls).map(app => [app.id, app.web_url]))).replaceAll("<", "\\u003c")}
 const guardrails={
   discover(){},
   preview(){return Promise.resolve(true)},
@@ -1246,8 +1248,10 @@ const guardrails={
   }
 }
 async function openSpace(id){
+  if(!leaveForms())return
   clearTimeout(timer)
   const v=++version
+  const previous=current?.id
   current=spaces.find(x=>x.id===id)||spaces[0]
   if(current)current.kind='shared_space'
   room=null
@@ -1257,6 +1261,11 @@ async function openSpace(id){
   $('log').textContent=current?.description||''
   if(!current)return
   $('composer').hidden=!current.can_post
+  if(previous!==current.id){
+    $('draft').value=''
+    $('model').value='auto'
+    clearFiles()
+  }
   $('draft').placeholder=t('direct',{name:current.name})
   showLoading($('log'))
   $('send').disabled=true

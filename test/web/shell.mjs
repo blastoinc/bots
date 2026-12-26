@@ -227,6 +227,8 @@ test("Settings shows only appearance, language, sending and account, and signs o
   assert.ok($("modal").open && $("modal").contains(home))
   assert.equal(rows.length, 6)
   rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.aiKeys, en.accountName, en.licenseTitle, en.moreInCore][i])))
+  assert.deepEqual(Array.from(home.querySelectorAll("a"), a => a.getAttribute("href")),
+    ["https://core.blasto.dev", "https://core.blasto.dev", "https://core.blasto.dev"])
   assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
   const language = $("prefLanguage")
   language.value = "es"
@@ -687,6 +689,20 @@ test("chat, threads and shared spaces format bot replies and keep human text pla
   assertRich(draw({ content: rich, author: { kind: "bot", display_name: "Ada" } }), "space bot")
   assertPlain(draw({ content: rich, author: { kind: "human", display_name: "Bea" } }), "space human")
   assert.equal(window.hacked, undefined)
+  assert.deepEqual(page.errors, [])
+})
+
+test("opening a shared chat clears the previous draft and files", async t => {
+  const page = await workspace(t)
+  const { $, window } = page
+  await createBot(page, "Ada")
+  $("draft").value = "Private draft"
+  const { space } = await window.api("spaces", "POST", { name: "Team", description: "", scope: "workspace" })
+  await window.load()
+  await window.openSpace(space.id)
+  await until(() => $("topTitle").textContent === "Team", "shared chat")
+  assert.equal($("draft").value, "")
+  assert.equal($("attachments").hidden, true)
   assert.deepEqual(page.errors, [])
 })
 

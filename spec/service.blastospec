@@ -3041,3 +3041,270 @@
         {
           "method": "POST",
           "path": "/api/tasks/submit",
+          "required_request_fields": [
+            "prompt",
+            "title",
+            "kind",
+            "provider"
+          ],
+          "required_response_fields": [
+            "task_ids"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs/{id}",
+          "required_response_fields": [
+            "task_id",
+            "status"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/github/repos"
+        }
+      ],
+      "fallback_behavior": "For help, optionally call POST /api/help/ask with product bots, messages, language, platform, page and retrieved docs. Use bundled excerpts when unavailable. For jobs, send top-level difficulty, provider, model, auto_model_selection and optional speed_mode with X-Blasto-Surface bots, X-Blasto-Provider and X-Blasto-Model. Older Core versions ignore the last two. Read GET /api/ai/models first, falling back to model_catalog or legacy configured providers from GET /api/config and finally built-in suggestions. Allow 3 seconds per request and cache the catalog in memory for 30 seconds per workspace connection. Older Core versions may report only connected for availability. If key management is unavailable, return a localized error without storing a local copy or claiming the key was changed. If the theme profile is unavailable, keep the choice on the device and return synced false. If GitHub repository listing is unavailable, keep the manual URL or owner/repo field. For jobs, keep the user's message, post a system notice that Blasto Core is unavailable and never report an unsubmitted job as accepted. Jobs may add optional workspace_id and attachments. Each attachment has source (attachment or bot_file), workspace_id, id, name, category, size_bytes, content_type, download_path on Blasto Bots, searchable and fully_included, an optional archive manifest, and vision with image_data_url for images counted in the prompt. The prompt still works for Core versions that ignore them. When a user steers, call POST /api/jobs/{id}/stop once for the stopped job. If that fails or is unsupported, ignore the job and its result. Read optional message events from GET /api/jobs/{id} to keep the text written so far. Without them, post a short note that the reply was stopped."
+    },
+    {
+      "service": "core",
+      "interface": "core.voice.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "voice_presets",
+        "voice_overrides"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/voice-models"
+        }
+      ],
+      "fallback_behavior": "Use the client's built-in voice list and show which voice is in use."
+    },
+    {
+      "service": "core",
+      "interface": "core.workers.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "worker_telemetry",
+        "live_browser"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/nodes/{id}/telemetry"
+        },
+        {
+          "method": "GET",
+          "path": "/api/browser/session"
+        },
+        {
+          "method": "POST",
+          "path": "/api/browser/session"
+        }
+      ],
+      "fallback_behavior": "Show telemetry and the live browser as unavailable; never imply a takeover or hand back succeeded."
+    },
+    {
+      "service": "core",
+      "interface": "core.context.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "system_learned_context",
+        "bidirectional_sync",
+        "context_pin",
+        "context_forget"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync"
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/{id}/pin"
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/context/system/{id}"
+        }
+      ],
+      "fallback_behavior": "Show context as unsynced and retry pin and forget later; never report them as applied."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.workspace.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "health",
+        "chat",
+        "code"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/health",
+          "required_response_fields": [
+            "ok"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/chat",
+          "required_request_fields": [
+            "projectId",
+            "flow",
+            "model",
+            "message"
+          ],
+          "required_response_fields": [
+            "reply",
+            "model",
+            "family",
+            "speed"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/code",
+          "required_request_fields": [
+            "projectId",
+            "flow",
+            "model",
+            "message"
+          ],
+          "required_response_fields": [
+            "reply",
+            "model",
+            "family",
+            "speed"
+          ]
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable and keep the user's draft."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.vcs.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "vcs_github",
+        "vcs_bitbucket",
+        "vcs_origin",
+        "pipelines",
+        "pulls"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pipelines",
+          "required_response_fields": [
+            "pipelines"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/vcs/{provider}/repos/{owner}/{repo}/pulls",
+          "required_response_fields": [
+            "pulls"
+          ]
+        }
+      ],
+      "fallback_behavior": "Show source control as unavailable, not as an empty list, and disable rerun, comment and merge."
+    },
+    {
+      "service": "core",
+      "interface": "core.tenants.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "per_user_tenant_isolation",
+        "opt_in_system_wide_bot_scope",
+        "shared_human_bot_spaces"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/tenants/me"
+        },
+        {
+          "method": "GET",
+          "path": "/api/spaces"
+        },
+        {
+          "method": "POST",
+          "path": "/api/spaces"
+        }
+      ],
+      "fallback_behavior": "Deny access that cannot be verified and keep bots tenant-scoped; never widen scope or report a space change as saved."
+    },
+    {
+      "service": "core",
+      "interface": "core.email.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "cloudflare_send_email",
+        "email_preferences"
+      ],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/email/send"
+        },
+        {
+          "method": "GET",
+          "path": "/api/email/preferences"
+        },
+        {
+          "method": "PUT",
+          "path": "/api/email/preferences"
+        }
+      ],
+      "fallback_behavior": "Show email as unavailable; never report a message as sent or a preference as saved."
+    },
+    {
+      "service": "core",
+      "interface": "core.onboarding.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "guided_setup_wizard",
+        "architecture_walkthrough"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/onboarding/status"
+        }
+      ],
+      "fallback_behavior": "Show setup progress as unavailable, not complete, and keep the rest of the workspace usable. If Core walkthrough progress is missing or fails, skip the client acknowledgment and keep startup and login working."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.collaboration.v1",
+      "api_version": "v1",
+      "required_capabilities": [
+        "bot_activity_updates",
+        "bot_item_marking"
+      ],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/projects/{id}/activity"
+        },
+        {
+          "method": "POST",
+          "path": "/api/projects/{id}/activity"
+        },
+        {
+          "method": "POST",
+          "path": "/api/projects/{id}/marks"
+        }
+      ],
+      "fallback_behavior": "Report that Blasto Vibe is unavailable; never report an activity update or mark as posted."
+    }
+  ]
+}

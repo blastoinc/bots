@@ -18,7 +18,7 @@ SOURCE_EXT = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".dart", ".rs
 METHODS = "GET|POST|PUT|PATCH|DELETE|WS|HEAD|OPTIONS"
 QUOTE = "[\"'\x60]"
 # Route tables that match paths after the host strips this prefix.
-BLASTO_MOUNTS = {"blasto/remote.blasto": "/api", "blasto/trust.blasto": "/api/trust"}
+BLASTO_MOUNTS = {"blasto/trust.blasto": "/api/trust"}
 INTERP = r"\$(?:\w+|\{(?:[^{}]|\{[^}]*\})*\})"
 
 

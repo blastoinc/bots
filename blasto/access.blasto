@@ -74,9 +74,6 @@ export function gatePath(raw: string): string {
         const action = path.stripPrefix("/api/auth/verify-email/");
         return ["request", "confirm"].includes(action) ? "managed" : "other";
     }
-    for (const prefix of ["/api/context/system", "/api/worksheets"]) {
-        if (path === prefix || path.startsWith(prefix + "/")) return "structured";
-    }
     return "other";
 }
 

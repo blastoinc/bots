@@ -2,7 +2,7 @@ import { API_VERSION, type CoreCapabilities, type Raw } from "./core-client.ts"
 import { coreRequest, callCore, coreRoute, CoreError, type Settings } from "./core-connection.ts"
 import { catalogs, en, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
-import { object } from "./system-context.ts"
+import { object } from "./answers.ts"
 import { BlastoRuntimeError, decide, invoke, recall, rule } from "./blasto-runtime.ts"
 
 const base = "/api/trust"

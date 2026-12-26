@@ -44,12 +44,11 @@ test("only provisioned backends can be selected", async () => {
     assert.throws(() => storageConfig({ ...s3, S3_ENDPOINT }, "s3"))
   assert.throws(() => storageConfig({ ...s3, S3_PREFIX: "../" }, "s3"))
   const { api } = setup(s3)
-  await api("storage/config", "PUT", { backend: "s3", secret: "private" }, 400)
-  await api("storage/config", "PUT", { backend: "gcs" }, 400)
   assert.equal((await api("storage/status")).storage_backend, "durable_object")
-  await api("storage/config", "PUT", { backend: "s3" })
+  const selected = setup({ ...s3, STORAGE_BACKEND: "s3" })
+  assert.equal((await selected.api("storage/status")).storage_backend, "s3")
   // Capability names legitimately mention secrets.
-  const { capabilities, ...status } = await api("storage/status")
+  const { capabilities, ...status } = await selected.api("storage/status")
   assert.doesNotMatch(JSON.stringify(status), /secret|access/)
 })
 
@@ -95,7 +94,6 @@ test("R2 files retain legacy content after a backend switch and snapshots preser
   const { snapshot } = await api("snapshots", "POST")
   assert.doesNotMatch(new TextDecoder().decode(objects.get(snapshot.object_key)), /private-token/)
   assert.deepEqual((await api("snapshots")).snapshots, [snapshot])
-  await api("storage/config", "PUT", { backend: "durable_object" })
   await api("bots/chief/files/" + file.id, "PUT", { content: "second" })
   await api("threads/chief/messages", "POST", { text: "forget" })
   const path = "snapshots/" + snapshot.id + "/restore"
@@ -143,10 +141,8 @@ test("fleet normalization, version discovery and core actions", async t => {
   const health = await api("health/status")
   assert.equal(health.fleet.storage_backend, "hyperdrive")
   assert.equal(health.workers[0].last_context_sync_at, fleet.workers[0].last_context_sync_at)
-  assert.equal((await api("health/recover", "POST", { worker_id: "w1" })).status, "recovering")
+  assert.equal((  await api("health/recover", "POST", { worker_id: "w1" })).status, "recovering")
   assert.deepEqual(calls.at(-1), ["/api/workers/w1/recover", "POST", "{}"])
-  await api("storage/config", "PUT", { backend: "durable_object", sync_core: true })
-  assert.deepEqual(calls.at(-1), ["/api/storage/config", "PUT", '{"backend":"durable_object"}'])
   await api("health/recover", "POST", { worker_id: "../bad" }, 400)
 })
 

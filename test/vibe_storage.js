@@ -42,16 +42,13 @@ test("version and capabilities are additive for legacy teams", async () => {
       schedules: true, schedules_api_version: "v1",
       in_app_docs: true, help_assistant: true, attachments: true, context_budget: true,
       conversation_archive: true, chat_steer_queue: true,
-      system_context: true, worksheets: true, structured_questions: true,
       multi_tenant_workspaces: true, project_sharing: true, system_wide_bots: true,
       shared_spaces: true, vibe_bot_activity: true,
       browser_control: true, browser_stream: true, human_takeover: true,
       bot_browser_sessions: true, worker_telemetry: true,
-      remote_desktop_control: true, onepassword_connector: true, core_secrets_vault: true,
-      remote_credential_fill: true, remote_webauthn_bridge: true,
       vcs_api_version: 1, vcs_providers: ["github", "bitbucket", "origin"],
       smart_routing: true, ai_models: true, ai_keys: true, speed_modes: true,
-      vibe_bridge: true, bidirectional_context_sync: true, chat_project_actions: true,
+      vibe_bridge: true, chat_project_actions: true,
       storage: true, snapshots: true, fleet_health: true, worker_recovery: true,
       versioned_migrations: true, crash_recovery_rollback: true,
       storage_backends: {
@@ -129,48 +126,12 @@ test("remote Vibe uses the pinned bearer secret without persisting it", async t 
   assert.ok(!JSON.stringify([db.get("team"), await api("state")]).includes(token))
 })
 
-test("storage providers can be configured independently and tested offline", async () => {
+test("storage status reports the active backend", async () => {
   const { api } = setup()
-  const path = "storage/config"
-  const { config } = await api(path)
-  assert.equal(config.database.provider, "durable_object")
-  assert.equal(config.object_storage.provider, "r2")
-  for (const database of [
-    { provider: "d1", binding: "DB", database_id: "db-id" },
-    { provider: "hyperdrive", binding: "SQL", hyperdrive_id: "hd-id", connection_env: "DATABASE_URL" },
-    { provider: "durable_object" },
-  ]) {
-    const saved = await api(path, "PUT", { database })
-    assert.deepEqual(saved.config, { ...config, database })
-  }
-  for (const object_storage of [
-    { provider: "r2", binding: "R2", bucket: "bots", prefix: "files/" },
-    { provider: "s3", bucket: "bots", region: "us-east-1", access_key_env: "ACCESS", secret_key_env: "SECRET" },
-    { provider: "azure_blob", account: "bots", container: "files", credential_env: "AZURE" },
-    { provider: "gcs", bucket: "bots", project_id: "demo", credential_env: "GCS" },
-    { provider: "local" },
-  ]) {
-    const test = await api("storage/test", "POST", { object_storage })
-    assert.ok(test.ok && test.checks.every(c => c.ok))
-    await api(path, "POST", { object_storage })
-    assert.deepEqual((await api(path)).config, { database: config.database, object_storage })
-  }
-  const before = await api(path)
-  for (const invalid of [
-    { database: { provider: "d1", database_id: "db-id" } },
-    { database: { provider: "hyperdrive", binding: "bad binding", hyperdrive_id: "id" } },
-    { database: { provider: "unknown" } },
-    { object_storage: { provider: "r2", binding: "R2", endpoint: "https://host/?key=private" } },
-    { object_storage: { provider: "s3", secret_key: "private" } },
-    { object_storage: { provider: "azure_blob", account: "a", container: "b", credential_env: "?sig=private" } },
-    { object_storage: { provider: "gcs", bucket: "test" } },
-  ]) {
-    const test = await api("storage/test", "POST", invalid)
-    assert.ok(!test.ok && test.checks.some(c => !c.ok))
-    const error = await api(path, "PUT", invalid, 400)
-    assert.ok(!JSON.stringify([test, error]).includes("private"))
-    assert.deepEqual(await api(path), before)
-  }
+  const status = await api("storage/status")
+  assert.equal(status.storage_backend, "durable_object")
+  await api("storage/config", "GET", undefined, 404)
+  await api("storage/test", "POST", {}, 404)
 })
 
 test("a remote outage preserves the last linked context and chat history", async t => {

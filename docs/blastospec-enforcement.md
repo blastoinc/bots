@@ -14,7 +14,7 @@ Each check is `off`, `warn` or `required`. A check that is not set defaults to `
 
 This repository sets `coverage_check` and `require_spec` to `required`. A pull request that adds a route, command or screen must add it to the BlastoSpec. The other checks are `warn`.
 
-A `.blasto` route table that matches paths after the host strips a prefix needs an entry in `BLASTO_MOUNTS` in `scripts/blastospec_coverage.py`. The scan reads path literals, so list a route that is matched segment by segment, such as `/api/remote-sessions/{id}`, by hand.
+A `.blasto` route table that matches paths after the host strips a prefix needs an entry in `BLASTO_MOUNTS` in `scripts/blastospec_coverage.py`. The scan reads path literals, so list a route that is matched segment by segment, such as `/api/trust/{id}`, by hand.
 
 `python3 scripts/test_blastospec_coverage.py` tests the scan. The workflow runs it before the check.
 

@@ -2,7 +2,6 @@ import { decide, rule } from "./blasto-runtime.ts"
 import { signup, type SignupConfig } from "./signup.ts"
 import { requestLanguage, type Language } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
-import { api_version } from "./system-context.ts"
 import {
   autoName, clearSsoVisit, handleBackchannelLogout, handleCallback, noteSilentCheck, passwordLogin, publicUser, revokeAndLogout, sessionCookie,
   sessionName as coreSessionName, signedOutCookie, signedOutName, signInPage, SsoError, ssoPath, startLogin, userAccess, validateSession, type CoreUser, type SsoConfig,
@@ -268,10 +267,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
   const t = translator(lang)
   const method = req.method
-  const denied: Denied = (code, status, message = code) =>
-    gatePath(path) === "structured"
-      ? Response.json({ ok: false, api_version, error: { code, message: t(message) } }, { status, headers: noStore })
-      : fail(t(message), status)
+  const denied: Denied = (code, status, message = code) => fail(t(message), status)
   const get = method === "GET"
   const post = method === "POST"
   const admin = signup(env, http, lang, db)

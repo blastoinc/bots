@@ -35,8 +35,6 @@ const chat = { before: true, after: false, count: "", unit: "", hour: "", minute
 const job = { same_schedule: true, same_run: true, same_owner: true, same_bot: true, same_workspace: true,
   same_conversation: true, kind: "bots", status: "done" }
 const push = { kind: "web", endpoint: true, https: true, p256dh: true, auth: true, token: false, platform: "", device: true }
-const entry = { category: "goal", source_service: "core", confidence: 1, version: 1, utc_time: true }
-const newer = { time: 0, versions: 0, active: true, old_active: true, pinned: false, old_pinned: false }
 const redeem = { path: "invites/redeem", status: 200, ok: "true", has_error: false, redeemed: true, has_request: false, request_status: "" }
 
 // Each operation lists inputs with their exact answer. Objects match on the fields given here.
@@ -148,7 +146,7 @@ const rules = {
   "sso-cooldown": [[["checked"], "90"], [["signed_in"], "0"], [["signed_out"], "0"],
     ...["started", "continue", "denied", "failed", "missing", ""].map(outcome => [[outcome], "keep"])],
   attempts: [[[now, now - 1, now - 900_000], { blocked: false, recent: [now - 1] }], [[now, ...Array(5).fill(now - 1)], { blocked: true }]],
-  "gate-path": [[["/api/setup"], "managed"], [["/api/worksheets/a"], "structured"], [["/api/worksheetsx"], "other"]],
+  "gate-path": [[["/api/setup"], "managed"], [["/api/worksheets/a"], "other"], [["/api/worksheetsx"], "other"]],
   "sso-permit": [[permit, "no"], [{ ...permit, method: "GET" }, "yes"], [{ ...permit, path: "/api/help/ask" }, "yes"],
     [{ ...permit, method: "PUT", personal_key: true }, "yes"], [{ ...permit, personal_key: true }, "no"]],
   identifier: [[["a-b"], "yes"], [["a/b"], "no"], [[""], "no"]],
@@ -188,9 +186,6 @@ const rules = {
     [{ name: "bad name", org: "", description: "", project: "", account_id: "", has_private: false, private: false, has_auto_init: false, auto_init: false }, { error: "enterRepoName" }],
     [{ name: "app..v2", org: "", description: "", project: "", account_id: "", has_private: false, private: false, has_auto_init: false, auto_init: false }, { error: "enterRepoName" }],
     [{ name: "bots", org: "-bad", description: "", project: "", account_id: "", has_private: false, private: false, has_auto_init: false, auto_init: false }, { error: "enterOrg" }]],
-  "storage-fields": [[[{ name: "provider", state: "text", value: "s3", url: false }, { name: "bucket", state: "text", value: "a b", url: false },
-    { name: "prefix", state: "empty", value: "", url: false }, { name: "region", state: "blank", value: "", url: false }],
-  [{ name: "bucket", message: "Invalid storage identifier", keep: true }, { name: "region", message: "Required text", keep: false }]]],
   loopback: [[["app.localhost"], "yes"], [["127.0.0.1"], "yes"], [["localhost.evil.test"], "no"], [["evillocalhost"], "no"], [["127.0.0.2"], "no"]],
   "database-choice": [[{ pinned: false, chosen: false, hyperdrive: true, d1: true }, "hyperdrive"],
     [{ pinned: false, chosen: false, hyperdrive: false, d1: true }, "d1"],
@@ -215,21 +210,10 @@ const rules = {
   "schedule-delay": [[{ complete: false }, "4000"], [{ complete: true, paused: true }, "300000"], [{ complete: true, paused: false }, "30000"]],
   "schedule-job": [[job, "deliver"], [{ ...job, status: "running" }, "wait"], [{ ...job, same_owner: false }, "skip"], [{ ...job, kind: "vibe" }, "skip"]],
   "push-subscription": [[push, ""], [{ ...push, https: false }, "Push endpoint must use https"], [{ ...push, kind: "fcm" }, "Missing or invalid token"]],
-  "worksheet-answer": [[{ input_type: "select", allow_custom: false, values: ["a"], options: ["a"] }, ""], [{ input_type: "select", allow_custom: false, values: ["z"], options: ["a"] }, "Unknown option"],
-    [{ input_type: "text", allow_custom: false, values: ["a", "b"], options: [] }, "Choose one answer"]],
-  "worksheet-question": [[{ named: true, repeated: false, typed: true, input_type: "text", has_options: false }, "yes"], [{ named: true, repeated: false, typed: true, input_type: "select", has_options: false }, "no"]],
-  "worksheet-status": [[["submit", ""], "submitted"], [["", "draft"], "in_progress"]],
   "attachment-check": [[upload, ""], [{ ...upload, extension: ".exe" }, "attachmentBlocked"], [{ ...upload, sent: "text/html" }, "attachmentBlocked"], [{ ...upload, category: "" }, "attachmentType"],
     [{ ...upload, size: 0 }, "attachmentEmpty"], [{ ...upload, size: 0, nested: true }, "empty_entry"], [{ ...upload, size: 101 }, "attachmentTooLarge"], [{ ...upload, sent: "audio/wav" }, "attachmentMismatch"]],
   "attachment-total": [[{ count: 10, max_count: 10, bytes: 5, max_bytes: 5 }, ""], [{ count: 11, max_count: 10, bytes: 0, max_bytes: 5 }, "attachmentCount"], [{ count: 1, max_count: 10, bytes: 6, max_bytes: 5 }, "attachmentTotal"]],
   "attachment-disposition": [[{ inline: true, content_type: "image/png", inline_types: ["image/png"] }, "inline"], [{ inline: true, content_type: "text/plain", inline_types: ["image/png"] }, "attachment"]],
-  "memory-entry": [[entry, "yes"], [{ ...entry, confidence: 1.1 }, "no"], [{ ...entry, source_service: "x" }, "no"]],
-  "memory-merge": [[{ ...newer, time: 1 }, "replace"], [newer, "keep"], [{ ...newer, time: 9, versions: -1, old_active: false }, "keep"], [{ ...newer, time: -9, versions: 1, active: false }, "replace"]],
-  "memory-refused": [[{ same_source: true, active: true, version: 1 }, "yes"], [{ same_source: true, active: true, version: 2 }, "no"],
-    [{ same_source: false, active: true, version: 1 }, "no"], [{ same_source: true, active: false, version: 1 }, "no"]],
-  "memory-categories": [[["i prefer tea", "i prefer", "we use tabs", "hello"], ["preference", "", "convention", ""]]],
-  "remote-route": [[["PATCH", "/remote-sessions/a"], "yes"], [["POST", "/remote-sessions/a/webauthn/challenges/b/respond"], "yes"], [["DELETE", "/remote-sessions"], "no"], [["GET", "/secrets/a"], "no"]],
-  "remote-controller": [[["takeover"], "human"], [["pause_ai"], "paused"], [["other"], ""]],
   viewport: [[[1280, 720], "yes"], [[199, 720], "no"], [[800.5, 720], "no"]],
   "help-conversation": [[["user"], "yes"], [["user", "assistant"], "no"], [Array(25).fill("user"), "no"]],
   "help-options": [[["web", ""], "yes"], [["tv", "en"], "no"], [["web", "invalid"], "no"]],

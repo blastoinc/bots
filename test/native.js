@@ -96,6 +96,7 @@ const env = { BLASTO_LOCAL_MODE: "true", BLASTO_LICENSE_KEY: "key", LICENSE_ED25
 function memory() {
   const db = new Map()
   db.put = db.set
+  db.list = ({ prefix = "" } = {}) => [...db].filter(([key]) => key.startsWith(prefix))
   return db
 }
 test("Admin check-in verifies signed claims and tenant before granting access", async t => {

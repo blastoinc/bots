@@ -11,7 +11,7 @@ const subjects = {
 }
 type Kind = keyof typeof subjects
 export const notices = {
-  human_needed: "Human input needed · Check your Planning Worksheet or bot conversation for a question.",
+  human_needed: "Human input needed · Check the bot conversation for a question.",
   bot_activity: "Bot activity · A task reached a milestone. Open the conversation to review it.",
   worker_health: "Worker health · A task failed. Check the provider connection and recent rollouts.",
 }

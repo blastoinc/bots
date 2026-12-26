@@ -16,13 +16,7 @@ Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on
 
 Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. When a bot needs approval, the chat asks you to approve or deny the action. Approvals and Emergency stop live in Blasto Core. Open Blasto Core from Settings or the app switcher. Older installations keep their existing chat flow.
 
-## System Context and Planning Worksheets
-
-System Context and Planning Worksheets stay on the API for older clients. The Bots page does not show those screens. Automatic learning starts enabled. Turn it off with `PUT /api/context/learning`. Manual additions still work. Forgetting hides an entry from future context blocks and keeps an inactive record for sync. Existing chat transcripts remain unchanged.
-
-Peers that require credentials can initiate sync using a Blasto Bots API key. Send an empty JSON object to `POST /api/context/system/sync` to initiate outbound sync. Supplying entries, a revision or a source service performs a local merge and returns the full snapshot plus changes since the supplied local revision.
-
-API clients can pass `learn: false` on worksheet submission. When a bot asks a question, use its reply controls or send a normal chat message. A structured reply starts a new turn with the question in the conversation history.
+When a bot asks a question, use its reply controls or send a normal chat message. A structured reply starts a new turn with the question in the conversation history.
 
 ## Deploy to Cloudflare
 
@@ -143,7 +137,7 @@ Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps
 
 For a manual deployment from a checkout, maintainers run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
-Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. The job then names the connected Claude provider, or the only provider that can run it. With several other providers, Blasto Core chooses. A model picked in the composer or saved on the bot is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
+Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. The job then names the connected Claude provider, or the only provider that can run it. With several other providers, Blasto Core chooses. A model picked in the composer or saved in Settings is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
 
 `GET /api/state` and `GET /api/ai/models` list configured models and providers, including their online status. Bots caches Core's catalog for 30 seconds per workspace connection and falls back to `/api/config` for older Core versions. `models` keeps one entry per name with Automatic first. `core_models` keeps each provider's entry. Offline entries remain visible. Bots uses built-in suggestions when no catalog is available. Known older chat IDs migrate on read and persist on the next write. History, custom IDs and voice models stay intact. Requests from a workspace that belongs to someone other than the installation owner carry `X-Blasto-User-Id`, so a Core service token uses that person's providers.
 
@@ -154,7 +148,6 @@ Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review repo
 | POST `/api/threads/:id/messages` | `send_mode` `queue` or `steer`. Without it, a busy thread returns 400, or steers once the reply is past `poll_timeout_s` |
 | POST `/api/threads/:id/queue/:queuedId` | `send_mode` `steer` sends a queued message now |
 | DELETE `/api/threads/:id/queue/:queuedId` | Remove a queued message |
-| PUT `/api/settings` | `chat_send_mode` `queue` (default) or `steer`, saved per user |
 
 `GET /api/threads/:id/messages` lists waiting messages in `queued`, up to 20 per conversation or reply thread. Steering asks Core to stop the old job with `POST /api/jobs/<id>/stop` and never removes messages.
 
@@ -226,18 +219,6 @@ Browser and worker routes proxy the same paths on core. Without a core browser r
 
 Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
 
-## Blasto Bots remote control
-
-Remote computer sessions and connector secrets are managed in Blasto Core. The existing owner authentication gate protects these APIs.
-
-The Worker uses the workspace Core connection and project for remote actions. Setting `CORE_URL` and `CORE_API_TOKEN` as Worker secrets pins the default workspace connection for both tasks and remote actions. Use HTTPS. A configured backend must implement the corresponding `/api/remote-sessions`, `/api/secrets` and `/api/connectors/1password` routes. Backend failures surface as errors and never silently switch to preview.
-
-- The remote agent supplies PNG, JPEG or WebP frames, either as an image response or JSON with `frame.data_url`, `width` and `height`. Input coordinates are relative to the unscaled frame.
-- Fill requests contain `source`, `secret_id` or `item_id`, optional `vault_id` and a `fields` array. Core must verify the current target and control permissions, resolve credentials, generate any required TOTP, perform the fill and audit the action without recording values.
-- A pending passkey request carries `id`, `type` (get or create), `origin`, `rp_id`, `expires_at` and JSON WebAuthn options in `publicKey`. The UI posts `{action:"approve", credential}` or `{action:"cancel"}`. Core must bind the response to its pending challenge and relay it for relying-party verification. Browser origin and RP ID restrictions still apply. See [WebAuthn request options](https://developer.mozilla.org/en-US/docs/Web/API/PublicKeyCredentialRequestOptions).
-
-With no configured backend, the Durable Object runs a standalone preview. Use test data. Preview sessions accept posted frames and record input and audit metadata. They do not operate a computer, contact 1Password, inject secrets, or authenticate users. Preview logins retain metadata and field availability only. For connector tests, the configure endpoint accepts an optional `items` array of sample logins.
-
 ## Durable storage, snapshots, and fleet health
 
 Blasto Bots supports pluggable durable object storage for uploaded bot icons, file attachments, and workspace snapshots while keeping Durable Object state lean with metadata pointers (`object_key`, `r2_key`, `storage_backend`, `sha256`, `size_bytes`, `content_type`, `created_at`).
@@ -250,7 +231,7 @@ Supported backends (with automatic fallback to Durable Object storage when none 
 
 Additional versioned, backward-compatible endpoints under `/api`:
 - `GET /api/capabilities`: API version and supported capabilities discovery.
-- `GET /api/storage/status`, `PUT /api/storage/config`: inspect active storage backend and switch backend for new writes. Send `{"backend":"r2"}` to select a runtime backend. The `storage_backends.runtime` capability lists supported choices. Provider settings below use separate request bodies.
+- `GET /api/storage/status`: inspect the active storage backend and `database_status`. Set the backend with `STORAGE_BACKEND` or the matching environment bindings.
 - `POST /api/storage/objects`, `GET /api/storage/objects/:id`: persist and serve icons/attachments through the active storage backend.
 - `GET /api/snapshots`, `POST /api/snapshots`, `POST /api/snapshots/:id/restore`: save and restore workspace snapshots.
 - `GET /api/health/status`, `POST /api/health/recover`: view Blasto Core fleet health, active storage backend, last context sync timestamp, and trigger worker recovery.
@@ -350,28 +331,9 @@ The database holds the same records as the Durable Object, including saved token
 
 ## Independent storage setup
 
-Storage settings stay on the API for operators and older clients. The Bots page does not offer a database or object storage choice. `GET` and `PUT /api/storage/config` still read and save the configuration. Saving a database whose binding is deployed switches to it. Without the binding, only the settings are saved. Object storage settings remain metadata. Saving never provisions resources.
+The Bots page does not offer a database or object storage choice. Database choice stays with the installer, `DATABASE_PROVIDER`, or automatic selection of a bound Hyperdrive or D1 database. Object storage uses environment bindings. Saving never provisions resources.
 
-| Provider | Required fields | Optional fields |
-| --- | --- | --- |
-| Database · `durable_object` (default) | None | |
-| `d1` | `binding` | `database_id` |
-| `hyperdrive` | `binding` | `hyperdrive_id`, `connection_env` |
-| Object storage · `r2` (default) | `binding` (defaults to `BUCKET` in initial settings) | `bucket`, `endpoint`, `prefix` |
-| `s3` | `bucket`, `region`, `access_key_env`, `secret_key_env` | `endpoint`, `prefix` |
-| `azure_blob` | `account`, `container`, `credential_env` | `endpoint`, `prefix` |
-| `gcs` | `bucket`, `project_id`, `credential_env` | `endpoint`, `prefix` |
-| `local` | None | |
-
-Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2. Keep credentials in Worker secrets. Enter only their variable names, including for Azure SAS or shared keys and GCS HMAC or service account credentials. Omit credentials and query strings from endpoints.
-
-Read `GET /api/storage/config` for the current `config` and `database_status` (`active`, `recommended`, `choices`, `available`, `pinned`, `pending_writes` and `error`). PUT or POST to the same path replaces just the supplied sections. For example, to change the database and keep object storage unchanged, send
-
-```json
-{"database":{"provider":"hyperdrive","binding":"HYPERDRIVE"}}
-```
-
-POST that same body to `/api/storage/test` for offline validation, or send `{}` to check saved settings. Inspect `ok` and the per-field `checks`. The test makes no writes and requires no cloud credentials.
+Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2. Keep credentials in Worker secrets. Read `GET /api/storage/status` for the active backend and `database_status` (`active`, `recommended`, `choices`, `available`, `pinned`, `pending_writes` and `error`).
 
 ## Invite-only owner setup
 

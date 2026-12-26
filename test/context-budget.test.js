@@ -120,7 +120,7 @@ test("plain turns keep the earlier job body and prompt format", () => {
 
 test("the budget is sized for the model the job names", () => {
   const { bots } = starters()
-  const bot = { ...bots[0], routing: { difficulty: "high", provider: "claude", model: "opus" } }
+  const bot = { ...bots[0], routing: { difficulty: "auto", provider: "claude", model: "opus" } }
   for (const options of [{}, { model: "gpt-5" }, { provider: "codex" }, { model: "auto" }]) {
     const { body, context_usage } = chatTurn(bot, bots, [message("hello")], options)
     assert.equal(context_usage.model, body.model ?? "auto")

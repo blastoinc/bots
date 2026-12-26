@@ -39,7 +39,7 @@ test("Node keeps its workspace in MySQL and restores it without the local file",
         assert.equal(res.status, 200, await res.clone().text())
         cookie = res.headers.get("set-cookie").split(";")[0]
       },
-      async status() { return (await (await request("/api/storage/config")).json()).database_status },
+      async status() { return (await (await request("/api/storage/status")).json()).database_status },
     }
   }
 

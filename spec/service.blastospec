@@ -3,8 +3,8 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 28,
-  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs, plus operations, planning and learned context. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
+  "revision": 29,
+  "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
     "wasm32-wasip1",
@@ -25,20 +25,18 @@
       "After GET /api/state or PUT /api/settings on an authenticated workspace with a Core URL and token, Bots verifies Core with GET /api/state and posts {\"client\":\"bots\"} to Core POST /api/setup/walkthrough/progress once per Core connection. The call is fire-and-forget. A 404, timeout or network error never fails startup, login or settings. GET requests stay read-only.",
       "Owner email is optional. Preserve /api/auth/forgot-password, /api/auth/reset-password, /api/auth/verify-email/request and /api/auth/verify-email/confirm. Recovery requires a verified email and single-use code.",
       "Optional Cloudflare Turnstile is off unless both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set, or TURNSTILE_REQUIRED is true. When enforced, public browser forms accept optional cf-turnstile-response. Missing or invalid tokens fail closed. Bearer-authenticated API calls and the Core PKCE callback stay unchanged. POST /api/login allows five failed attempts per client per 15 minutes.",
-      "Keep flat worksheet and System Context responses and optional structured answer inputs on chat and onboarding. Messages may include human_question. Planning data and learning settings are workspace-scoped.",
-      "Preserve /api/remote-sessions, /api/secrets, /api/connectors/1password and their subroutes. POST /api/browser/sessions with an explicit remote mode selects remote control. Other browser launches retain live browser behavior.",
+      "Messages may include human_question. Optional structured answer inputs stay on chat and onboarding.",
       "GET /api/core/test also accepts /api/foreman/test. PUT /api/settings and stored workspace settings prefer core_url, core_token, core_project and core_submit_path over foreman_url, foreman_token, foreman_project and foreman_submit_path. Save the core_* names on the next team write. GET /api/state returns both sets of nonsecret fields and has_token, never either token. CORE_URL and CORE_API_TOKEN take precedence over FOREMAN_URL and FOREMAN_API_TOKEN respectively.",
-      "System Context accepts bots-mobile, vibe-mobile, bots-app and vibe-app as source_service values and preserves the supplied ID.",
       "Optional store_id, org_id and surface bind chat turns, connector tasks, shared bot messages, Blasto Vibe activity and source control to the same Core context. For bot source control, supply bot_id and task_id together. Reuse the same task_id and approval_id to retry a reviewed bot message. Optional dry_run on shared bot messages, Blasto Vibe activity, thread message submissions, worker recovery, provider writes and custom connector invocation previews actions without dispatch or local writes. Guarded source control and browser operations accept approval_id on retry. POST /api/connectors/custom/{id}/invoke requires a workspace bot, task_id, action and optional payload and approval_id. Core receives a short-lived lease as bearer.",
       "Endpoints noted as Planned are the target contract; remove the note in the PR that implements them."
     ]
   },
   "architecture": {
     "boundaries": [
-      "Worker and Node use the same compiled Blasto module for business rules: request and workspace routing, fleet status, context windows and budgets, the app switcher, model catalog and migration, turn routing and handoffs, job status checks, guardrail decisions, Core sign-in and license decisions, sharing roles, signup, setup steps, schedules, version control operations, storage settings, push subscriptions, worksheets, upload decisions, saved context, remote control, help validation and language selection. Each WASI Preview 1 invocation has isolated memory, arguments and output. A missing input stops the module and refuses the request. TypeScript verifies signatures, reads bindings, performs I/O and enforces these decisions.",
+      "Worker and Node use the same compiled Blasto module for business rules: request and workspace routing, fleet status, context windows and budgets, the app switcher, model catalog and migration, turn routing and handoffs, job status checks, guardrail decisions, Core sign-in and license decisions, sharing roles, signup, setup steps, schedules, version control operations, database choice, push subscriptions, upload decisions, help validation and language selection. Each WASI Preview 1 invocation has isolated memory, arguments and output. A missing input stops the module and refuses the request. TypeScript verifies signatures, reads bindings, performs I/O and enforces these decisions.",
       "spec/optional-endpoints.blastospec lists optional Blasto Core calls by interface. Older Core versions may omit them. Use the fallback behavior of the matching consumes entry.",
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
-      "Blasto Core owns job routing and execution, voice presets, workers, live browser sessions and canonical learned context; Bots reaches them only through the declared core.* interfaces.",
+      "Blasto Core owns job routing and execution, voice presets, workers and live browser sessions; Bots reaches them only through the declared core.* interfaces.",
       "Blasto Vibe owns chat and code workspaces and source control; Bots reaches them only through the declared vibe.* interfaces.",
       "The Flutter client lives in blastoinc/bots-mobile and talks only to the public /api surface.",
       "The installation owner can use the Worker EMAIL binding directly for Cloudflare Email Sending. Task notices require a verified address and honor notification preferences. The planned Blasto Core email and onboarding routes remain separate.",
@@ -67,7 +65,8 @@
         "The cloudflare-worker runtime has no durable local filesystem.",
         "Durable and blob backends are chosen independently.",
         "With D1, Hyperdrive or direct MySQL, the Durable Object or local SQLite file is the working copy for synchronous reads. Record each change in the durable outbox before committing it to the database.",
-        "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces."
+        "Keep migration history, leases, recovery events and checksummed snapshots in Durable Object SQLite. Snapshot the default workspace team and onboarding before migration. Rollback preserves chat, accounts and other workspaces.",
+        "Schema version 3 and startup cleanup delete retired bots_kv keys system_context, worksheet/*, storage/config, remote/*, remote-alias/* and chat_send_mode, and strip routing from stored bot records. The cleanup is idempotent."
       ]
     },
     "auth": {
@@ -102,7 +101,7 @@
       "counterpart_repo": "blastoinc/bots-mobile",
       "rules": [
         "Any user-facing feature or API change ships in the web client and bots-mobile, or links a tracking PR or issue for the other.",
-        "Un-updated mobile builds must keep working against a newer server.",
+        "Ship matching bots-mobile changes for removed older-client APIs. Remaining APIs stay additive.",
         "Clients ignore unknown response fields and default missing ones."
       ]
     }
@@ -130,7 +129,7 @@
     },
     {
       "id": "refused-turn-history",
-      "rule": "A turn is a user message and everything until the next user message. When Core Safety refuses any request of a turn with safety_blocked, keep its messages in the chat and mark the system notice with safety_blocked true. Leave the whole turn, including the notice, out of every later prompt, dry run and context_usage. This covers summaries, attachments, a refused parent of a reply thread and copies in linked Vibe entries. Forget System Context entries that were learned only from the refused message. Scheduled results stay. Other bots in the same turn still receive the current message. Notices saved before the field existed are recognized by their stored text. Other errors, including safety_attestation_required, never remove a message.",
+      "rule": "A turn is a user message and everything until the next user message. When Core Safety refuses any request of a turn with safety_blocked, keep its messages in the chat and mark the system notice with safety_blocked true. Leave the whole turn, including the notice, out of every later prompt, dry run and context_usage. This covers summaries, attachments, a refused parent of a reply thread and copies in linked Vibe entries. Scheduled results stay. Other bots in the same turn still receive the current message. Notices saved before the field existed are recognized by their stored text. Other errors, including safety_attestation_required, never remove a message.",
       "severity": "must"
     },
     {
@@ -180,7 +179,7 @@
     },
     {
       "id": "hidden-features",
-      "rule": "The web client ships only the chat view and the settings that chat needs. Workspace management, routing knobs, operator screens and the legacy UI switch are gone from the page. APIs stay for un-updated clients. The Help links #help/docs and #help/assistant still open.",
+      "rule": "The web client ships only the chat view and the settings that chat needs. Workspace management, routing knobs, operator screens and the legacy UI switch are gone from the page. The Help links #help/docs and #help/assistant still open.",
       "severity": "must"
     },
     {
@@ -240,7 +239,7 @@
     },
     {
       "id": "ai-model-routing",
-      "rule": "Normalize known legacy chat model aliases in saved bot routing, user settings and onboarding providers on read. Persist the canonical identifiers on the next write to each record. Preserve custom names, voice models, auto routing and pending approved requests. Keep offline providers and models visible. A speed_mode preference alone never selects a model or disables the router. Resolve speed_mode in order from the turn, bot and user, otherwise defer to Blasto Core.",
+      "rule": "Normalize known legacy chat model aliases in user settings and onboarding providers on read. Persist the canonical identifiers on the next write to each record. Preserve custom names, voice models, auto routing and pending approved requests. Keep offline providers and models visible. A speed_mode preference alone never selects a model or disables the router. Resolve speed_mode in order from the turn and user, otherwise defer to Blasto Core.",
       "severity": "must"
     },
     {
@@ -259,28 +258,13 @@
       "severity": "must"
     },
     {
-      "id": "remote-control",
-      "rule": "Remote sessions, login metadata and 1Password configuration are workspace-scoped. Blasto Core performs credential fills and relays WebAuthn responses for relying-party verification. Standalone preview stores no credential values and cannot perform real fills or authentication.",
-      "severity": "must"
-    },
-    {
-      "id": "planning-worksheets",
-      "rule": "Structured clarifying prompts offer dropdowns, checkboxes, suggested ideas and optional custom input; Planning Worksheets are navigable, multi-section decision documents with jump-nav, defaults, notes, progress and one-click apply.",
-      "severity": "must"
-    },
-    {
-      "id": "learned-context-controls",
-      "rule": "Users can view, edit, sync, pin and forget system learned context.",
-      "severity": "must"
-    },
-    {
       "id": "visible-login-errors",
       "rule": "Failed password, setup, recovery, Turnstile, GitHub OAuth and Blasto Core SSO sign-in attempts show a high-contrast red alert banner on the login card with role alert and aria-live assertive. The banner uses a bold icon and large bold text, and it scrolls into view when needed. Messages stay localized and helpful, and they never include secrets or internal error details.",
       "severity": "must"
     },
     {
       "id": "backward-compatibility",
-      "rule": "API changes are additive only and never break existing clients.",
+      "rule": "Remaining API changes are additive. Retired older-client routes for System Context, Planning Worksheets, remote control and storage config are gone.",
       "severity": "must"
     },
     {
@@ -1013,11 +997,10 @@
           "request_fields": {
             "default_model": { "type": "string", "required": false, "description": "Chat model for this user's workspace, initially auto. Takes precedence over the chat_model and model aliases." },
             "default_provider": { "type": "string", "required": false, "description": "Core provider name. Empty allows automatic selection." },
-            "speed_mode": { "type": "string", "required": false, "description": "standard, fast or speed. Inherits from Core when unset." },
-            "chat_send_mode": { "type": "string", "required": false, "description": "What sending does while a bot is replying: queue (default) or steer. Saved per user. Null or empty restores the default. Other values return 400." }
+            "speed_mode": { "type": "string", "required": false, "description": "standard, fast or speed. Inherits from Core when unset." }
           },
-          "response_fields": {"ok": {"type": "boolean"}, "chat_send_mode": {"type": "string", "required": false, "description": "The saved mode, when it is the only field sent."}},
-          "notes": "GET /api/state returns chat_send_mode in settings. Sent alone, it can change while a bot is replying. Selecting a new model without a provider resets the provider to automatic. A provider alone limits routing to that provider. A null or empty speed_mode restores inheritance. Existing Core and Blasto Vibe connection, language, voice and notification settings remain supported."
+          "response_fields": {"ok": {"type": "boolean"}},
+          "notes": "Selecting a new model without a provider resets the provider to automatic. A provider alone limits routing to that provider. A null or empty speed_mode restores inheritance. Existing Core and Blasto Vibe connection, language, voice and notification settings remain supported."
         },
         {
           "method": "POST", "path": "/api/onboarding", "auth": "bearer_or_session",
@@ -1032,10 +1015,9 @@
         {
           "method": "POST", "path": "/api/bots", "auth": "bearer_or_session",
           "request_fields": {
-            "name": { "type": "string", "required": true },
-            "routing": { "type": "object", "required": false, "description": "Same routing fields as PUT /api/bots/{id}, including optional speed_mode." }
+            "name": { "type": "string", "required": true }
           },
-          "response_fields": {"id": {"type": "string"}, "routing": {"type": "object"}, "active_model": {"type": "object"}},
+          "response_fields": {"id": {"type": "string"}, "active_model": {"type": "object"}},
           "notes": "Returns the created bot as flat JSON."
         },
         {
@@ -1043,14 +1025,15 @@
           "path": "/api/bots/{id}",
           "auth": "bearer_or_session",
           "request_fields": {
-            "routing": { "type": "object", "required": false, "description": "difficulty (auto, low, medium, high), provider, model, smart_routing and speed_mode (standard, fast, speed), all optional and merged with saved values. A null smart_routing or speed_mode restores its default." }
+            "name": { "type": "string", "required": false },
+            "role": { "type": "string", "required": false },
+            "system_instructions": { "type": "string", "required": false }
           },
           "response_fields": {
             "id": { "type": "string" },
-            "routing": { "type": "object", "description": "smart_routing is present only when set." },
             "active_model": { "type": "object" }
           },
-          "notes": "Implemented. Flat response. POST /api/bots accepts the same routing object."
+          "notes": "Implemented. Flat response. Model, provider and speed come from workspace settings or the current message."
         },
         {
           "method": "GET",
@@ -1243,11 +1226,11 @@
             "text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."},
             "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."},
             "parent_id": {"type": "string", "required": false},
-            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the bot's routing, then connected Claude or the only provider."},
+            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the workspace default, then connected Claude or the only provider."},
             "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."},
-            "smart_routing": {"type": "boolean", "required": false, "description": "Overrides the bot's setting for this turn. An explicit model always wins."},
-            "speed_mode": {"type": "string", "required": false, "description": "Override the bot's mode for this turn with standard, fast or speed."},
-            "send_mode": {"type": "string", "required": false, "description": "What to do while a bot is replying: queue holds the message until the reply ends, steer stops the reply and sends now. Ignored when no bot is replying. Clients send the user's chat_send_mode or the choice made for this message."},
+            "smart_routing": {"type": "boolean", "required": false, "description": "Overrides smart routing for this turn. An explicit model always wins."},
+            "speed_mode": {"type": "string", "required": false, "description": "Override the workspace mode for this turn with standard, fast or speed."},
+            "send_mode": {"type": "string", "required": false, "description": "What to do while a bot is replying: queue holds the message until the reply ends, steer stops the reply and sends now. Ignored when no bot is replying."},
             "dry_run": {"type": "boolean", "required": false}
           },
           "response_fields": {"id": {"type": "string"}, "text": {"type": "string"}, "meta": {"type": "object", "required": false, "description": "Omitted for a queued message."}, "queued": {"type": "boolean", "required": false, "description": "True when the message is waiting. It keeps this id when it is sent."}, "steered": {"type": "boolean", "required": false}, "attachments": {"type": "array", "required": false}, "context_usage": {"type": "object", "required": false, "description": "model, context_window, reply_budget, input_budget, used_tokens, utilization_pct (0-100 of input_budget), level (low below 60, medium 60-84, high from 85), sections (system, memories, files, summary, messages), memories_included, memories_total, files_included, files_total, recent_messages and summarized_messages. Token counts are estimates."}},
@@ -1431,11 +1414,6 @@
       "discovery_endpoint": "/api/capabilities",
       "capabilities": [
         "live_browser",
-        "remote_desktop_control",
-        "onepassword_connector",
-        "core_secrets_vault",
-        "remote_credential_fill",
-        "remote_webauthn_bridge",
         "worker_telemetry",
         "vcs_github",
         "github_repos",
@@ -1857,578 +1835,6 @@
           "notes": "Implemented alias of POST /api/vcs/github/repos."
         },
         {"method": "GET", "path": "/api/workers", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "capabilities": {"type": "object"}, "core_connected": {"type": "boolean"}, "workers": {"type": "array"}, "summary": {"type": "object"}, "message": {"type": "string"}}, "notes": "Implemented. Flat JSON. Worker telemetry and a fleet summary from Core. Without Core, or with a Core that does not report workers, workers is empty and message says why."},
-        {"method": "GET", "path": "/api/remote-sessions", "auth": "bearer_or_session", "response_fields": {"sessions": {"type": "array"}}, "notes": "Implemented. Lists remote sessions. The remote session, secrets and 1Password routes proxy the same Core paths when Core is configured. Otherwise they run a standalone preview."},
-        {"method": "POST", "path": "/api/remote-sessions", "auth": "bearer_or_session", "request_fields": {"mode": {"type": "string", "required": false}, "url": {"type": "string", "required": false}, "width": {"type": "integer", "required": false}, "height": {"type": "integer", "required": false}}, "response_fields": {"id": {"type": "string"}, "session": {"type": "object"}}, "notes": "Implemented. Starts a remote session. mode is desktop, browser, app or window."},
-        {"method": "GET", "path": "/api/remote-sessions/{id}", "auth": "bearer_or_session", "response_fields": {"id": {"type": "string"}, "session": {"type": "object"}}, "notes": "Implemented. Reads a remote session."},
-        {"method": "PATCH", "path": "/api/remote-sessions/{id}", "auth": "bearer_or_session", "request_fields": {"mode": {"type": "string", "required": false}, "url": {"type": "string", "required": false}, "width": {"type": "integer", "required": false}, "height": {"type": "integer", "required": false}}, "response_fields": {"id": {"type": "string"}, "session": {"type": "object"}}, "notes": "Implemented. Updates the session target or viewport."},
-        {"method": "DELETE", "path": "/api/remote-sessions/{id}", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}}, "notes": "Implemented. Ends a remote session."},
-        {"method": "GET", "path": "/api/remote-sessions/{id}/frame", "auth": "bearer_or_session", "notes": "Implemented. Returns the latest frame as JSON, or as a PNG, JPEG or WebP image when Core sends one."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/frame", "auth": "bearer_or_session", "notes": "Implemented. Posts a frame with its unscaled width and height."},
-        {"method": "GET", "path": "/api/remote-sessions/{id}/windows", "auth": "bearer_or_session", "response_fields": {"windows": {"type": "array"}}, "notes": "Implemented. Lists the session windows."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/windows", "auth": "bearer_or_session", "response_fields": {"windows": {"type": "array"}}, "notes": "Implemented. Reports the session windows."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/input", "auth": "bearer_or_session", "notes": "Implemented. Sends one pointer or keyboard event. Coordinates are relative to the unscaled frame."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/control", "auth": "bearer_or_session", "request_fields": {"action": {"type": "string", "required": true}}, "notes": "Implemented. action is takeover, pause_ai, release_to_ai or resume_ai."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/focus", "auth": "bearer_or_session", "request_fields": {"window_id": {"type": "string", "required": false}}, "notes": "Implemented. Focuses a window or app."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/fill-credential", "auth": "bearer_or_session", "request_fields": {"source": {"type": "string", "required": false, "description": "core_secrets or 1password. Defaults to core_secrets."}, "secret_id": {"type": "string", "required": false}, "item_id": {"type": "string", "required": false}, "vault_id": {"type": "string", "required": false}, "fields": {"type": "array", "required": false}}, "notes": "Implemented. Core resolves and fills the credential. Values are never returned. The standalone preview fills nothing."},
-        {"method": "GET", "path": "/api/remote-sessions/{id}/webauthn/challenges", "auth": "bearer_or_session", "response_fields": {"challenges": {"type": "array"}}, "notes": "Implemented. Lists passkey requests."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/webauthn/challenges", "auth": "bearer_or_session", "notes": "Implemented. Records a passkey request whose rp_id matches its origin."},
-        {"method": "POST", "path": "/api/remote-sessions/{id}/webauthn/challenges/{challengeId}/respond", "auth": "bearer_or_session", "request_fields": {"action": {"type": "string", "required": true, "description": "approve or cancel."}, "credential": {"type": "object", "required": false}}, "notes": "Implemented. Approves or cancels a pending passkey request."},
-        {"method": "GET", "path": "/api/secrets", "auth": "bearer_or_session", "response_fields": {"secrets": {"type": "array"}}, "notes": "Implemented. Lists login metadata such as name, URL and username. Never returns passwords or TOTP seeds."},
-        {"method": "POST", "path": "/api/secrets", "auth": "bearer_or_session", "request_fields": {"name": {"type": "string", "required": false}, "url": {"type": "string", "required": false}, "app": {"type": "string", "required": false}, "username": {"type": "string", "required": false}, "password": {"type": "string", "required": false}, "totp_seed": {"type": "string", "required": false}}, "response_fields": {"secret": {"type": "object"}}, "notes": "Implemented. Saves a login. Returns metadata only. The standalone preview keeps the username and field availability, not the password or TOTP seed."},
-        {"method": "GET", "path": "/api/secrets/match", "auth": "bearer_or_session", "response_fields": {"matches": {"type": "array"}, "secrets": {"type": "array"}}, "notes": "Implemented. Lists login metadata that matches the url, domain or app query."},
-        {"method": "DELETE", "path": "/api/secrets/{id}", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}}, "notes": "Implemented. Deletes a login."},
-        {"method": "POST", "path": "/api/connectors/1password/configure", "auth": "bearer_or_session", "request_fields": {"mode": {"type": "string", "required": false, "description": "connect or service_account."}, "connect_url": {"type": "string", "required": false}, "token": {"type": "string", "required": false, "description": "Connect token."}, "service_account_token": {"type": "string", "required": false}}, "response_fields": {"ok": {"type": "boolean"}, "configured": {"type": "boolean"}}, "notes": "Implemented. Configures 1Password with a service account token, or with a Connect HTTPS URL and token. Never returns the token."},
-        {"method": "GET", "path": "/api/connectors/1password/status", "auth": "bearer_or_session", "response_fields": {"configured": {"type": "boolean"}, "connected": {"type": "boolean"}, "mode": {"type": "string"}}, "notes": "Implemented. Returns the connector status without credentials."},
-        {"method": "GET", "path": "/api/connectors/1password/vaults", "auth": "bearer_or_session", "response_fields": {"vaults": {"type": "array"}}, "notes": "Implemented. Lists vault metadata."},
-        {"method": "GET", "path": "/api/connectors/1password/items", "auth": "bearer_or_session", "response_fields": {"items": {"type": "array"}}, "notes": "Implemented. Lists item metadata, optionally filtered by the url or app query."},
-        {"method": "DELETE", "path": "/api/connectors/1password", "auth": "bearer_or_session", "response_fields": {"ok": {"type": "boolean"}}, "notes": "Implemented. Removes the connector."}
-      ]
-    },
-    {
-      "id": "bots.planning.v1",
-      "api_version": "v1",
-      "discovery_endpoint": "/api/capabilities",
-      "capabilities": [
-        "structured_clarifying_prompts",
-        "planning_worksheets",
-        "worksheet_jump_nav",
-        "worksheet_one_click_apply",
-        "worksheets",
-        "structured_questions"
-      ],
-      "envelope": {
-        "success_fields": [
-          "ok",
-          "api_version",
-          "data"
-        ],
-        "error_fields": [
-          "ok",
-          "error",
-          "code"
-        ],
-        "content_type": "application/json"
-      },
-      "compatibility": {
-        "additive_only": true,
-        "defaults_for_missing_fields": true,
-        "min_supported_version": "v1"
-      },
-      "endpoints": [
-        {
-          "method": "POST",
-          "path": "/api/prompts/clarify",
-          "auth": "bearer_or_session",
-          "request_fields": {
-            "prompt": {
-              "type": "string",
-              "required": true
-            },
-            "conversationId": {
-              "type": "string",
-              "required": false
-            }
-          },
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            }
-          },
-          "notes": "Planned: not implemented as of commit b59a6f6. data.questions offer dropdowns, checkboxes, suggested ideas and optional custom input."
-        },
-        {
-          "method": "GET",
-          "path": "/api/worksheets",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "worksheets": {
-              "type": "array"
-            }
-          },
-          "notes": "Lists workspace worksheets in the flat worksheets field."
-        },
-        {
-          "method": "POST",
-          "path": "/api/worksheets",
-          "auth": "bearer_or_session",
-          "request_fields": {
-            "title": {
-              "type": "string",
-              "required": false
-            },
-            "sections": {
-              "type": "array",
-              "required": false
-            },
-            "conversationId": {
-              "type": "string",
-              "required": false
-            },
-            "goal": {
-              "type": "string",
-              "required": false
-            },
-            "summary": {
-              "type": "string",
-              "required": false
-            },
-            "answers": {
-              "type": "object",
-              "required": false
-            }
-          },
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "worksheet": {
-              "type": "object"
-            }
-          },
-          "notes": "Creates a draft with defaults. A goal or custom sections can supply the starting point without a title."
-        },
-        {
-          "method": "GET",
-          "path": "/api/worksheets/{id}",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "worksheet": {
-              "type": "object"
-            },
-            "markdown": {
-              "type": "string"
-            }
-          },
-          "notes": "Returns sections, choices, defaults and answers. Use format=markdown for an additional export."
-        },
-        {
-          "method": "PATCH",
-          "path": "/api/worksheets/{id}",
-          "auth": "bearer_or_session",
-          "request_fields": {
-            "title": {
-              "type": "string",
-              "required": false
-            },
-            "sections": {
-              "type": "array",
-              "required": false
-            },
-            "answers": {
-              "type": "object",
-              "required": false
-            },
-            "status": {
-              "type": "string",
-              "required": false
-            },
-            "learn": {
-              "type": "boolean",
-              "required": false
-            }
-          },
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "worksheet": {
-              "type": "object"
-            }
-          },
-          "notes": "Updates answers and progress. Omitted answers remain unchanged. Editing title and sections is planned."
-        },
-        {
-          "method": "POST",
-          "path": "/api/worksheets/{id}/apply",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            }
-          },
-          "notes": "Planned: not implemented as of commit b59a6f6. One-click apply of the chosen values and defaults."
-        },
-        {
-          "method": "POST",
-          "path": "/api/worksheets/{id}/submit",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "worksheet": {
-              "type": "object"
-            }
-          },
-          "request_fields": {
-            "answers": {
-              "type": "object",
-              "required": false
-            },
-            "learn": {
-              "type": "boolean",
-              "required": false
-            }
-          },
-          "notes": "Submits decisions and learns them when enabled unless learn is false."
-        }
-      ]
-    },
-    {
-      "id": "bots.context.v1",
-      "api_version": "v1",
-      "discovery_endpoint": "/api/capabilities",
-      "capabilities": [
-        "system_learned_context",
-        "bidirectional_sync",
-        "context_pin",
-        "context_forget",
-        "system_context"
-      ],
-      "envelope": {
-        "success_fields": [
-          "ok",
-          "api_version",
-          "data"
-        ],
-        "error_fields": [
-          "ok",
-          "error",
-          "code"
-        ],
-        "content_type": "application/json"
-      },
-      "compatibility": {
-        "additive_only": true,
-        "defaults_for_missing_fields": true,
-        "min_supported_version": "v1"
-      },
-      "endpoints": [
-        {
-          "method": "GET",
-          "path": "/api/context/system",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "entries": {
-              "type": "array"
-            },
-            "revision": {
-              "type": "number"
-            },
-            "auto_learn": {
-              "type": "boolean"
-            },
-            "peers": {
-              "type": "object"
-            },
-            "service": {
-              "type": "string"
-            },
-            "capabilities": {
-              "type": "array"
-            }
-          },
-          "notes": "Search by q or category. Forgotten entries are hidden by default."
-        },
-        {
-          "method": "PUT",
-          "path": "/api/context/system",
-          "auth": "bearer_or_session",
-          "request_fields": {
-            "items": {
-              "type": "array",
-              "required": true
-            }
-          },
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            }
-          },
-          "notes": "Planned: not implemented as of commit b59a6f6."
-        },
-        {
-          "method": "POST",
-          "path": "/api/context/system/sync",
-          "auth": "bearer_or_session",
-          "request_fields": {
-            "items": {
-              "type": "array",
-              "required": false
-            },
-            "cursor": {
-              "type": "string",
-              "required": false
-            },
-            "entries": {
-              "type": "array",
-              "required": false
-            },
-            "revision": {
-              "type": "number",
-              "required": false
-            },
-            "source_service": {
-              "type": "string",
-              "required": false
-            }
-          },
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "entries": {
-              "type": "array"
-            },
-            "revision": {
-              "type": "number"
-            },
-            "service": {
-              "type": "string"
-            },
-            "delta": {
-              "type": "array"
-            },
-            "merged_count": {
-              "type": "number"
-            },
-            "failed_peers": {
-              "type": "array"
-            }
-          },
-          "notes": "An empty object initiates peer sync with configured services including Blasto Core, the canonical source. Supply entries or revision for local merge and changes including forgotten records. The items and cursor fields are planned."
-        },
-        {
-          "method": "POST",
-          "path": "/api/context/system/{id}/pin",
-          "auth": "bearer_or_session",
-          "request_fields": {
-            "pinned": {
-              "type": "boolean",
-              "required": false,
-              "description": "Defaults to true."
-            }
-          },
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            }
-          },
-          "notes": "Planned: not implemented as of commit b59a6f6."
-        },
-        {
-          "method": "DELETE",
-          "path": "/api/context/system/{id}",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "data": {
-              "type": "object"
-            },
-            "entry": {
-              "type": "object"
-            },
-            "revision": {
-              "type": "number"
-            },
-            "forgotten": {
-              "type": "boolean"
-            }
-          },
-          "notes": "Forget an entry and retain its inactive record so later sync cannot restore it."
-        },
-        {
-          "method": "POST",
-          "path": "/api/context/system/learn",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "entries": {
-              "type": "array"
-            },
-            "revision": {
-              "type": "number"
-            },
-            "learned": {
-              "type": "array"
-            },
-            "skipped": {
-              "type": "boolean"
-            }
-          },
-          "request_fields": {
-            "entry": {
-              "type": "object",
-              "required": false
-            },
-            "entries": {
-              "type": "array",
-              "required": false
-            },
-            "explicit": {
-              "type": "boolean",
-              "required": false
-            }
-          },
-          "notes": "Save entries. Explicit saves work when automatic learning is disabled."
-        },
-        {
-          "method": "PUT",
-          "path": "/api/context/system/settings",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "auto_learn": {
-              "type": "boolean"
-            },
-            "peers": {
-              "type": "object"
-            },
-            "revision": {
-              "type": "number"
-            }
-          },
-          "request_fields": {
-            "auto_learn": {
-              "type": "boolean",
-              "required": false
-            },
-            "peers": {
-              "type": "object",
-              "required": false
-            }
-          },
-          "notes": "Updates learning and trusted peer URLs. Automatic learning defaults to enabled."
-        },
-        {
-          "method": "PATCH",
-          "path": "/api/context/system/{id}",
-          "auth": "bearer_or_session",
-          "response_fields": {
-            "ok": {
-              "type": "boolean"
-            },
-            "api_version": {
-              "type": "string"
-            },
-            "entry": {
-              "type": "object"
-            },
-            "revision": {
-              "type": "number"
-            }
-          },
-          "request_fields": {
-            "content": {
-              "type": "string",
-              "required": false
-            },
-            "category": {
-              "type": "string",
-              "required": false
-            },
-            "pinned": {
-              "type": "boolean",
-              "required": false
-            },
-            "active": {
-              "type": "boolean",
-              "required": false
-            },
-            "confidence": {
-              "type": "number",
-              "required": false
-            }
-          },
-          "notes": "Edit or pin an entry. Omitted fields remain unchanged."
-        }
       ]
     },
     {
@@ -2460,7 +1866,7 @@
       "endpoints": [
         {
           "method": "GET",
-          "path": "/api/storage/config",
+          "path": "/api/storage/status",
           "auth": "bearer_or_session",
           "response_fields": {
             "ok": {
@@ -2469,11 +1875,15 @@
             "api_version": {
               "type": "string"
             },
-            "data": {
-              "type": "object"
+            "storage_backend": {
+              "type": "string"
+            },
+            "database_status": {
+              "type": "object",
+              "required": false
             }
           },
-          "notes": "Flat JSON with config (database and object_storage) and, for the installation owner when a database can be selected, database_status with active, recommended, choices, available, pinned, pending_writes and error. PUT or POST accepts the same optional sections. d1 and hyperdrive need only binding; database_id and hyperdrive_id are optional. Saving a database with a deployed binding switches to it. The data field is Planned; never return credentials."
+          "notes": "Implemented. Flat JSON with the active object storage backend. When a database can be selected, database_status includes active, recommended, choices, available, pinned, pending_writes and error."
         }
       ]
     },

@@ -32,13 +32,12 @@ function suggested(choice: Choice): string[] {
   }
 }
 type Provider = { type: string; model: string; speed_mode?: SpeedMode; options: { base_url?: string; api_key_env?: string } }
-type Step = "database" | "url" | "token" | "verify" | "repo" | "routing" | "provider" | "endpoint" | "model" | "team" | "done"
+type Step = "url" | "token" | "verify" | "repo" | "provider" | "endpoint" | "model" | "team" | "done"
 export interface Setup {
   step: Step
   revision: number
   messages: { sender: string; text: string; instruction?: string }[]
   repo?: string
-  policy?: string
   choice?: Choice
   endpoint?: string
   providers: Record<string, Provider>
@@ -51,8 +50,6 @@ function prompt(x: Setup): [string, string[]] {
     case "token": return [en.askToken, []]
     case "verify": return [en.verifyConnection, ["Verify"]]
     case "repo": return [en.askRepo, ["Skip"]]
-    case "database":
-    case "routing":
     case "provider": return [en.askProvider, Object.keys(providers)]
     case "endpoint": return x.choice === "Workers AI"
       ? [en.askAccount, []]
@@ -70,8 +67,9 @@ const connect = (s: Settings) =>
   recall("setup-start", { ask_database: false, has_url: !!s.core_url, has_token: !!s.core_token }) as Step
 
 export function resume(x: Setup, s: Settings): Setup {
+  const step = x.step as string
   x.step = recall("setup-resume", {
-    step: x.step, has_url: !!s.core_url, has_token: !!s.core_token, has_providers: Object.keys(x.providers).length > 0,
+    step, has_url: !!s.core_url, has_token: !!s.core_token, has_providers: Object.keys(x.providers).length > 0,
   }) as Step
   return x
 }
@@ -133,7 +131,7 @@ async function sync(x: Setup, s: Settings) {
     const old = config.providers[name]
     config.providers[name] = { ...old, ...p, options: { ...(old && (old.type ?? name) === p.type ? old.options : {}), ...p.options } }
   }
-  await remote(s, "/api/config", { ...config, ...(x.policy && { policy: x.policy }) })
+  await remote(s, "/api/config", config)
   if (x.repo) {
     const data = await remote<{ active_project: string; projects: { id: string; repos: string[] }[] }>(s, "/api/projects")
     const project = data.projects.find(p => p.id === (s.core_project || data.active_project))

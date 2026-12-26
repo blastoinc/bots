@@ -36,7 +36,7 @@ export interface Result {
   task_ids?: string[]
   status?: string
   report?: string
-  human_question?: string | import("./worksheets.ts").HumanQuestion
+  human_question?: string | import("./answers.ts").HumanQuestion
   error?: string
   events?: { type?: unknown, timestamp?: unknown, summary?: unknown }[]
   resolved?: CoreRoute | null

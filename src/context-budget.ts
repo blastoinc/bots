@@ -1,7 +1,7 @@
 import { invoke, recall } from "./blasto-runtime.ts"
 // The one place that decides what a bot sees. Chat, voice, handoffs, previews and the context
 // endpoint all build their prompt here, so clients only display the resulting usage.
-import type { Entry } from "./system-context.ts"
+import type { Entry } from "./answers.ts"
 import type { Message } from "./team.ts"
 
 export interface ModelWindow {

@@ -1,5 +1,6 @@
 import { requestLanguage } from "./i18n/languages.ts"
 import { en, localize } from "./i18n/messages.ts"
+import { cleanupRemoved } from "./cleanup.ts"
 
 export const apiInfo = {
   api_version: "2026-12-22",
@@ -33,6 +34,8 @@ export const migrations = [
     "CREATE INDEX IF NOT EXISTS recovery_history ON recovery_events(kind, created_at)" },
   { version: 2, name: "Snapshot history", sql:
     "CREATE INDEX IF NOT EXISTS snapshot_history ON system_snapshots(created_at)" },
+  { version: 3, name: "Remove retired feature keys", sql:
+    "CREATE TABLE IF NOT EXISTS retired_feature_cleanup (id INTEGER PRIMARY KEY)" },
 ]
 
 async function digest(data: string) {
@@ -244,6 +247,7 @@ export class MigrationEngine {
           if (dry) throw preview
           if (pending.length) this.event("migrated", "Applied migrations", snapshot, { count: pending.length })
           if (this.safeMode) this.kv.delete("recovery/safe")
+          cleanupRemoved(this.kv)
         })
       } catch (e) {
         if (e !== preview) throw e

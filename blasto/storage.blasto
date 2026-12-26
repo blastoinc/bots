@@ -1,50 +1,6 @@
-// Storage settings: which fields each provider accepts and what a valid value looks like.
+// Database choice and local loopback hosts.
 import { Facts, flag } from "./facts.blasto";
-import { digit, wordy, yesNo } from "./text.blasto";
-
-export interface StorageField {
-    name: string;
-    state: string;
-    value: string;
-    url: boolean;
-}
-
-export interface StorageCheck {
-    name: string;
-    message: string;
-    keep: boolean;
-}
-
-export function variableName(value: string): boolean {
-    return wordy(value, "") && !digit(value.charAt(0) ?? "");
-}
-
-export function optionalField(provider: string, name: string): boolean {
-    return ["endpoint", "prefix", "connection_env", "database_id", "hyperdrive_id"].includes(name)
-        || (provider === "r2" && name === "bucket");
-}
-
-// Empty text means the value is valid.
-export function fieldError(field: StorageField): string {
-    if (field.state !== "text") return "Required text";
-    if (field.name === "binding" || field.name.endsWith("_env"))
-        return variableName(field.value) ? "" : "Expected a binding or environment variable name";
-    if (field.name === "endpoint")
-        return field.url ? "" : "Use an HTTP(S) URL without credentials, query or fragment";
-    return wordy(field.value, field.name === "prefix" ? "./-" : ".-") ? "" : "Invalid storage identifier";
-}
-
-// The first item carries the provider. Optional fields without a value are skipped.
-export function storageFields(raw: string): string {
-    const fields: StorageField[] = JSON.parse(raw);
-    const provider = fields[0].value;
-    const checks: StorageCheck[] = [];
-    for (const field of fields.slice(1, fields.length)) {
-        if ((field.state === "missing" || field.state === "empty") && optionalField(provider, field.name)) continue;
-        checks.push({ name: field.name, message: fieldError(field), keep: field.state === "text" });
-    }
-    return JSON.stringify(checks);
-}
+import { wordy, yesNo } from "./text.blasto";
 
 // Unpinned installations pick Hyperdrive, then D1, then built-in storage.
 export function databaseChoice(raw: string): string {

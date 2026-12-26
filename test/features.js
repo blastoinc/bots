@@ -151,7 +151,7 @@ test("model catalog always has family and speed, including configured models", a
   assert.throws(() => modelName("bad\nname"), /Invalid model/)
 
   const { api } = setup(t)
-  await api("bots/chief", "PUT", { routing: { model: "house-model" } })
+  await api("settings", "PUT", { default_model: "house-model" })
   const state = await api()
   assert.equal(state.models[0].model, "auto")
   assert.ok(state.models.some((m) => m.model === "house-model"))
@@ -181,7 +181,7 @@ test("chat model overrides reach Blasto Core while auto lets Core choose", async
   await rejects(/Invalid model/, path, "POST", { text: "Hi", model: "bad name" })
 
   const [bot] = starters().bots
-  bot.routing.provider = "claude"
+  bot.routing = { difficulty: "auto", provider: "claude" }
   assert.equal(payload(bot, [bot], [], { model: "claude-opus-5-6" }).provider, "claude")
   assert.equal(payload(bot, [bot], [], { model: "gpt-5" }).provider, undefined)
 })
@@ -198,28 +198,25 @@ test("message, bot and profile speed preferences keep automatic routing independ
   const auto = { difficulty: "auto", auto_model_selection: true }
   await api("settings", "PUT", { speed_mode: "fast" })
   assert.deepEqual(await send(), { ...auto, speed_mode: "fast" })
-  await api("bots/chief", "PUT", { routing: { speed_mode: "speed" } })
+  await api("settings", "PUT", { speed_mode: "speed" })
   assert.deepEqual(await send({ model: "auto" }), { ...auto, speed_mode: "speed" })
   assert.deepEqual(await send({ speed_mode: "standard" }), { ...auto, speed_mode: "standard" })
   assert.deepEqual(await send({ smart_routing: false }), { ...auto, auto_model_selection: false, speed_mode: "speed" })
   await api("settings", "PUT", { default_model: "gpt-5-codex", default_provider: "codex" })
   assert.equal(db.get("team").settings.default_model, "gpt-6.3-astra")
   assert.deepEqual(await send(), { difficulty: "auto", provider: "codex", model: "gpt-6.3-astra", speed_mode: "speed" })
-  const bot = await api("bots/chief", "PUT", { routing: { provider: "claude", model: "claude-3-5-sonnet" } })
-  assert.equal(bot.routing.model, "claude-sonnet-5-6")
-  assert.equal(bot.routing.speed_mode, "speed")
+  await api("settings", "PUT", { default_model: "claude-3-5-sonnet", default_provider: "claude" })
+  assert.equal((await api("state")).settings.default_model, "claude-sonnet-5-6")
   assert.deepEqual(await send(), { difficulty: "auto", provider: "claude", model: "claude-sonnet-5-6", speed_mode: "speed" })
   assert.deepEqual(await send({ model: "gpt-4o-mini", speed_mode: "fast", mode: "voice", voice_model: "gpt-4o-realtime-preview" }),
     { difficulty: "auto", model: "gpt-6-luna", speed_mode: "fast", mode: "voice", voice_model: "gpt-4o-realtime-preview" })
-  await api("bots/chief", "PUT", { routing: { model: "", provider: "", speed_mode: null } })
-  await api("settings", "PUT", { default_model: "auto", speed_mode: null })
+  await api("settings", "PUT", { default_model: "auto", default_provider: "", speed_mode: null })
   assert.deepEqual(await send(), auto)
   await api("settings", "PUT", { default_provider: "gemini" })
   assert.deepEqual(await send(), { difficulty: "auto", provider: "gemini" })
   assert.deepEqual(await send({ model: "gpt-4.1" }), { difficulty: "auto", model: "gpt-6.2-sol" })
   for (const value of ["deep", "turbo", true, 42]) {
     await rejects(/speed mode/, "settings", "PUT", { speed_mode: value })
-    await rejects(/speed mode/, "bots/chief", "PUT", { routing: { speed_mode: value } })
     await rejects(/speed mode/, "threads/chief/messages", "POST", { text: "Hi", speed_mode: value })
   }
   assert.equal(db.get("work/chief"), undefined)

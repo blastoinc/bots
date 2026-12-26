@@ -14,6 +14,8 @@ const citation = ({ id, title, category }) => ({ id, title, category })
 
 function setup(config = {}) {
   const db = new Map()
+  db.put = db.set
+  db.list = ({ prefix = "" } = {}) => [...db].filter(([key]) => key.startsWith(prefix))
   const app = new App(db, config, async () => {})
   async function api(path, body, headers = {}, status = 200) {
     const response = await app.fetch(new Request("https://local/api/" + path, {

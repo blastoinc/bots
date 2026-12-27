@@ -162,11 +162,31 @@ test("Warm Light and Focused Dark use the approved palette with readable contras
 test("System follows the device until someone picks Light or Dark", () => {
   assert.match(themeStyle, /:root,:root\[data-theme=light\]\{color-scheme:light;--blasto-bg:#faf9f5/)
   assert.match(themeStyle, /:root\[data-theme=dark\]\{color-scheme:dark;--blasto-bg:#1a1a19/)
-  assert.match(themeStyle, /@media\(prefers-color-scheme:dark\)\{:root:not\(\[data-theme=light\]\)\{color-scheme:dark;--blasto-bg:#1a1a19/)
+  assert.match(themeStyle, /@media\(prefers-color-scheme:dark\)\{:root:not\(\[data-theme=light\]\):not\(\[data-theme=dark\]\)\{color-scheme:dark;--blasto-bg:#1a1a19/)
   for (const page of [html("en"), loginPage(false, false), ssoPage("es"), billingLocked("en", "https://admin.test/renew")]) {
     assert.ok(page.includes(themeStyle))
     assert.match(page, /theme-color" media="\(prefers-color-scheme: dark\)" content="#1a1a19"/)
   }
+})
+
+test("System dark outranks the shared kit, so it matches a chosen Dark", async () => {
+  const { css: kit } = await import("../src/blasto-ui.ts")
+  const selector = css => css.match(/@media ?\(prefers-color-scheme: ?dark\) ?\{\s*(:root[^{]*?)\s*\{/)[1].replaceAll('"', "")
+  // Equal selectors have equal weight, and the Bots styles load last.
+  assert.equal(selector(themeStyle), selector(kit))
+  for (const page of [html("en"), loginPage(false, false)])
+    assert.ok(page.indexOf("/blasto-ui.css") < page.indexOf(themeStyle))
+})
+
+test("signed-out pages keep the theme choice in the menu on phones, and every page has a tab icon", () => {
+  for (const page of [loginPage(true, false), loginPage(false, false, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew")]) {
+    const drawer = page.slice(page.indexOf('<aside id="navSheet"'), page.indexOf("</aside>"))
+    assert.match(drawer, /<div data-blasto-theme-control aria-labelledby="sheetTheme"><\/div>/)
+    const narrow = page.slice(page.indexOf("@media(max-width:1023px){"))
+    assert.match(narrow.slice(0, narrow.indexOf("\n}")), /\.blasto-topbar \[data-blasto-theme-control\]\{display:none\}/)
+  }
+  for (const page of [html("en"), loginPage(false, false), ssoPage("es"), billingLocked("en", "https://admin.test/renew")])
+    assert.match(page, /<link rel="icon" type="image\/svg\+xml" href="\/repo-icons\/bots\.svg">/)
 })
 
 test("every page has the same frosted 56px top bar with the switcher first on desktop and the menu first on phones", async () => {

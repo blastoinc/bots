@@ -13,6 +13,7 @@ export const topBarStyle = String.raw`
 #sheetTools .headerActions>*{width:100%}
 #navSheet .brand{display:flex;align-items:center;justify-content:flex-end;gap:10px;min-height:44px;margin-bottom:8px;padding-left:7px}
 .brand img{flex:none}
+.sheetTheme{display:grid;gap:8px;padding:16px 7px 0;color:var(--muted);font-size:14px}
 .brand>span{flex:1;min-width:0;overflow:hidden;font:600 18px/1.2 var(--serif);letter-spacing:-.01em;white-space:nowrap}
 .appAnnouncement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #appJump{width:480px;max-width:calc(100vw - 32px);margin:max(56px,12vh) auto 0;max-height:75dvh;padding:0;overflow:auto;background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--blasto-radius-lg);box-shadow:var(--blasto-shadow-overlay)}
@@ -25,11 +26,12 @@ export const topBarStyle = String.raw`
 #appOptions [aria-selected=true],#appJump label:focus-within{outline:2px solid var(--blasto-focus);outline-offset:-2px}
 #appOptions [role=presentation]{padding:16px;color:var(--muted);text-align:center}
 @media(min-width:1024px){
- #sheetApps,.brand>:is(img,span){display:none}
+ #sheetApps,.sheetTheme,.brand>:is(img,span){display:none}
 }
 @media(max-width:1023px){
  .blasto-topbar>.blasto-topbar-menu{display:inline-grid}
  .blasto-topbar>.blasto-app-switcher,#logout{display:none}
+ .blasto-topbar [data-blasto-theme-control]{display:none}
 }
 @media(prefers-reduced-motion:no-preference){
  #appJump[open]{animation:appZoom 140ms}

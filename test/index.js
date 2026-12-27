@@ -190,13 +190,12 @@ test("CORE failures never retry on the public URL", async t => {
   const publicFetch = t.mock.method(globalThis, "fetch", async () => Response.json({}))
   let blocked = true
   const CORE = { async fetch() {
-    if (blocked) return Response.json({ code: "safety_attestation_required" }, { status: 403 })
+    if (blocked) return Response.json({ ok: false, api_version: "v1", code: "forbidden", error: { code: "forbidden", message: "No" } }, { status: 403 })
     throw Error("offline")
   } }
   const request = setup({ ...env, CORE }).client("default")
   for (const path of ["trust/approvals", "schedules", "browser/sessions"]) {
-    const result = await request(path, "GET", undefined, 403)
-    assert.equal(result.code, "safety_attestation_required")
+    await request(path, "GET", undefined, 403)
   }
   blocked = false
   assert.equal((await request("trust/approvals", "GET", undefined, 502)).code, "unavailable")

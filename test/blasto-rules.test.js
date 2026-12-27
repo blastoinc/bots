@@ -20,12 +20,11 @@ const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
 const permit = { method: "POST", path: "/api/chat", personal_key: false, write: false }
 const outgoing = { busy: false, late: false, mode: "", queued: 0 }
-const poll = { source: "job", http: 0, refused: false, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
+const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
 const pick = { provider: "", model: "", voice: "", smart: "true", catalog_smart: true, providers: ["gemini", "main"],
   types: ["gemini", "claude"], usable: ["yes", "yes"], defaults: ["", "claude-opus-5-6"], serving: [] }
-const asked = { provider: "", model: "", resolved_provider: "", resolved_model: "", result_provider: "", result_model: "" }
 const upload = { extension: ".png", sent: "image/png", category: "image", size: 10, max_bytes: 100, nested: false,
   accepted: ["image/png"], blocked_extensions: [".exe"], blocked_types: ["text/html"] }
 const merge = { provider: "github", mergeable: "true", more: false, blocking: [], verdict: "", draft: false, merged: false,
@@ -61,33 +60,6 @@ const rules = {
     [{ ...pick, provider: "gemini" }, { provider: "gemini", model: "" }],
     [{ ...pick, model: "x", serving: ["gemini"] }, { provider: "gemini", model: "x" }],
     [{ ...pick, model: "x", serving: ["gemini", "main"] }, { provider: "", model: "x" }]],
-  "core-route": [[{ ...asked, provider: "claude", model: "auto" }, { provider: "claude", model: undefined }],
-    [{ ...asked, provider: "claude", resolved_provider: "claude", resolved_model: "opus" }, { provider: "claude", model: "claude-opus" }],
-    [{ ...asked, provider: "claude", model: "m", resolved_provider: "claude", resolved_model: "default" }, { provider: "claude", model: "m" }],
-    // A fallback replaces both names. A job that named nothing stays unnamed.
-    [{ ...asked, provider: "claude", model: "m", resolved_provider: "gemini" }, { provider: "gemini", model: undefined }],
-    [{ ...asked, provider: "claude", result_provider: "xai", result_model: "grok-4.7" }, { provider: "xai", model: "grok-4.7" }],
-    [{ ...asked, resolved_provider: "claude", resolved_model: "claude-opus-5-6" }, { provider: undefined, model: undefined }],
-    [{ ...asked, model: "claude-opus-5-6[1m]" }, { provider: undefined, model: "claude-opus-5-6[1m]" }],
-    [{ ...asked, provider: "claude", model: "a\r\nb" }, { provider: undefined, model: undefined }]],
-  // user, refused notice, the other bot's answer, next user, its answer, scheduled message inside the refused turn
-  "prompt-history": [[{ phase: "find", turn: 0, refused: "", sender: ["user", "system", "bot", "user", "bot", "bot"], blocked: ["no", "yes", "no", "no", "no", "no"],
-    legacy: ["no", "no", "no", "no", "no", "no"], scheduled: ["no", "no", "no", "no", "no", "yes"] }, { turn: 2, refused: "1" }],
-    [{ phase: "keep", turn: 0, refused: "1", last: 2, answering: false, sender: ["user", "system", "bot", "user", "bot", "bot"], blocked: ["no", "yes", "no", "no", "no", "no"],
-    legacy: ["no", "no", "no", "no", "no", "no"], scheduled: ["no", "no", "no", "no", "no", "yes"] }, { turn: 2, kept: "3,4,5" }],
-    [{ phase: "keep", turn: 0, refused: "1", last: 1, answering: true, sender: ["user", "system", "bot"], blocked: ["no", "yes", "no"], legacy: ["no", "no", "no"],
-      scheduled: ["no", "no", "no"] }, { turn: 1, kept: "0,2" }],
-    [{ phase: "find", turn: 0, refused: "", sender: ["user", "system", "bot", "user"], blocked: ["no", "no", "no", "no"], legacy: ["no", "yes", "no", "no"],
-      scheduled: ["no", "no", "no", "no"] }, { turn: 2, refused: "1" }],
-    [{ phase: "keep", turn: 0, refused: "1", last: 2, answering: false, sender: ["user", "system", "bot", "user"], blocked: ["no", "no", "no", "no"], legacy: ["no", "yes", "no", "no"],
-      scheduled: ["no", "no", "no", "no"] }, { turn: 2, kept: "3" }],
-    [{ phase: "keep", turn: 0, refused: "", last: 1, answering: false, sender: ["user", "bot"], blocked: ["no", "no"], legacy: ["no", "no"], scheduled: ["no", "no"] }, { turn: 1, kept: "0,1" }],
-    // A later batch continues the turn count and the refused turns of the batch before.
-    [{ phase: "find", turn: 1, refused: "", sender: ["bot", "system", "user"], blocked: ["no", "no", "no"], legacy: ["no", "yes", "no"],
-      scheduled: ["no", "no", "no"] }, { turn: 2, refused: "1" }],
-    [{ phase: "keep", turn: 1, refused: "1", last: 2, answering: false, sender: ["bot", "user", "bot"], blocked: ["no", "no", "no"], legacy: ["no", "no", "no"],
-      scheduled: ["no", "no", "no"] }, { turn: 2, kept: "1,2" }],
-    [{ phase: "keep", turn: 0, refused: "", last: 0, answering: false, sender: [], blocked: [], legacy: [], scheduled: [] }, { turn: 0, kept: "" }]],
   handoff: [[{ found: true, own: false, hop: 0, limit: 4 }, "allow"], [{ found: true, own: true, hop: 0, limit: 4 }, "self"]],
   "trust-risk": [[["model.infer", ""], "read"], [["github.merge", "read"], "high_risk"], [["model.infer", "high_risk"], "high_risk"]],
   "trust-surface": [[{ header: "carplay", has_surface: true, surface: "web", fallback: "web" }, "carplay"],
@@ -272,7 +244,6 @@ const rules = {
     ...[404, 410].map(http => [refusal(http), { action: "gone" }]),
     ...[408, 429, 500, 502, 503, 504, 524].map(http => [refusal(http), { action: "wait", failures: 1, delay: 2000 }]),
     ...[302, 400, 401, 403, 409].map(http => [refusal(http), { action: "fail" }]),
-    [refusal(503, { refused: true }), { action: "fail" }],
     [{ ...poll, source: "moved" }, { action: "expire", late: false, note: "" }],
     // Failed checks back off, never past the deadline, and one good check starts over.
     ...[[0, 2000], [1, 4000], [2, 8000], [3, 16000], [4, 30000], [900, 30000]].map(([failures, delay]) =>
@@ -300,7 +271,6 @@ const rules = {
     [{ status: "blocked", detail: "Not logged in", has_report: false, has_question: false }, "auth"],
     [{ status: "blocked", detail: "exit code 1", has_report: false, has_question: false }, "failed"]],
   "chat-note": [[["Blasto Core blocked exit code 1: {\"error\":true}"], "failed"],
-    [["Blasto Core blocked your request for safety reasons."], "keep"],
     [["OAuth token expired. Not logged in."], "auth"],
     [["Still working on this. The reply will appear here when it is ready."], "keep"]],
 }

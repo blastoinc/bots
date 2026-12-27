@@ -438,7 +438,7 @@ test("sign-in shows a busy button, the prominent banner and the theme control", 
 
 test("chat shows plain status and keeps technical detail in closed toggles", async t => {
   const now = Date.now()
-  const crisis = "You are not alone. Call or text 988 to talk with someone now."
+  const other = "A note that the page does not know."
   const meta = { provider: "claude", model: "claude-opus-5-6", name: "Opus 5.6", family: "Claude", speed: "standard" }
   const user = { id: "u1", sender: "You", sender_type: "user", text: "Read this", created_at: now, attachments: [] }
   let messages = [user], thinking = true
@@ -491,7 +491,7 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
     assert.ok(visible(box).startsWith(plain), raw)
     assert.equal(box.querySelector("details.tech small").textContent, raw, "The original stays available")
   }
-  for (const text of [crisis, en.trust_safety_blocked, en.trust_approval_required, en.trust_uncertain, en.removed,
+  for (const text of [other, en.trust_approval_required, en.trust_uncertain, en.removed,
     en.replyRunning, en.replyQueued, en.replySlow, en.replyExpired, en.jobGone, en.noteAuth, en.noteWorker]) {
     const box = draw(note(text))
     assert.ok(visible(box).startsWith(text), text)

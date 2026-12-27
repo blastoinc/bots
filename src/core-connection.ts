@@ -1,6 +1,6 @@
 import { en, translator } from "./i18n/messages.ts"
 import type { SpeedMode } from "./models.ts"
-import { decide, recall } from "./blasto-runtime.ts"
+import { decide } from "./blasto-runtime.ts"
 
 export const defaults = {
   vibe_url: "",
@@ -22,13 +22,6 @@ export type Settings = Omit<typeof defaults, VibeSettings> & Partial<Pick<typeof
   // Resolved at runtime, never saved or returned to clients.
   core_user_id?: string
   core_binding?: Fetcher
-  core_route?: CoreRoute
-}
-
-/** The provider and model named in the headers of a Core request. */
-export interface CoreRoute {
-  provider?: string
-  model?: string
 }
 
 export interface Result {
@@ -39,19 +32,6 @@ export interface Result {
   human_question?: string | import("./answers.ts").HumanQuestion
   error?: string
   events?: { type?: unknown, timestamp?: unknown, summary?: unknown }[]
-  resolved?: CoreRoute | null
-  result_provider?: string | null
-  result_model?: string | null
-}
-
-const text = (value: unknown) => typeof value === "string" ? value : ""
-/** Names what a job asked for, or what Core reports that it runs. */
-export function coreRoute(asked: CoreRoute = {}, job: Result = {}): CoreRoute {
-  return JSON.parse(recall("core-route", {
-    provider: text(asked.provider), model: text(asked.model),
-    resolved_provider: text(job.resolved?.provider), resolved_model: text(job.resolved?.model),
-    result_provider: text(job.result_provider), result_model: text(job.result_model),
-  }))
 }
 
 export class CoreError extends Error {
@@ -61,11 +41,6 @@ export class CoreError extends Error {
     readonly body: unknown,
   ) {
     super(message)
-  }
-
-  get safetyCode() {
-    const code = (this.body as { code?: unknown } | null)?.code
-    if (code === "safety_blocked" || code === "safety_attestation_required") return code
   }
 }
 
@@ -87,13 +62,11 @@ export async function coreRequest(s: Settings, path: string, body: unknown, time
   url.pathname = url.pathname.replace(/\/$/, "") + path
   if (s.core_project) url.searchParams.set("project", s.core_project)
   if (query) for (const [key, value] of query) url.searchParams.set(key, value)
-  const { provider, model } = s.core_route ?? {}
   const res = await fetchWithBinding(s.core_binding, url, {
     method,
     redirect: "manual",
     headers: { Authorization: "Bearer " + s.core_token, "Content-Type": "application/json",
-      "X-Blasto-Surface": surface, ...(user && { "X-Blasto-User-Id": user }),
-      ...(provider && { "X-Blasto-Provider": provider }), ...(model && { "X-Blasto-Model": model }) },
+      "X-Blasto-Surface": surface, ...(user && { "X-Blasto-User-Id": user }) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeout),
   })

@@ -197,6 +197,4 @@ test("legacy Core job dumps become short notes in both languages", () => {
   assert.equal(localize(dump, "es"), catalogs.es.noteWorker)
   assert.equal(localize("Blasto Core blocked Not logged in. OAuth token expired.", "en"), catalogs.en.noteAuth)
   assert.equal(localize("Blasto Core blocked Not logged in. OAuth token expired.", "es"), catalogs.es.noteAuth)
-  assert.equal(localize(catalogs.en.trust_safety_blocked, "en"), catalogs.en.trust_safety_blocked)
-  assert.equal(localize(catalogs.en.trust_safety_blocked, "es"), catalogs.es.trust_safety_blocked)
 })

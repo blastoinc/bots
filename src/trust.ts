@@ -1,5 +1,5 @@
 import { API_VERSION, type CoreCapabilities, type Raw } from "./core-client.ts"
-import { coreRequest, callCore, coreRoute, CoreError, type Settings } from "./core-connection.ts"
+import { coreRequest, callCore, CoreError, type Settings } from "./core-connection.ts"
 import { catalogs, en, type Key } from "./i18n/messages.ts"
 import type { Language } from "./i18n/languages.ts"
 import { object } from "./answers.ts"
@@ -50,39 +50,26 @@ export async function discover(s: Settings) {
     if (raw.ok === false || (remote.capabilities?.trust_guardrails && !features)) throw new TrustError(502, "unavailable")
     return features
   } catch (e) {
-    if (e instanceof CoreError && !e.safetyCode && [404, 405, 501].includes(e.status)) return
+    if (e instanceof CoreError && [404, 405, 501].includes(e.status)) return
     throw e instanceof CoreError ? e : new TrustError(502, "unavailable")
   }
 }
 
 export const riskTier = (action: string, requested?: Risk) => recall("trust-risk", [action, requested ?? ""]) as Risk
 
-function trustMessage(code: string, details: Raw, lang: Language): string {
-  if (code === "safety_blocked" && details.category === "S4" &&
-      typeof details.safe_response === "string" && details.safe_response.trim())
-    return details.safe_response
+function trustMessage(code: string, lang: Language): string {
   const key = "trust_" + code
   return catalogs[lang][Object.hasOwn(en, key) ? key as Key : "trust_unavailable"]
 }
 
 class TrustError extends Error {
   constructor(readonly status: number, readonly code: string, readonly details: Raw = {}) {
-    super(trustMessage(code, details, "en"))
+    super(trustMessage(code, "en"))
   }
-}
-
-// Core Safety can respond before Core adds a version or evaluates a trust decision.
-export function safetyFailure(e: unknown) {
-  if (e instanceof TrustError && (e.code === "safety_blocked" || e.code === "safety_attestation_required")) return e
-  if (!(e instanceof CoreError) || !e.safetyCode || !object(e.body)) return
-  const { category, safe_response } = e.body
-  return new TrustError(e.status, e.safetyCode, { category, safe_response })
 }
 
 export function trustFailure(e: unknown) {
   if (e instanceof TrustError) return e
-  const safety = safetyFailure(e)
-  if (safety) return safety
   if (e instanceof CoreError && object(e.body) && e.body.api_version === "v1" && typeof e.body.code === "string")
     return new TrustError(e.status, e.body.code, e.body)
 }
@@ -100,7 +87,7 @@ function clean(value: unknown, ...tokens: string[]) {
 
 export function trustResponse(e: TrustError, lang: Language, token: string, browser = false) {
   const { approval, alerts, headroom, frozen, metric, mfa } = e.details
-  const message = trustMessage(e.code, e.details, lang)
+  const message = trustMessage(e.code, lang)
   return Response.json(clean({
     ok: false, api_version: browser ? API_VERSION : "v1", code: e.code,
     error: browser ? { code: e.code, message } : message, approval, alerts, headroom, frozen, metric, mfa,
@@ -240,14 +227,12 @@ export async function previewRoute(s: Settings, action: string, path: string, bo
 
 export function previewJob(s: Settings, bot_id: string, input: Raw, context: ActionContext) {
   const task_id = crypto.randomUUID()
-  return previewRoute({ ...s, core_route: coreRoute(input) }, "jobs.submit", s.core_submit_path, { ...input, id: task_id }, { ...context, bot_id, task_id })
+  return previewRoute(s, "jobs.submit", s.core_submit_path, { ...input, id: task_id }, { ...context, bot_id, task_id })
 }
 
 export interface PendingJob { id: string, body: Raw, task_id: string }
 export async function submitJob(s: Settings, bot_id: string, body: Raw, markDispatch: () => void,
                                 pending?: PendingJob, context: ActionContext = { surface: "worker" }) {
-  // Read the names from the job itself, so its headers and body always agree.
-  s = { ...s, core_route: coreRoute(body) }
   const features = await discover(s)
   if (pending) {
     if (!features?.approvals) throw new TrustError(409, "approval_invalid")

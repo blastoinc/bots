@@ -231,6 +231,8 @@ test("the chat view keeps only the controls a conversation needs", async t => {
 
 test("Settings shows only appearance, language, sending and account, and signs out", async t => {
   const { $, document, calls, window, errors } = await workspace(t)
+  assert.equal($("accountLabel").textContent, en.settings)
+  assert.equal($("account").getAttribute("aria-label"), en.settings)
   $("account").click()
   assert.equal($("account").getAttribute("aria-expanded"), "true")
   $("settings").click()
@@ -247,6 +249,8 @@ test("Settings shows only appearance, language, sending and account, and signs o
   language.dispatchEvent(new window.Event("change"))
   await until(() => document.documentElement.lang === "es" && $("settingsHome")?.textContent.includes(es.appearance), "Spanish")
   assert.deepEqual(calls.find(c => c.path === "/api/settings" && c.method === "PUT").body, { preferred_language: "es" })
+  assert.equal($("accountLabel").textContent, es.settings)
+  assert.equal($("account").getAttribute("aria-label"), es.settings)
   assert.equal($("newChat").textContent, es.newChat)
   assert.equal($("signOutLabel").textContent, es.logout)
   $("settingsSignOut").click()

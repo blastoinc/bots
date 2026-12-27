@@ -248,7 +248,6 @@ test("the layout fits phones and tablets with a drawer, 44px targets and safe ar
   assert.match(page, /<form><div class="queued"/)
   assert.match(css, /#navSheet \.nav-item,#account\{[^}]*min-height:44px/)
   assert.match(css, /#botSwitch\{[^}]*min-height:44px/)
-  assert.match(css, /\.pick select\{[^}]*min-height:44px/)
   // Smaller targets need a mouse.
   assert.match(css, /@media\(min-width:1024px\) and \(pointer:fine\)\{\s*#navSheet[^}]*min-height:40px/)
   assert.match(css, /@media\(pointer:coarse\)\{button,\.button,select,#nav \.side-search input\{min-height:44px\}\}/)

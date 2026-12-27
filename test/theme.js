@@ -174,6 +174,9 @@ test("System dark outranks the shared kit, so it matches a chosen Dark", async (
   const selector = css => css.match(/@media ?\(prefers-color-scheme: ?dark\) ?\{\s*(:root[^{]*?)\s*\{/)[1].replaceAll('"', "")
   // Equal selectors have equal weight, and the Bots styles load last.
   assert.equal(selector(themeStyle), selector(kit))
+  // The colors that Bots derives from its palette, such as the page background, need the same weight.
+  const [, derived] = themeStyle.match(/\n(:root[^{\n]*)\{\n --blasto-surface-glass:/)
+  assert.ok(derived.split(",").includes(selector(kit)), derived)
   for (const page of [html("en"), loginPage(false, false)])
     assert.ok(page.indexOf("/blasto-ui.css") < page.indexOf(themeStyle))
 })

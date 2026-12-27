@@ -433,12 +433,11 @@ ${actionScript}
 ${navScript}
 for(const button of [$('logout'),$('signOut')])signOutWith(button)
 function signOutWith(button){onAction(button,'signOut',async()=>{
-  if(!leaveForms())return CANCELLED
   const {logout_url}=await api('logout','POST')
   appSwitch.clear()
   helpCenter.identify(null)
   location.replace(logout_url||'/')
-},{toast:false,errorBox:document.createElement('div')})}
+},{toast:false,errorBox:document.createElement('div'),ask:()=>new Promise(resolve=>leaveForms(document,()=>resolve(true),()=>resolve(false)))})}
 async function api(path,method='GET',data){
   // The browser sets the multipart boundary for uploads.
   const upload=data instanceof FormData
@@ -568,10 +567,14 @@ function openChatMenu(button,id){
   menu.querySelectorAll('[data-chat-action]').forEach(item=>onAction(item,item.dataset.chatAction==='delete'?'delete':item.dataset.chatAction,async()=>{
     const action=item.dataset.chatAction
     if(action==='share'){closeChatMenu();shareChat(id);return}
-    if(action==='delete'&&!confirm(t('confirmDeleteConversation'))){closeChatMenu();return CANCELLED}
     closeChatMenu()
     await changeConversation(id,action)
-  },{toast:()=>t(item.dataset.chatAction==='delete'?'deleted':item.dataset.chatAction==='unarchive'?'restored':'archivedDone')}))
+  },{toast:()=>t(item.dataset.chatAction==='delete'?'deleted':item.dataset.chatAction==='unarchive'?'restored':'archivedDone'),
+    ask:item.dataset.chatAction==='delete'&&(async()=>{
+      const yes=await askDelete(t('confirmDeleteConversation'),t('deleteConversation'))
+      if(!yes)closeChatMenu()
+      return yes
+    })}))
 }
 function matchesNav(x){
   const q=navQuery.trim().toLowerCase()
@@ -611,7 +614,7 @@ function preferences(){
   BlastoUI.syncThemeControls()
   $('prefLanguage').value=document.documentElement.lang
   $('prefLanguage').onchange=async e=>{
-    await changeLanguage(e)
+    await switchLanguage(e.target)
     if($('modal').open&&$('prefLanguage')){preferences();$('prefLanguage').focus()}
   }
   $('settingsAiKeys').onclick=()=>{$('modal').close();openAiKeys()}
@@ -644,19 +647,18 @@ $('chatMenuBtn').onclick=e=>{e.stopPropagation();if(current)openChatMenu($('chat
 document.addEventListener('click',e=>{if(!e.target.closest('#chatMenu,[data-chat-menu],#chatMenuBtn'))closeChatMenu()})
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeChatMenu()})
 // A chat belongs to a bot or a group, so a new one starts by choosing who to talk to.
-function newChat(){
-  if(!leaveForms())return
+function newChat(){leaveForms(document,chooseChat)}
+function chooseChat(){
   select(null)
   pageTitle(t('newChat'))
   const pick=(id,content)=>'<button type="button" data-pick="'+id+'">'+content+'</button>'
   $('log').innerHTML='<div class="empty"><h2>'+t('chooseBot')+'</h2><div class="picks">'+
     (state.onboarding.complete?'':pick('setup',esc(t('setup'))))+state.bots.map(b=>pick(b.id,icon(b)+esc(b.name))).join('')+
     '<button type="button" id="pickNewBot">${glyph("plus")}'+t('newBot')+'</button><button type="button" id="pickNewGroup">${glyph("plus")}'+t('newRoom')+'</button></div></div>'
-  $('log').querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{
-    if(!leaveForms())return
+  $('log').querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>leaveForms(document,()=>{
     select(b.dataset.pick)
     if(wide.matches&&!$('composer').hidden)$('draft').focus()
-  })
+  }))
   $('pickNewBot').onclick=()=>inspect()
   $('pickNewGroup').onclick=()=>editRoom()
 }
@@ -929,8 +931,8 @@ $('log').onclick=e=>{
   const button=e.target.closest('[data-reply]')
   if(button)openThread(button.dataset.reply)
 }
-function openThread(id){
-  if(!leaveForms($('panel')))return
+function openThread(id){leaveForms($('panel'),()=>showThread(id))}
+function showThread(id){
   const panel=$('panel'),path=thread()
   panel.innerHTML='<div class="stack"><div class="row"><h2>'+t('thread')+'</h2><button class="icon-btn" aria-label="'+t('close')+'">✕</button></div><div></div>'+
     '<div class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span></span></div></div><form><div class="queued" role="list" aria-label="'+t('queued')+'" hidden></div><textarea rows="2" required placeholder="'+t('replyThread')+'" aria-label="'+t('replyThread')+'"></textarea>'+
@@ -1250,12 +1252,11 @@ function editor(title,fields,submit,remove,panel=false,verb='save',opts){
     if(panel)el.hidden=true
     else el.close()
   }
-  form.querySelector('button').onclick=()=>{if(leaveForms(el))close()}
+  form.querySelector('button').onclick=()=>leaveForms(el,close)
   if(remove)onAction(form.querySelector('.actions .btn-danger'),'delete',async()=>{
-    if(!confirm(t('confirmDelete')))return CANCELLED
     await remove()
     close()
-  })
+  },{ask:()=>askDelete(t('confirmDelete'))})
   track(form)
   onSubmit(form,verb,async()=>{
     const data=new FormData(form)
@@ -1266,8 +1267,8 @@ function editor(title,fields,submit,remove,panel=false,verb='save',opts){
   if(panel){el.hidden=false}
   else if(!el.open)el.showModal()
 }
-function inspect(bot={}){
-  if(!leaveForms($('panel')))return
+function inspect(bot){leaveForms($('panel'),()=>editBot(bot))}
+function editBot(bot={}){
   editor(t('newBot'),input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions),async d=>{
       const saved=await api('bots','POST',{name:d.name,role:d.role,system_instructions:d.system_instructions})
@@ -1319,20 +1320,20 @@ function workspace(title,body){
   $('dismiss').onclick=()=>closeDialog(modal)
   if(!modal.open)modal.showModal()
 }
-$('language').onchange=changeLanguage
-async function changeLanguage(e){
-  if(!leaveForms()){e.target.value=document.documentElement.lang;return}
-  const preferred_language=e.target.value
-  e.target.disabled=true
+$('language').onchange=e=>switchLanguage(e.target)
+const switchLanguage=select=>leaveForms(document,()=>changeLanguage(select),()=>{select.value=document.documentElement.lang})
+async function changeLanguage(select){
+  const preferred_language=select.value
+  select.disabled=true
   try{
     await api('settings','PUT',{preferred_language})
     document.cookie='bots_language='+preferred_language+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
     await load()
     notify(t('saved'))
   }catch(error){
-    e.target.value=document.documentElement.lang
+    select.value=document.documentElement.lang
     throw error
-  }finally{e.target.disabled=false}
+  }finally{select.disabled=false}
 }
 ${switcherScript(lang)}
 ${helpScript}
@@ -1355,8 +1356,8 @@ const guardrails={
     })
   }
 }
-async function openSpace(id){
-  if(!leaveForms())return
+function openSpace(id){leaveForms(document,()=>showSpace(id))}
+function showSpace(id){
   clearTimeout(timer)
   const v=++version
   const previous=current?.id

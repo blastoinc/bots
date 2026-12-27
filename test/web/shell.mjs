@@ -57,7 +57,7 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
       window.ResizeObserver = class { observe() {} }
       window.structuredClone = structuredClone
       window.CSS = { escape: String }
-      window.confirm = () => window.answer ?? true
+      for (const name of ["alert", "confirm", "prompt"]) window[name] = () => errors.push(Error("The browser's own " + name + " opened"))
       window.Element.prototype.scrollIntoView = () => {}
       // jsdom has no layout. Every shown element counts as visible.
       window.Element.prototype.getClientRects = function () { return this.isConnected && !this.closest("[hidden]") ? [{}] : [] }
@@ -101,6 +101,18 @@ async function createBot({ $, document }, name) {
   for (const dialog of document.querySelectorAll("dialog")) dialog.close()
 }
 const shown = element => !element.closest("[hidden]")
+/** Answers the shared question the way a person does, after checking its text and button. */
+async function answer(document, yes, message, label) {
+  const dialog = await until(() => document.querySelector("dialog.blasto-dialog"), message)
+  assert.equal(document.querySelectorAll("dialog.blasto-dialog").length, 1)
+  assert.equal(dialog.querySelector(".blasto-dialog-message").textContent, message)
+  const [no, accept] = dialog.querySelectorAll("button")
+  assert.equal(accept.textContent, label)
+  if (yes) accept.click()
+  else no.click()
+  await until(() => !dialog.isConnected, "question closed")
+  await wait(0)
+}
 
 test("the drawer opens from the menu or the bot name, locks scrolling and returns focus", async t => {
   const { $, document, window, errors } = await workspace(t, { phone: true })
@@ -305,16 +317,19 @@ test("appearance follows the Core profile, saves changes and reports a local sav
 })
 
 test("a bot form shows unsaved, saving and saved states and guards against losing changes", async t => {
-  const { $, window, calls, toasts } = await workspace(t)
+  const { $, document, window, calls, toasts } = await workspace(t)
   $("newChat").click()
   $("pickNewBot").click()
   const form = $("panel").querySelector("form")
   form.elements.name.value = "Ada"
   form.elements.name.dispatchEvent(new window.Event("input", { bubbles: true }))
   assert.equal(form.dataset.formState, "dirty")
-  window.answer = false
   $("newChat").click()
+  $("newChat").click()
+  assert.ok($("pickNewBot"), "Nothing moves before the answer")
+  await answer(document, false, en.discardChanges, en.discard)
   assert.equal($("panel").hidden, false, "Declining keeps the form")
+  assert.deepEqual([form.elements.name.value, form.dataset.formState], ["Ada", "dirty"])
   const save = form.querySelector(".primary")
   save.click()
   assert.equal(save.getAttribute("aria-busy"), "true")
@@ -322,6 +337,86 @@ test("a bot form shows unsaved, saving and saved states and guards against losin
   await until(() => toasts().includes(en.created), "success notice")
   assert.equal(calls.filter(c => c.path === "/api/bots" && c.method === "POST").length, 1)
   assert.match($("nav").textContent, /Ada/)
+})
+
+test("leaving unsaved work waits for the answer in every place that asks", async t => {
+  const page = await workspace(t), { $, document, window, calls, errors } = page
+  await createBot(page, "Ada")
+  const change = field => { field.value = "Draft"; field.dispatchEvent(new window.Event("input", { bubbles: true })) }
+  const ask = (yes, message = en.discardChanges, label = en.discard) => answer(document, yes, message, label)
+  const edit = async () => {
+    $("newChat").click()
+    if (document.querySelector("dialog.blasto-dialog")) await ask(true)
+    $("pickNewBot").click()
+    const form = $("panel").querySelector("form")
+    change(form.elements.name)
+    return form
+  }
+
+  // The language list goes back to the current language. Nothing is saved.
+  let form = await edit()
+  $("language").value = "es"
+  $("language").dispatchEvent(new window.Event("change", { bubbles: true }))
+  await ask(false)
+  assert.equal($("language").value, "en")
+  assert.equal(calls.filter(c => c.path === "/api/settings" && c.method === "PUT").length, 0)
+
+  // Signing out and closing the form keep it too.
+  $("logout").click()
+  await ask(false)
+  assert.equal(calls.filter(c => c.path === "/api/logout").length, 0)
+  form.querySelector("button").click()
+  await ask(false)
+  assert.deepEqual([$("panel").hidden, form.elements.name.value, form.dataset.formState], [false, "Draft", "dirty"])
+
+  // A chat in the sidebar opens only after the answer, even when the list was drawn again meanwhile.
+  const chat = () => $("nav").querySelector("[data-open]:not([data-open=setup])")
+  const before = $("log").innerHTML
+  chat().click()
+  assert.equal($("log").innerHTML, before)
+  chat().replaceWith(Object.assign(chat().cloneNode(true), { onclick: chat().onclick }))
+  await ask(true)
+  await until(() => !$("composer").hidden, "the chat")
+  assert.notEqual(form.dataset.formState, "dirty")
+
+  // Escape and the browser's own cancel leave a dialog open until the person agrees.
+  $("newChat").click()
+  $("pickNewGroup").click()
+  const modal = $("modal"), group = modal.querySelector("form")
+  change(group.elements.name)
+  for (const event of [new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }), new window.Event("cancel", { cancelable: true })]) {
+    ;(event.type === "cancel" ? modal : group.elements.name).dispatchEvent(event)
+    assert.equal(event.defaultPrevented, true)
+    // Cancelling the question itself is not held back.
+    const own = new window.Event("cancel", { cancelable: true })
+    document.querySelector("dialog.blasto-dialog").dispatchEvent(own)
+    assert.equal(own.defaultPrevented, false)
+    await ask(false)
+    assert.deepEqual([modal.open, group.elements.name.value], [true, "Draft"])
+  }
+  group.querySelector("button").click()
+  await ask(true)
+  assert.equal(modal.open, false)
+  assert.deepEqual(errors, [])
+})
+
+test("a stored AI key is cleared only after the person agrees", async t => {
+  const page = await workspace(t, { reply: ({ path }) => path.startsWith("/api/ai/keys/")
+    ? Response.json({ source: "user", configured: true, hint: "****abcd", user_override: true, global_configured: false }) : undefined })
+  const { window, document, calls, errors } = page
+  window.eval("openAiKeys()")
+  const clear = await until(() => document.querySelector("#keyList .btn-danger:not([hidden])"), "clear button")
+  await until(() => !clear.closest("[hidden]"), "loaded keys")
+  const sent = () => calls.filter(c => c.method === "DELETE").length
+  const message = en.aiConfirmUser.replace("{{provider}}", "OpenAI")
+  clear.click()
+  assert.equal(clear.getAttribute("aria-busy") === "true", false, "The button waits for the answer")
+  await answer(document, false, message, en.aiClearUser)
+  assert.equal(sent(), 0)
+  clear.click()
+  await answer(document, true, message, en.aiClearUser)
+  await until(() => sent() === 1, "cleared")
+  assert.deepEqual(errors, [])
 })
 
 test("failed work explains itself, and Retry never repeats a dispatch the server may have", async t => {
@@ -504,7 +599,7 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
 test("archives, restores and deletes a conversation from the sidebar and header", async t => {
   for (const phone of [false, true]) {
     const page = await workspace(t, { phone })
-    const { $, document, window } = page
+    const { $, document, calls } = page
     await createBot(page, "Ada")
     await until(() => $("nav").querySelector("[data-chat-menu]") && !$("chatMenuBtn").hidden, "chat actions")
     assert.equal($("chatMenuBtn").hidden, false)
@@ -537,13 +632,14 @@ test("archives, restores and deletes a conversation from the sidebar and header"
     await until(() => $("nav").querySelector("[data-open='" + id + "']"), "unarchived after send")
     $("chatMenuBtn").click()
     await until(() => $("chatMenu")?.querySelector("[data-chat-action=delete]"), "header menu")
-    window.answer = false
     $("chatMenu").querySelector("[data-chat-action=delete]").click()
+    await answer(document, false, en.confirmDeleteConversation, en.deleteConversation)
     await until(() => !$("chatMenu") && $("nav").querySelector("[data-open='" + id + "']"), "delete cancelled")
-    window.answer = true
+    assert.equal(calls.filter(c => c.method === "DELETE").length, 0)
     $("chatMenuBtn").click()
     await until(() => $("chatMenu")?.querySelector("[data-chat-action=delete]"), "header menu again")
     $("chatMenu").querySelector("[data-chat-action=delete]").click()
+    await answer(document, true, en.confirmDeleteConversation, en.deleteConversation)
     await until(() => !$("composer").hidden || $("log").textContent.includes(en.chooseBot) || $("nav").querySelector("[data-open]"), "after delete")
     assert.equal(document.querySelector("[data-chat-menu='" + id + "']") !== null, true)
   }

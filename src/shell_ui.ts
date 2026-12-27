@@ -95,7 +95,8 @@ function placeToasts(){
     region.setAttribute('aria-relevant','additions')
   }
   // A backdrop hit returns its dialog, so a corner of the page always finds the top one.
-  const host=document.elementFromPoint?.(1,1)?.closest('dialog')||document.body
+  // A shared question is removed once answered, so it never holds the notices.
+  const host=document.elementFromPoint?.(1,1)?.closest('dialog:not(.blasto-dialog)')||document.body
   if(region.parentNode!==host)host.append(region)
   return region
 }
@@ -153,7 +154,12 @@ function run(button,verb,task,{form,once,retry=true,...opts}={}){
     return value
   },options)
 }
-const onAction=(button,verb,task,opts)=>{button.onclick=()=>run(button,verb,task,opts)}
+// ask: a question that must resolve to true first, so the button never shows progress while the person decides.
+const onAction=(button,verb,task,{ask,...opts}={})=>{
+  const start=()=>run(button,verb,task,opts)
+  button.onclick=ask?async()=>{if(await ask())return start()}:start
+}
+const askDelete=(message,confirmLabel=t('delete'))=>BlastoUI.confirmDialog(message,{confirmLabel,danger:true})
 function onSubmit(form,verb,task,opts){
   form.onsubmit=e=>{
     e.preventDefault()
@@ -169,16 +175,33 @@ function track(form){
   })
   return form
 }
-function leaveForms(root=document){
-  const forms=root.querySelectorAll('form[data-form-state=dirty],form[data-form-state=error]')
-  if(!forms.length)return true
-  if(!confirm(t('discardChanges')))return false
-  forms.forEach(form=>BlastoUI.setFormDirty(form,false))
-  return true
+const unsavedForms=root=>root.querySelectorAll('form[data-form-state=dirty],form[data-form-state=error]')
+let leaving=false
+/**
+ * Runs next at once when nothing under root is unsaved. Otherwise asks first and runs next only after the person agrees.
+ * Every other outcome runs stay and keeps the forms as they are.
+ */
+function leaveForms(root,next,stay=()=>{}){
+  if(!unsavedForms(root).length)return next()
+  if(leaving)return stay()
+  leaving=true
+  return BlastoUI.confirmDialog(t('discardChanges'),{confirmLabel:t('discard'),danger:true}).finally(()=>{leaving=false}).then(yes=>{
+    if(!yes)return stay()
+    unsavedForms(root).forEach(form=>BlastoUI.setFormDirty(form,false))
+    return next()
+  })
 }
-const closeDialog=dialog=>{if(leaveForms(dialog))dialog.close()}
-document.addEventListener('cancel',e=>{
-  if(e.target.matches('dialog')&&!leaveForms(e.target))e.preventDefault()
+const closeDialog=dialog=>leaveForms(dialog,()=>dialog.close())
+// Stop the browser from closing a dialog with unsaved changes, then ask.
+function holdDialog(e,dialog){
+  if(!dialog||dialog.matches('.blasto-dialog')||!unsavedForms(dialog).length)return
+  e.preventDefault()
+  closeDialog(dialog)
+}
+document.addEventListener('cancel',e=>holdDialog(e,e.target.matches('dialog')&&e.target),true)
+// A browser may ignore preventDefault on cancel when Escape is pressed again, so stop the key itself.
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!e.isComposing)holdDialog(e,e.target.closest?.('dialog'))
 },true)
 // One status strip per host element. Unset fields clear the previous state.
 function report(host,state){
@@ -286,7 +309,15 @@ $('accountBox').onkeydown=e=>{
   $('account').focus()
 }
 $('nav').addEventListener('click',e=>{
-  if(e.target.closest('button')&&!leaveForms())e.stopPropagation()
+  const button=e.target.closest('button')
+  if(!button||!unsavedForms(document).length)return
+  e.stopPropagation()
+  leaveForms(document,()=>{
+    // The list may have been drawn again while the question was open.
+    const same=item=>['id','data-open','data-space','data-chat-menu'].every(key=>item.getAttribute(key)===button.getAttribute(key))
+    const target=button.isConnected?button:Array.from($('nav').querySelectorAll('button')).find(same)
+    target?.click()
+  })
 },true)
 function markNav(button){
   for(const item of document.querySelectorAll('#nav .nav-item')){

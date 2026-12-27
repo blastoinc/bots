@@ -201,6 +201,8 @@ test("the key dialog uses password inputs, clears submitted values and limits co
   for (const actor of ["admin", "viewer"]) {
     const state = await api(actor, "/api/state")
     const forms = [], pending = [], prompts = []
+    let agree = true
+    const ask = async message => { prompts.push(message); return agree }
     const nodes = {
       aiKeysDialog: { showModal() {}, close() { this.onclose() }, replaceChildren() { forms.length = 0 } },
       closeAiKeys: {}, keyHelp: {}, keyScope: state.can_manage_global_ai_keys ? {} : null,
@@ -218,8 +220,8 @@ test("the key dialog uses password inputs, clears submitted values and limits co
       pending.push(response)
       return response
     }
-    const open = new Function("state", "t", "$", "document", "api", "confirm", "run", aiKeysScript + "\nreturn openAiKeys")(
-      state, translator("en"), id => nodes[id], document, request, message => prompts.push(message),
+    const open = new Function("state", "t", "$", "document", "api", "BlastoUI", "askDelete", "run", aiKeysScript + "\nreturn openAiKeys")(
+      state, translator("en"), id => nodes[id], document, request, { confirmDialog: ask }, ask,
       (button, verb, task) => task(),
     )
     open()
@@ -236,13 +238,21 @@ test("the key dialog uses password inputs, clears submitted values and limits co
     const fallback = actor === "admin" ? en.aiNotConfigured : en.aiGlobalDefault + " · ****1234"
     assert.equal(form.badge.textContent, fallback)
     form.input.value = actor === "admin" ? "sample-secret-1234" : "sample-secret-5678"
-    form.onsubmit({ preventDefault() {} })
+    if (actor === "admin") {
+      // Declining sends nothing and keeps what the person typed.
+      const sent = calls.length
+      agree = false
+      await form.onsubmit({ preventDefault() {} })
+      assert.deepEqual([calls.length, form.input.value], [sent, "sample-secret-1234"])
+      agree = true
+    }
+    await form.onsubmit({ preventDefault() {} })
     assert.equal(form.input.value, "")
     await Promise.all(pending.splice(0))
     assert.equal(calls.at(-1).method, "PUT")
     assert.equal(form.clear.hidden, false)
     assert.equal(form.note.textContent, en.aiKeySaved)
-    assert.equal(prompts.length, actor === "admin" ? 1 : 0)
+    assert.equal(prompts.length, actor === "admin" ? 2 : 0)
     if (actor === "viewer") {
       assert.equal(form.badge.textContent, en.aiPersonalOverride + " · ****5678")
       await form.clear.onclick()

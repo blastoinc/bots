@@ -66,9 +66,8 @@ const rules = (tokens: object) => Object.entries(tokens).map(([name, value]) => 
 /** Loads after /blasto-ui.css. System follows prefers-color-scheme until someone picks Light or Dark. */
 export const themeStyle = `
 :root{
- --sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
  --serif:"Source Serif 4","Source Serif Pro",ui-serif,"Noto Serif",Georgia,serif;
- --blasto-font-body:var(--sans);--blasto-font-heading:var(--sans);--blasto-font-display:var(--serif)
+ --blasto-font-display:var(--serif)
 }
 :root,:root[data-theme=light]{${rules(light)}}
 :root[data-theme=dark]{${rules(dark)}}

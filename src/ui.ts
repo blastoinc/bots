@@ -598,10 +598,10 @@ function drawNavList(){
   $('nav').querySelectorAll('[data-space]').forEach(b=>b.onclick=()=>openSpace(b.dataset.space))
   $('nav').querySelectorAll('[data-chat-menu]').forEach(b=>b.onclick=e=>{e.stopPropagation();openChatMenu(b,b.dataset.chatMenu)})
 }
-function coreLink(label){
+function coreLink(label,path){
   let base=appUrls.core||''
   if(!base)try{base=JSON.parse($('blastoSwitcherApps').textContent).find(app=>app.id==='core')?.web_url||''}catch{}
-  return base?'<a href="'+esc(base)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':''
+  return base?'<a href="'+esc(path?new URL(path,base).href:base)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':''
 }
 function preferences(){
   workspace(t('settings'),'<div id="settingsHome"><div class="pref"><span id="themeLabel">'+t('appearance')+'</span><div data-blasto-theme-control aria-labelledby="themeLabel"></div></div>'+
@@ -609,6 +609,7 @@ function preferences(){
     '<div class="pref"><span>'+t('aiKeys')+'</span><button type="button" id="settingsAiKeys">'+t('aiKeys')+'</button></div>'+
     '<div class="pref"><span>'+t('accountName')+'<small>'+esc(state.user_id)+'</small></span><button type="button" id="settingsSignOut">'+t('logout')+'</button></div>'+
     '<div class="pref licenseStatus" id="licenseStatus"><span>'+t('licenseTitle')+'</span><small id="licenseLabel"></small></div>'+
+    '<div class="pref">'+(coreLink(t('machines'),'/#machines')||'<span>'+t('machines')+'</span>')+'<small>'+t('machinesHint')+'</small></div>'+
     '<div class="pref">'+(coreLink(t('moreInCore'))||'<span>'+t('moreInCore')+'</span>')+'</div></div>')
   $('modal').classList.remove('wide')
   BlastoUI.syncThemeControls()

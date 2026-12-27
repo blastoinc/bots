@@ -110,8 +110,8 @@
   "helpControlTitle": "Sesiones en vivo y equipos remotos",
   "helpControlCategory": "Operaciones",
   "helpControlSummary": "Use Blasto Core para el navegador en vivo y los equipos remotos.",
-  "helpControlBody": "El navegador en vivo, el equipo remoto y el estado de los trabajadores se administran en Blasto Core. Abra Blasto Core desde el selector de aplicaciones cuando necesite una sesión en vivo, un equipo remoto o el estado de los trabajadores.\n\nSi se bloquea la sesión, pida al propietario de la instalación que revise Blasto Core. La toma de control del navegador permanece en Core, donde una persona puede tomar el control y devolverlo.",
-  "helpControlKeywords": "trabajador,telemetría,pantalla,navegador,control",
+  "helpControlBody": "El navegador en vivo, el equipo remoto y el estado de los trabajadores se administran en Blasto Core. Abra Blasto Core desde el selector de aplicaciones cuando necesite una sesión en vivo, un equipo remoto o el estado de los trabajadores.\n\nBlasto Bots y Blasto Vibe usan las mismas máquinas. Para ver, añadir o pausar una, abra Ajustes en Blasto Bots y elija Máquinas. La página se abre en Blasto Core.\n\nSi se bloquea la sesión, pida al propietario de la instalación que revise Blasto Core. La toma de control del navegador permanece en Core, donde una persona puede tomar el control y devolverlo.",
+  "helpControlKeywords": "trabajador,máquina,máquinas,telemetría,pantalla,navegador,control",
   "helpAppsTitle": "Aplicaciones Blasto Bots Mobile y Desktop",
   "helpAppsCategory": "Configuración",
   "helpAppsSummary": "Vincule un teléfono u ordenador con el espacio correcto.",
@@ -498,6 +498,8 @@
   "shareChat": "Compartir chat",
   "sharePerson": "Persona para añadir",
   "sharedChats": "Chats compartidos",
+  "machines": "Máquinas",
+  "machinesHint": "Los bots trabajan en las máquinas de Blasto Core.",
   "moreInCore": "Más en Blasto Core",
   "licenseSelfHosted": "Esta instalación usa su propia licencia."
 }

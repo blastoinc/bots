@@ -164,7 +164,7 @@
     },
     {
       "id": "action-feedback",
-      "rule": "Every web action that waits for a server uses the shared run helper: immediate busy state, then success or an inline error with the reason. Tracked forms show unsaved, saving, saved and failed states and ask before discarding edits. Panels open at once with a loading state and keep a failed load with a retry. Never offer Retry for a dispatched task, message or command unless Core or Bots definitely rejected it with a 4xx status. Clear secrets when they are sent and never keep them for a retry.",
+      "rule": "Every web action that waits for a server uses the shared run helper: immediate busy state, then success or an inline error with the reason. Tracked forms show unsaved, saving, saved and failed states and ask before discarding edits. Questions before discarding, deleting or clearing something use the Blasto UI dialog, never the browser's own confirm, prompt or alert. Nothing closes, opens or changes before the answer. Cancel and Escape keep the form and its text. Panels open at once with a loading state and keep a failed load with a retry. Never offer Retry for a dispatched task, message or command unless Core or Bots definitely rejected it with a 4xx status. Clear secrets when they are sent and never keep them for a retry.",
       "severity": "must"
     },
     {

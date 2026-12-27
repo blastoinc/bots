@@ -33,7 +33,9 @@ function openAiKeys(){
       const clear=form.querySelector('button[type=button]'),note=form.querySelector('small')
       const path='ai/keys/'+scope+'/'+provider
       async function update(method,button){
-        if(method!=='GET'&&(global||method==='DELETE')&&!confirm(t(method==='PUT'?'aiConfirmSet':global?'aiConfirmGlobal':'aiConfirmUser',{provider:names[provider]})))return
+        const values={provider:names[provider]}
+        if(method==='DELETE'&&!await askDelete(t(global?'aiConfirmGlobal':'aiConfirmUser',values),t(global?'aiClearGlobal':'aiClearUser')))return
+        if(method==='PUT'&&global&&!await BlastoUI.confirmDialog(t('aiConfirmSet',values),{confirmLabel:t('aiSetGlobal')}))return
         const body=method==='PUT'?{api_key:input.value}:undefined
         input.value=''
         note.textContent=''

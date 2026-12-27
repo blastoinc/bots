@@ -8,7 +8,6 @@ export function checked(input: Facts): string {
     if (source === "network") return "retry";
     if (source === "http") {
         const status = number(input, "http");
-        if (flag(input, "refused")) return "fail";
         if (status === 404.0 || status === 410.0) return "gone";
         return status === 408.0 || status === 429.0 || status >= 500.0 ? "retry" : "fail";
     }

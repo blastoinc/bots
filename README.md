@@ -12,8 +12,6 @@ A small shared bot workspace with DMs, rooms, editable Markdown instructions, te
 
 ## Trust & Guardrails
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
-
 Connect the workspace to Blasto Core with a bearer that has `fleet:manage`. When a bot needs approval, the chat asks you to approve or deny the action. Approvals and Emergency stop live in Blasto Core. Open Blasto Core from Settings or the app switcher. Older installations keep their existing chat flow.
 
 When a bot asks a question, use its reply controls or send a normal chat message. A structured reply starts a new turn with the question in the conversation history.
@@ -150,8 +148,6 @@ Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review repo
 | DELETE `/api/threads/:id/queue/:queuedId` | Remove a queued message |
 
 `GET /api/threads/:id/messages` lists waiting messages in `queued`, up to 20 per conversation or reply thread. Steering asks Core to stop the old job with `POST /api/jobs/<id>/stop` and never removes messages.
-
-Every request of a turn names its provider and model in `X-Blasto-Provider` and `X-Blasto-Model`, so Core Safety can recognize frontier models. The headers always match the job body. When the provider is unknown, Bots sends neither header and Core Safety screens the job in full. If Core Safety refuses a turn, its messages stay in the chat but are left out of every later prompt.
 
 ### Push notifications
 

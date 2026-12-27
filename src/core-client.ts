@@ -1,6 +1,6 @@
 import { recall, rule } from "./blasto-runtime.ts"
 import { en } from "./i18n/messages.ts"
-import { CoreError, callCore, coreRequest, coreRoute, type CoreRoute, type Result, type Settings } from "./core-connection.ts"
+import { CoreError, callCore, coreRequest, type Result, type Settings } from "./core-connection.ts"
 
 // The contract shared by core, bots and vibe. Only add optional fields within a version.
 export const API_VERSION = "2026-12-22"
@@ -129,7 +129,7 @@ export function coreClient(s: Settings) {
   // Accepts enveloped { ok, api_version, data } and flat responses.
   async function call(path: string, body?: object, method?: string): Promise<Raw> {
     const raw = await callCore<Raw | null>(s, path, body, 15000, method).catch((e) => {
-      if (e instanceof CoreError && (e.safetyCode || (e.body as Raw | null)?.api_version === "v1")) throw e
+      if (e instanceof CoreError && (e.body as Raw | null)?.api_version === "v1") throw e
       throw coreError(e)
     })
     if (raw?.ok === false)
@@ -238,8 +238,8 @@ export interface ScheduledJob extends Result {
 export async function scheduleClient(s: Settings, user: string, surface?: string) {
   if (!s.core_url || !s.core_token || !/^[\w.@+-]{1,128}$/.test(user) || user.includes(".."))
     throw new ApiError(503, "scheduleUnavailable", en.scheduleUnavailable)
-  async function request<T>(path: string, method = "GET", body?: object, query?: URLSearchParams, task?: CoreRoute): Promise<T> {
-    const response = await coreRequest({ ...s, core_route: coreRoute(task) }, path, body, 15000, method, query, surface, user)
+  async function request<T>(path: string, method = "GET", body?: object, query?: URLSearchParams): Promise<T> {
+    const response = await coreRequest(s, path, body, 15000, method, query, surface, user)
     const raw = await response.json<Raw>()
     if (raw.ok === false) throw new CoreError(en.scheduleFailed, 502, null)
     return raw.data ?? raw
@@ -249,19 +249,16 @@ export async function scheduleClient(s: Settings, user: string, surface?: string
     throw new ApiError(503, "scheduleUnavailable", en.scheduleUnavailable)
   const root = "/api/v1/schedules"
   const path = (id: string) => root + "/" + encodeURIComponent(id)
-  // Core picks a provider per run unless the task names one, so only that name is sent.
   type Single = { schedule: Schedule, run?: ScheduleRun }
   return {
     remote,
     list: (query: URLSearchParams) => request<{ schedules: Schedule[] }>(root, "GET", undefined, query),
-    create: (body: Raw) => request<Single>(root, "POST", body, undefined, body.task),
+    create: (body: Raw) => request<Single>(root, "POST", body),
     get: (id: string) => request<Single>(path(id)),
-    patch: (id: string, body: Raw, task: Raw) => request<Single>(path(id), "PATCH", body, undefined, task),
+    patch: (id: string, body: Raw) => request<Single>(path(id), "PATCH", body),
     remove: (id: string) => request<{ deleted: boolean, id: string }>(path(id), "DELETE"),
-    action: (id: string, action: "pause" | "resume" | "run", task: Raw) =>
-      request<Single>(path(id) + "/" + action, "POST", {}, undefined, task),
+    action: (id: string, action: "pause" | "resume" | "run") => request<Single>(path(id) + "/" + action, "POST", {}),
     runs: (id: string) => request<{ runs: ScheduleRun[] }>(path(id) + "/runs"),
-    job: (id: string, task: Raw) =>
-      request<ScheduledJob>("/api/jobs/" + encodeURIComponent(id), "GET", undefined, undefined, task),
+    job: (id: string) => request<ScheduledJob>("/api/jobs/" + encodeURIComponent(id)),
   }
 }

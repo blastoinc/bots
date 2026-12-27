@@ -2,7 +2,7 @@ import { requestRoute, workspaceRoute } from "./routes.blasto";
 import { fleetStatus } from "./health.blasto";
 import { replyBudget, usageLevel, windowFor } from "./context.blasto";
 import { catalogJson, defaultGroup, describeModel, migrateModel, nameCheck } from "./models.blasto";
-import { coreRoute, handoffRule, promptHistory, turnDefaults, turnResolve, turnRoute } from "./turns.blasto";
+import { handoffRule, turnDefaults, turnResolve, turnRoute } from "./turns.blasto";
 import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit, trustRoute, trustSurface } from "./trust.blasto";
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 import { acceptedLanguage, languageOf } from "./language.blasto";
@@ -53,8 +53,6 @@ function dispatch(op: string, input: string): string {
     if (op === "turn-defaults") return turnDefaults(input);
     if (op === "turn-route") return turnRoute(input);
     if (op === "turn-resolve") return turnResolve(input);
-    if (op === "core-route") return coreRoute(input);
-    if (op === "prompt-history") return promptHistory(input);
     if (op === "handoff") return handoffRule(input);
     if (op === "trust-risk") return riskOp(input);
     if (op === "trust-surface") return trustSurface(input);
@@ -301,7 +299,6 @@ test(dispatch("job-answer", "{\"flags\":{\"has_report\":true,\"has_question\":fa
 test(dispatch("job-answer", "{\"flags\":{\"has_report\":false,\"has_question\":false},\"texts\":{\"status\":\"blocked\",\"detail\":\"Not logged in\"},\"numbers\":{},\"lists\":{}}") === "auth");
 test(dispatch("job-answer", "{\"flags\":{\"has_report\":false,\"has_question\":false},\"texts\":{\"status\":\"blocked\",\"detail\":\"exit code 1\"},\"numbers\":{},\"lists\":{}}") === "failed");
 test(dispatch("chat-note", "[\"Blasto Core blocked exit code 1: {\\\"error\\\":true}\"]") === "failed");
-test(dispatch("chat-note", "[\"Blasto Core blocked your request for safety reasons.\"]") === "keep");
 test(dispatch("chat-note", "[\"OAuth token expired. Not logged in.\"]") === "auth");
 test(dispatch("chat-polling", "") === "{\"active\":1500,\"idle\":6000,\"hidden\":60000}");
 test(dispatch("asset-cache", "{\"flags\":{\"current\":true},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "public, max-age=31536000, immutable");

@@ -85,21 +85,6 @@ test("only discovered v1 flags are active and private workspace routes stay isol
   assert.equal(calls[0].url.searchParams.get("status"), "pending")
 })
 
-test("without CORE, public fetch preserves unversioned safety errors in both languages", async t => {
-  let response
-  const { api, calls } = setup(t, { approvals: true }, () => response)
-  for (const [code, status] of [["safety_blocked", 403], ["safety_attestation_required", 428]]) {
-    for (const lang of ["en", "es"]) {
-      response = Response.json({ code, reason: "private", approval: { id: "private" } }, { status })
-      const result = await api("trust/approvals", undefined, status, { "Accept-Language": lang })
-      assert.deepEqual(result, { ok: false, api_version: "v1", code, error: catalogs[lang]["trust_" + code] })
-      assert.notEqual(result.error, catalogs[lang].trust_unavailable)
-    }
-  }
-  assert.equal(calls.length, 4)
-  assert.ok(calls.every(call => call.url.href === env.CORE_URL + "/api/trust/approvals"))
-})
-
 test("only v1 trust errors can supply decision details", async t => {
   let response = error(429, "cap_exceeded", { frozen: true })
   const { api } = setup(t, { hard_caps: true }, () => response)
@@ -110,27 +95,6 @@ test("only v1 trust errors can supply decision details", async t => {
   assert.deepEqual(await api("trust/usage", undefined, 502), {
     ok: false, api_version: "v1", code: "unavailable", error: catalogs.en.trust_unavailable,
   })
-})
-
-test("browser, remote control and chat surface Core Safety messages", async t => {
-  const { api, tick } = setup(t, { approvals: true }, () => Response.json({ code: "safety_blocked" }, { status: 403 }))
-  const headers = { "Accept-Language": "es" }
-  assert.deepEqual(await api("core/test", undefined, 200, headers), { ok: false, status: catalogs.es.trust_safety_blocked })
-  const browser = await api("browser/sessions", undefined, 403, headers)
-  assert.equal(browser.api_version, API_VERSION)
-  assert.deepEqual(browser.error, { code: "safety_blocked", message: catalogs.es.trust_safety_blocked })
-  await api(thread, { text: "Start" })
-  await tick()
-  assert.equal((await api(thread, undefined, 200, headers)).messages.at(-1).text, catalogs.es.trust_safety_blocked)
-})
-
-test("an S4 safety block shows the crisis response with credentials removed", async t => {
-  const { api } = setup(t, { dry_run: true }, () => Response.json({
-    code: "safety_blocked", category: "S4", safe_response: "Get support at https://support.test/workspace-token",
-  }, { status: 403 }))
-  const result = await api("trust/dry-run", { action: "jobs.submit" }, 403)
-  assert.equal(result.code, "safety_blocked")
-  assert.equal(result.error, "Get support at https://support.test/[redacted]")
 })
 
 test("missing discovery sends the plain task body and disables simulation", async t => {

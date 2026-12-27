@@ -7,7 +7,7 @@ import { leaseScope, riskOp, trustBody, trustDecision, trustFeatures, trustLimit
 import { switcherApi, switcherMenu, switcherOrigin, switcherSibling, switcherUrls } from "./switcher.blasto";
 import { acceptedLanguage, languageOf } from "./language.blasto";
 import { licenseAccess, licenseFresh, licenseResponse, licenseGrace, licenseOffline, licenseStatus } from "./licensing.blasto";
-import { accessClaims, attempts, gatePath, ssoAccess, ssoCallback, ssoClaims, ssoCooldown, ssoHome, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
+import { accessClaims, attempts, gatePath, publicHealth, ssoAccess, ssoCallback, ssoClaims, ssoCooldown, ssoHome, ssoPermit, ssoRefusal, ssoSession } from "./access.blasto";
 import { identifierOp, identity, roleOk, spaceAccess } from "./sharing.blasto";
 import { adminResponse, emailAddress, inviteAccepted, waitlistPage } from "./signup.blasto";
 import { workerSummary } from "./workers.blasto";
@@ -72,6 +72,7 @@ function dispatch(op: string, input: string): string {
     if (op === "license-response") return licenseResponse(input);
     if (op === "license-offline") return licenseOffline(input);
     if (op === "license-access") return licenseAccess(input);
+    if (op === "public-health") return publicHealth(input);
     if (op === "sso-access") return ssoAccess(input);
     if (op === "sso-claims") return ssoClaims(input);
     if (op === "access-claims") return accessClaims(input);
@@ -164,6 +165,9 @@ test(requestRoute("GET /healthz") === "probe");
 test(requestRoute("HEAD /healthz") === "app");
 test(requestRoute("GET /healthz/") === "app");
 test(requestRoute("GET /") === "home");
+test(requestRoute("GET /api/health") === "health");
+test(requestRoute("POST /api/health") === "app");
+test(requestRoute("GET /api/health/status") === "app");
 test(requestRoute("GET /api/app-switcher") === "switcher");
 test(requestRoute("GET /api/state/unread") === "unread");
 test(workspaceRoute("/api/health") === "discovery");

@@ -146,6 +146,8 @@ const rules = {
   "sso-cooldown": [[["checked"], "90"], [["signed_in"], "0"], [["signed_out"], "0"],
     ...["started", "continue", "denied", "failed", "missing", ""].map(outcome => [[outcome], "keep"])],
   attempts: [[[now, now - 1, now - 900_000], { blocked: false, recent: [now - 1] }], [[now, ...Array(5).fill(now - 1)], { blocked: true }]],
+  "public-health": [[{ route: "health", status: 401, bearer: false }, "yes"], [{ route: "health", status: 401, bearer: true }, "no"],
+    ...[403, 503].map(status => [{ route: "health", status, bearer: false }, "no"]), [{ route: "app", status: 401, bearer: false }, "no"]],
   "gate-path": [[["/api/setup"], "managed"], [["/api/worksheets/a"], "other"], [["/api/worksheetsx"], "other"]],
   "sso-permit": [[permit, "no"], [{ ...permit, method: "GET" }, "yes"], [{ ...permit, path: "/api/help/ask" }, "yes"],
     [{ ...permit, method: "PUT", personal_key: true }, "yes"], [{ ...permit, personal_key: true }, "no"]],

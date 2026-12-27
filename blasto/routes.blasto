@@ -2,6 +2,7 @@
 export function requestRoute(request: string): string {
     if (request === "GET /healthz") return "probe";
     if (request === "GET /") return "home";
+    if (request === "GET /api/health") return "health";
     if (request === "GET /api/app-switcher") return "switcher";
     if (request === "GET /api/state/unread") return "unread";
     return "app";

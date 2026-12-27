@@ -857,7 +857,7 @@
               "type": "boolean"
             }
           },
-          "notes": "Planned: anonymous health check without workspace data. Authenticated health currently includes service and capabilities, plus migration status for the owner in the default workspace."
+          "notes": "Without a session the answer is exactly {\"ok\": true}, with no workspace data. The apps check this before anyone signs in. A refused API key still gets 401, and license and database problems still get 402 or 503. Authenticated health also includes service and capabilities, plus migration status for the owner in the default workspace."
         },
         {
           "method": "GET",

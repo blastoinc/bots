@@ -234,6 +234,7 @@ Additional versioned, backward-compatible endpoints under `/api`:
 - `GET /api/storage/status`: inspect the active storage backend and `database_status`. Set the backend with `STORAGE_BACKEND` or the matching environment bindings.
 - `POST /api/storage/objects`, `GET /api/storage/objects/:id`: persist and serve icons/attachments through the active storage backend.
 - `GET /api/snapshots`, `POST /api/snapshots`, `POST /api/snapshots/:id/restore`: save and restore workspace snapshots.
+- `GET /api/health`: without sign-in, only says that the server runs. The apps check it before anyone signs in.
 - `GET /api/health/status`, `POST /api/health/recover`: view Blasto Core fleet health, active storage backend, last context sync timestamp, and trigger worker recovery.
 
 ## Source control

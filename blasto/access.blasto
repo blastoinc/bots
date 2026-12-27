@@ -65,6 +65,13 @@ export function attempts(raw: string): string {
     return record(["blocked", bool(recent.length >= 5), "recent", JSON.stringify(recent)]);
 }
 
+// The apps check health before anyone signs in, so a visitor without a session may learn that the server runs.
+// A refused API key keeps its own answer.
+export function publicHealth(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(text(input, "route") === "health" && number(input, "status") === 401.0 && !flag(input, "bearer"));
+}
+
 // Paths that change how the sign-in gate answers.
 export function gatePath(raw: string): string {
     const input: string[] = JSON.parse(raw);

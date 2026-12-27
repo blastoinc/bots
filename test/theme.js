@@ -80,8 +80,8 @@ test("every page sets the theme before any style loads", () => {
 test("the vendored UI kit is current", async () => {
   const { version, css, js } = await import("../src/blasto-ui.ts")
   assert.equal(await readFile(new URL("../src/blasto-ui.ts", import.meta.url), "utf8"), render(), "Run node scripts/vendor-blasto-ui.mjs")
-  assert.equal(version, "2.2.0")
-  for (const text of [css, js]) assert.match(text, /^\/\*!? Blasto UI 2\.2\.0/m)
+  assert.equal(version, "2.3.0")
+  for (const text of [css, js]) assert.match(text, /^\/\*!? Blasto UI 2\.3\.0/m)
 })
 
 test("the UI kit loads before sign-in and while a license is suspended", async () => {
@@ -101,7 +101,7 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
     assert.equal(res.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
     assert.equal(await res.text(), text)
     // Only the current address may stay for a year. Any other one is checked again soon.
-    for (const other of ["", "?v=2.2.0", "?v=", "?x=1"]) {
+    for (const other of ["", "?v=2.3.0", "?v=", "?x=1"]) {
       const res = await load(other)
       assert.equal(res.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=86400", other)
       assert.equal(await res.text(), text)

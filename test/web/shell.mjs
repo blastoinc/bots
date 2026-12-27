@@ -432,7 +432,8 @@ test("sign-in shows a busy button, the prominent banner and the theme control", 
   assert.match($("auth-error").textContent, new RegExp(es.incorrect))
   assert.equal(button.disabled, false)
   assert.equal(form.elements.password.value, "wrong-password")
-  assert.equal(document.querySelectorAll("[data-blasto-theme-value]").length, 3)
+  // The top bar and the phone menu each hold the control with its three choices.
+  assert.deepEqual(Array.from(document.querySelectorAll("[data-blasto-theme-control]"), control => control.querySelectorAll("[data-blasto-theme-value]").length), [3, 3])
   assert.deepEqual(errors, [])
 })
 

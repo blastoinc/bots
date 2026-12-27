@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 
 register("../scripts/loader.mjs", import.meta.url)
-const { loginPage, ssoPage } = await import("../src/ui.ts")
+const { loginPage, ssoPage, billingLocked } = await import("../src/ui.ts")
 const { catalogs: { en, es } } = await import("../src/i18n/messages.ts")
 
 const banner = /id="auth-error"[^>]*class="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/
@@ -57,4 +57,20 @@ test("SSO refusals use the same prominent banner and escape the message", () => 
   const unsafe = ssoPage("en", `<img src=x onerror=alert(1)>`)
   assert.match(unsafe, /&lt;img src=x onerror=alert\(1\)&gt;/)
   assert.doesNotMatch(unsafe, /<img src=x/)
+})
+
+test("every signed-out page uses the shared card without repeating the logo", () => {
+  const pages = [loginPage(true, false), loginPage(false, true, "es"), ssoPage("en", en.ssoDenied, "https://core.test/logout"),
+    billingLocked("es", "https://admin.test/renew")]
+  for (const page of pages) {
+    const cards = page.match(/<main class="blasto-signin"><section class="blasto-signin-card">[^]*?<\/section><\/main>/g)
+    assert.equal(cards?.length, 1)
+    assert.match(cards[0], /^<main[^>]*><section[^>]*>\s*<h1>[^<]+<\/h1>/)
+    assert.doesNotMatch(cards[0], /<img/)
+    assert.doesNotMatch(page, /auth-card/)
+  }
+  assert.match(pages[1], /<div class="blasto-signin-links"><a href="\/auth\/github\/login">/)
+  assert.match(pages[2], /<a class="button primary" id="signIn" href="\/api\/auth\/sso\/login">/)
+  assert.match(pages[2], /<div class="blasto-signin-links"><a href="https:\/\/core\.test\/logout">/)
+  assert.doesNotMatch(ssoPage("en"), /class="blasto-signin-links"/)
 })

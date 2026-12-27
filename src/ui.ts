@@ -1402,26 +1402,28 @@ const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll(
 const escapeHtml = (value: string) => escapeAttr(value).replaceAll(">", "&gt;")
 const turnstileWidget = (siteKey: string, action: string) =>
   siteKey ? `<div class="cf-turnstile" data-sitekey="${escapeAttr(siteKey)}" data-action="${action}" style="max-width:100%;overflow-x:auto"></div>` : ""
-const authErrorCss = `.auth-error{display:flex;align-items:flex-start;gap:12px;text-align:left;background:#9b1c1c;color:#fff;border:3px solid #5c1010;border-radius:12px;padding:16px 18px;margin:16px 0;font-size:1.15rem;font-weight:700;line-height:1.35;box-shadow:0 0 0 3px #fecaca}
+const authErrorCss = `.auth-error{display:flex;align-items:flex-start;gap:12px;text-align:left;background:#9b1c1c;color:#fff;border:3px solid #5c1010;border-radius:12px;padding:16px 18px;margin:0;font-size:1.15rem;font-weight:700;line-height:1.35;box-shadow:0 0 0 3px #fecaca}
 .auth-error[hidden]{display:none}
 .auth-error:focus{outline:3px solid #fff;outline-offset:3px}
 .auth-error-icon{flex:0 0 auto;width:1.7rem;height:1.7rem;border-radius:50%;background:#fff;color:#9b1c1c;display:flex;align-items:center;justify-content:center;font-size:1.25rem;font-weight:800;line-height:1}
 .auth-error-text{flex:1;font-weight:700}
-#notice{margin:12px 0;font-weight:600}`
+/* The empty notice stays in the page so screen readers announce it, without leaving a gap. */
+#notice{font-weight:600}
+#notice:empty{margin-top:-16px}`
 // Shared look of the pages people see before the app opens.
 const authHead = `${pageHead}
 <style>
 ${baseStyle}
 body{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;margin:0;font-size:16px}
 .blasto-topbar #language{border-color:transparent;background:none;color:var(--muted)}
-.auth-card{width:min(380px,calc(100% - 40px));margin:auto;padding:24px 0 max(72px,env(safe-area-inset-bottom));text-align:center}
-.auth-card>img{display:block;margin:0 auto 20px}
-.auth-card h1{margin:0 0 28px;font:500 30px/1.2 var(--serif);letter-spacing:-.01em}
-.auth-card label{display:block;margin:12px 0;color:var(--muted);font-size:14px;text-align:left}
-.auth-card input,.auth-card select{display:block;width:100%;margin-top:6px;border-radius:12px;font-size:16px}
-.auth-card form>button,.auth-card .primary{width:100%;min-height:44px;margin:12px 0}
-summary{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--muted);font-size:14px;cursor:pointer}
-.auth-card a:not(.primary){display:inline-flex;align-items:center;min-height:44px}
+.blasto-signin-card>h1{font:500 30px/1.2 var(--serif);letter-spacing:-.01em}
+.blasto-signin-card form{display:grid;gap:16px}
+.blasto-signin-card label{display:block;color:var(--muted);font-size:14px}
+.blasto-signin-card input{display:block;width:100%;margin-top:6px;border-radius:12px;font-size:16px}
+.blasto-signin-card :is(form>button,.primary){width:100%;min-height:44px}
+.blasto-signin-card details[open]{padding-bottom:16px}
+.blasto-signin-card details>a{display:inline-flex;align-items:center;min-height:44px}
+summary{min-height:44px;align-content:center;color:var(--muted);font-size:14px;cursor:pointer}
 ${topBarStyle}
 ${authErrorCss}
 </style></head>
@@ -1434,7 +1436,11 @@ const authScript = (lang: Language) => `${switcherScript(lang)}
 BlastoUI.initTheme()
 BlastoUI.initNavSheet()
 matchMedia('(min-width: 1024px)').addEventListener('change',BlastoUI.closeNavSheet)`
-const authLogo = '<img src="/repo-icons/bots.svg" alt="Blasto Bots" width="44" height="44">'
+// The shared sign-in card. The top bar already shows the logo and the app name.
+const authCard = (title: string, content: string) => `<main class="blasto-signin"><section class="blasto-signin-card">
+<h1>${title}</h1>
+${content}
+</section></main>`
 const authErrorBanner = (message = "") => {
   const text = message.trim()
   return `<div id="auth-error" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"${text ? "" : " hidden"}>
@@ -1451,10 +1457,7 @@ export function loginPage(setup: boolean, github: boolean, lang: Language = "en"
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
 ${authBar(lang, setup ? "createOwner" : "login", urls, hostname)}
-<main class="auth-card">
-${authLogo}
-<h1>${setup?t('createOwner'):t('login')}</h1>
-${authErrorBanner(error)}
+${authCard(setup ? t("createOwner") : t("login"), `${authErrorBanner(error)}
 <form id="login" method="post">
 ${setup?'<label>'+t('inviteCode')+'<input name="invite_code" required></label>':''}
 <label>${t("username")}<input name="username" autocomplete="username" required></label>
@@ -1463,24 +1466,22 @@ ${setup?'<label>'+t('recovery')+'<input type="email" name="email" autocomplete="
 ${widget(setup ? "setup" : "login")}
 <button>${setup?t('create'):t('login')}</button>
 </form>
-${github?`<a href="/auth/github/login">${t("github")}</a>`:''}
-${setup?`
-<details><summary>${t("waitlistPrompt")}</summary>
+${github?`<div class="blasto-signin-links"><a href="/auth/github/login">${t("github")}</a></div>`:''}
+${setup?`<details><summary>${t("waitlistPrompt")}</summary>
 <form method="post" data-action="waitlist">
 <label>${t("name")}<input name="name" autocomplete="name" required></label>
 <label>${t("waitlistEmail")}<input name="email" type="email" autocomplete="email" required></label>
 <input type="hidden" name="language" value="${lang}">
 ${widget("waitlist")}
 <button>${t("joinWaitlist")}</button>
-</form><a href="https://blasto.dev/#waitlist">blasto.dev/#waitlist</a></details>`: `
-<details><summary>${t("forgot")}</summary>
+</form><a href="https://blasto.dev/#waitlist">blasto.dev/#waitlist</a></details>`: `<div><details><summary>${t("forgot")}</summary>
 <form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label>${widget("forgot-password")}<button>${t("requestCode")}</button></form></details>
 <details><summary>${t("reset")}</summary>
 <form method="post" data-action="reset-password"><label>${t("resetCode")}<input name="token" required></label>
 <label>${t("passwordNew")}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>${widget("reset-password")}<button>${t("reset")}</button></form></details>
 <details><summary>${t("verifyEmail")}</summary>
-<form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label>${widget("verify-email")}<button>${t("verifyEmail")}</button></form></details>`}
-<p id="notice" role="status"></p></main>
+<form method="post" data-action="verify-email/confirm"><label>${t("signupCode")}<input name="token" required></label>${widget("verify-email")}<button>${t("verifyEmail")}</button></form></details></div>`}
+<p id="notice" role="status"></p>`)}
 ${kitScript}
 ${siteKey ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ""}
 <script>
@@ -1553,12 +1554,9 @@ export function ssoPage(lang: Language, message = "", leave = "", urls: Record<s
   return `<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
 ${authBar(lang, "login", urls, hostname)}
-<main class="auth-card">
-${authLogo}
-<h1>${t("login")}</h1>
-${authErrorBanner(message)}
+${authCard(t("login"), `${authErrorBanner(message)}
 <a class="button primary" id="signIn" href="/api/auth/sso/login">${t("ssoSignIn")}</a>
-${leave && `<a href="${leave}">${t("ssoSwitch")}</a>`}</main>
+${leave && `<div class="blasto-signin-links"><a href="${leave}">${t("ssoSwitch")}</a></div>`}`)}
 ${kitScript}
 <script>
 ${authScript(lang)}
@@ -1582,8 +1580,8 @@ export function billingLocked(lang: Language, renewUrl: string, urls: Record<str
   return `<!doctype html><html lang="${lang}" dir="ltr">
 ${authHead}
 ${authBar(lang, "billingLocked", urls, hostname)}
-<main class="auth-card">${authLogo}<h1>${t("billingLocked")}</h1><p>${t("billingHelp")}</p>
-<a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a></main>
+${authCard(t("billingLocked"), `<p>${t("billingHelp")}</p>
+<a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a>`)}
 ${kitScript}
 <script>
 ${authScript(lang)}

@@ -101,16 +101,11 @@ test("saved Core job dumps are rewritten when the thread is read", async t => {
   map.set("msg/chief/0000000000000001", { id: "legacy", thread: "chief", sender: "System", sender_type: "system",
     text: "Blasto Core blocked exit code 1: worker failed", created_at: new Date().toISOString() })
   assert.equal((await api(chief)).messages.at(-1).text, en.noteWorker)
-  map.set("msg/chief/0000000000000001", { id: "legacy", thread: "chief", sender: "System", sender_type: "system",
-    text: en.trust_safety_blocked, created_at: new Date().toISOString() })
-  assert.equal((await api(chief)).messages.at(-1).text, en.trust_safety_blocked)
 })
 
 test("a refusal and a failed job still end the turn at once", async t => {
   const { api, core, pass, texts, start } = setup(t)
   for (const [answer, text] of [[http(401), en.badToken], [http(403), en.badToken],
-    [http(403, { code: "safety_blocked" }), en.trust_safety_blocked],
-    [http(503, { code: "safety_attestation_required" }), en.trust_safety_attestation_required],
     [job("failed", { error: "crashed" }), en.noteWorker],
     [job("blocked", { error: "exit code 1: {\"stderr\":\"Not logged in\"}" }), en.noteAuth],
     [job("blocked", { error: "exit code 1: worker failed" }), en.noteWorker]]) {
@@ -296,17 +291,6 @@ test("status notes are short, plain, matched in both languages and free of em da
     assert.doesNotMatch(catalog[key], /{{/, key)
   }
   for (const key of notes) assert.notEqual(en[key], es[key])
-})
-
-test("a safety attestation refusal during job redaction ends the turn instead of retrying", async t => {
-  const { api, core, pass, texts, start } = setup(t, {
-    redact: () => Response.json({ api_version: "v1", code: "safety_attestation_required" }, { status: 503 }),
-  })
-  await start("Check redaction refusal")
-  core.job = job("completed", { report: "Done" })
-  await pass(2000)
-  assert.equal((await api(chief)).thinking, false)
-  assert.ok((await texts()).some(text => text.includes(en.trust_safety_attestation_required)))
 })
 
 test("a legacy persisted job without turn.core backfills its connection before settings can change", async t => {

@@ -1,11 +1,11 @@
 import { ApiError, scheduleClient, type Raw, type Schedule, type ScheduledJob } from "./core-client.ts"
-import { CoreError, coreRoute, type Settings } from "./core-connection.ts"
+import { CoreError, type Settings } from "./core-connection.ts"
 import { en, translator, type Key } from "./i18n/messages.ts"
 import { formatTime } from "./i18n/datetime.ts"
 import { localeFor } from "./i18n/locale-format.ts"
 import type { Language } from "./i18n/languages.ts"
 import type { Context } from "./sharing.ts"
-import { actionContext, redactJob, safetyFailure, trustFeatures, trustResponse } from "./trust.ts"
+import { actionContext, redactJob, trustFeatures } from "./trust.ts"
 import { object } from "./answers.ts"
 import { routeTurn, withDefaults, type Bot, type Room } from "./team.ts"
 import { SPEED_MODES } from "./models.ts"
@@ -36,11 +36,9 @@ function failure(e: unknown) {
 }
 
 // The same failure as a chat message, for a schedule that waited its turn.
-export const scheduleProblem = (e: unknown) => safetyFailure(e) ?? new Error(en[failure(e).key])
+export const scheduleProblem = (e: unknown) => new Error(en[failure(e).key])
 
-export function scheduleError(e: unknown, lang: Language, token: string) {
-  const safety = safetyFailure(e)
-  if (safety) return trustResponse(safety, lang, token)
+export function scheduleError(e: unknown, lang: Language) {
   const { status, key } = failure(e)
   return Response.json({ ok: false, api_version: "v1", code: key, error: translator(lang)(key) },
     { status, headers: { "Cache-Control": "no-store" } })
@@ -147,9 +145,9 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
     }
     const changes = method === "PATCH" && !action ? body(data, mine(schedule.source.bot_id)!, schedule) : undefined
     const result = changes
-      ? await client.patch(id, changes, changes.task ?? schedule.task)
+      ? await client.patch(id, changes)
       : method === "POST" && (action === "pause" || action === "resume" || action === "run")
-        ? await client.action(id, action, schedule.task) : missing()
+        ? await client.action(id, action) : missing()
     if (!matches(result.schedule, schedule.source.bot_id) || result.schedule.id !== id) missing()
     await track(result.schedule)
     return { schedule: result.schedule, run: result.run }
@@ -219,9 +217,7 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
   for (const run of page) {
     if (delivered.has(run.run_id)) continue
     try {
-      // The schedule may have been edited since this run, and the run does not record its own route,
-      // so the read names no provider or model and Core Safety screens it in full.
-      const job = await client.job(run.job_id!, {})
+      const job = await client.job(run.job_id!)
       const source = job.source_context
       const delivery = decide("schedule-job", {
         same_schedule: job.schedule_id === scheduleId, same_run: job.schedule_run_id === run.run_id,
@@ -231,9 +227,7 @@ export async function pollResults(settings: Settings, poll: SchedulePoll, seen: 
         kind: String(source?.kind ?? ""), status: String(job.status ?? ""),
       })
       if (delivery === "wait") continue
-      // Only what Core reports for this job names its route. The schedule may have been edited since the run.
-      const core_route = coreRoute({}, job)
-      if (delivery === "deliver") results.push(guardrails?.secret_redaction ? await redactJob({ ...settings, core_route }, job) : job)
+      if (delivery === "deliver") results.push(guardrails?.secret_redaction ? await redactJob(settings, job) : job)
       delivered.add(run.run_id)
     } catch {
       // A failed read or redaction must not acknowledge this job.

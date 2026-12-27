@@ -24,13 +24,11 @@ export function jobAnswer(raw: string): string {
     return "failed";
 }
 
-// Saved system notes. Safety copy stays as written. Technical dumps become a short note.
+// Saved system notes. Technical dumps become a short note.
 export function chatNote(raw: string): string {
     const input: string[] = JSON.parse(raw);
     const value = input[0] ?? "";
     const lower = value.toLowerCase();
-    if (lower.includes("safety reasons") || lower.includes("motivos de seguridad")
-        || lower.includes("safety check") || lower.includes("comprobación de seguridad")) return "keep";
     if (mentions(lower, ["oauth", "not logged in", "not signed in", "login required", "please log in",
         "please sign in", "unauthorized", "unauthenticated"])) return "auth";
     if (value.startsWith("{") || value.startsWith("[") || value.startsWith("<")

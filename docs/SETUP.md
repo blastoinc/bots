@@ -73,8 +73,6 @@ For optional object storage, provision a private R2, S3 or GCS bucket or an Azur
 
 ## 4. Connect a provider and companion services
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
-
 Open **#setup**. Setup uses the connected database. If the deployment already sets the Blasto Core connection, select **Verify**. Otherwise an administrator supplies the Core URL and its admin token. To pin the connection, use `npx wrangler secret put NAME` for both `CORE_URL` and `CORE_API_TOKEN`. Each takes precedence over its older name, `FOREMAN_URL` or `FOREMAN_API_TOKEN`, and over saved settings.
 
 Choose a project repository or skip it. Select a provider and model, set provider credentials on the task worker, then finish setup. Blasto Core uses its default routing. The architecture walkthrough lives in Blasto Core or the installer. After the workspace loads or saves a Core connection, Bots posts `{"client":"bots"}` to Core `/api/setup/walkthrough/progress` once so Core can mark the Blasto Bots and Blasto Vibe walkthrough step complete. A missing route or network error does not block startup or sign-in. Send a short DM to confirm a real model can answer.

@@ -896,7 +896,7 @@ function drawQueue(host,items=[],path,parent,refresh){
 }
 const plainNotes={offline:'noteOffline',badToken:'noteAccess',timedOut:'noteSlow',noReport:'noteNoReply',maxHops:'noteHandoffs',noTask:'noteFailed',http:'noteFailed'}
 const rawError=/^(Blasto Core (failed|error|cancelled|canceled|expired|timeout|timed_out|needs_human|Invalid job)\b|Blasto runtime failed|[{[<]|\w*Error:)|is not valid JSON|^(fetch failed|Failed to fetch|Load failed|NetworkError|Network connection lost)/
-// Rewords known technical notes. Any other text stays as sent, including safety and crisis messages.
+// Rewords known technical notes. Any other text stays as sent.
 function plainNote(text){
   for(const [key,plain] of Object.entries(plainNotes))for(const catalog of Object.values(catalogs)){
     const [start,end]=catalog[key].split(/{{\w+}}/)

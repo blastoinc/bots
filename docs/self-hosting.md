@@ -5,8 +5,6 @@ domain, see [Install without technical knowledge](SETUP.md#install-without-techn
 
 ## Provision the installation
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms (S1-S7) and fails closed on content requests. It screens bot chats, room messages and connector prompts. Core’s HTTP `403` envelope includes the code `safety_blocked`, a category and a plain-language reason. For an S4 crisis, show the caring `safe_response` with crisis resources.
-
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use
 deployment secrets for the same license settings. Optional Cloudflare Turnstile
 uses `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Leave both unset to keep

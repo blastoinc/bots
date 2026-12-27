@@ -54,8 +54,6 @@ export interface Message {
   meta?: ModelInfo
   voice?: ModelInfo
   attachments?: AttachmentRef[]
-  /** Marks the notice that Core Safety refused this turn. */
-  safety_blocked?: boolean
   /** The user steered away before this reply finished. The text is what had arrived by then. */
   interrupted?: true
   /** This message stopped the reply before it. */
@@ -166,7 +164,7 @@ export function routeTurn(routing: Bot["routing"], options: TurnOptions) {
   }
 }
 
-// Name the provider and model that will run, so Core Safety can tell which job it is checking.
+// Name the provider and model that will run, so previews, usage and retries agree.
 function resolveTurn(routing: ReturnType<typeof routeTurn>, voice = "", live?: CoreCatalog) {
   if (!live) return routing
   const { providers } = live
@@ -179,37 +177,6 @@ function resolveTurn(routing: ReturnType<typeof routeTurn>, voice = "", live?: C
     serving: live.models.filter(m => m.model === routing.model && usable(m)).map(m => m.provider!),
   })
   return { ...routing, provider: provider || undefined, model: model || undefined }
-}
-
-// Blasto reads at most 1,024 list items per call, so long conversations go through in batches.
-const HISTORY_BATCH = 512
-
-/** Leaves out every turn that Core Safety refused. Set answering while the last turn is still running. */
-export function promptHistory(messages: Message[], answering = false) {
-  // blasto/turns.blasto decides turns, refusals and what stays. Older notices only have their text.
-  const yes = (value: unknown) => value ? "yes" : "no"
-  const facts = (batch: Message[]) => ({
-    sender: batch.map(m => m.sender_type), blocked: batch.map(m => yes(m.safety_blocked)),
-    legacy: batch.map(m => yes(m.text === en.trust_safety_blocked)), scheduled: batch.map(m => yes(m.schedule_id)),
-  })
-  const batches: Message[][] = []
-  for (let start = 0; start < messages.length; start += HISTORY_BATCH) batches.push(messages.slice(start, start + HISTORY_BATCH))
-  // First find every refused turn, so a notice also hides the earlier messages of its turn.
-  let turn = 0, refused = ""
-  for (const batch of batches) {
-    const found: { turn: number, refused: string } = rule("prompt-history", { ...facts(batch), phase: "find", turn, refused })
-    turn = found.turn
-    refused = found.refused
-  }
-  const last = turn
-  const kept: Message[] = []
-  turn = 0
-  for (const batch of batches) {
-    const result: { turn: number, kept: string } = rule("prompt-history", { ...facts(batch), phase: "keep", turn, refused, last, answering })
-    turn = result.turn
-    if (result.kept !== "") for (const i of result.kept.split(",")) kept.push(batch[Number(i)])
-  }
-  return kept
 }
 
 const byteLength = (text: string) => new TextEncoder().encode(text).length

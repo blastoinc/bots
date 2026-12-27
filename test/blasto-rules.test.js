@@ -19,6 +19,7 @@ const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys
   reason: "missing", reason_length: 0, scope: "bot", scope_id: "text", bot_id: "missing", limits_ok: true,
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
 const permit = { method: "POST", path: "/api/chat", personal_key: false, write: false }
+const page = { sized: false, before: false, after: false }
 const outgoing = { busy: false, late: false, mode: "", queued: 0 }
 const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
@@ -235,6 +236,11 @@ const rules = {
   "stopped-reply": [[{ received: true }, "partial"], [{ received: false }, "note"]],
   "work-busy": [[{ late: false }, "yes"], [{ late: true }, "no"]],
   "turn-rotate": [[{ late: false }, "keep"], [{ late: true }, "rotate"]],
+  "message-page": [[page, { read: "all", limit: 50, most: 200 }], [{ ...page, sized: true, limit: 1 }, { read: "newest", limit: 1 }],
+    [{ ...page, sized: true, limit: 200 }, { read: "newest", limit: 200 }], [{ ...page, sized: true, limit: 0 }, { read: "invalid" }],
+    [{ ...page, sized: true, limit: 201 }, { read: "invalid" }], [{ ...page, before: true }, { read: "older", limit: 50 }],
+    [{ ...page, after: true }, { read: "changes", limit: 50 }], [{ ...page, before: true, after: true }, { read: "invalid" }]],
+  "message-changes": [[{ known: true, added: 200 }, "changes"], [{ known: true, added: 201 }, "reset"], [{ known: false, added: 0 }, "reset"]],
   "chat-polling": [[{}, { active: 1500, idle: 6000, hidden: 60000 }]],
   "asset-seen": [[{ etag: '"a"', seen: '"x", W/"a"' }, "yes"], [{ etag: '"a"', seen: "*" }, "yes"],
     [{ etag: '"a"', seen: '"ab"' }, "no"], [{ etag: '"a"', seen: "" }, "no"]],

@@ -518,7 +518,20 @@ class Workspace {
       else threads[thread] = count
       total += count
     }
-    return { total, threads, replies }
+    return { total, threads, replies, activity: this.activity() }
+  }
+
+  // The sidebar dot for each chat. blasto/conversations.blasto decides it.
+  activity() {
+    const { bots, rooms } = this.team()
+    const working = new Set(this.works().map(([key]) => key.split("/")[1]))
+    const activity: Record<string, string> = {}
+    for (const { id } of [...bots, ...rooms]) {
+      const last = this.messages(id, 1)[0]
+      const status = recall("chat-status", { working: working.has(id), asking: !!last?.human_question, sender: last?.sender_type ?? "" })
+      if (status) activity[id] = status
+    }
+    return activity
   }
 
   clearUnread(match: (key: string) => boolean) {
@@ -538,7 +551,7 @@ class Workspace {
     if (!registrations.length) return
     // The environment token is only for the environment URL.
     const token = this.env.PUSH_WEBHOOK_URL ? this.env.PUSH_WEBHOOK_TOKEN : undefined
-    const { total } = this.unread()
+    const total = Object.values(this.unreadCounts()).reduce((sum, n) => sum + n, 0)
     await Promise.all(messages.map((m) => {
       const group = team.rooms.find((r) => r.id === m.thread)?.name
       return deliver(url, token, notification(m, group, total), registrations)

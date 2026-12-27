@@ -208,6 +208,11 @@
       "severity": "must"
     },
     {
+      "id": "chat-status-dot",
+      "rule": "blasto/conversations.blasto decides the status of each chat for the sidebar dot: working while a reply runs, needs_input when the last message asks a person, done when a bot spoke last, and no status otherwise. GET /api/state/unread and the unread object in GET /api/state carry it as activity. The web sidebar shows working as a spinning blue ring, needs_input as a yellow dot and done as a green dot, each with a localized label.",
+      "severity": "must"
+    },
+    {
       "id": "web-chat-reading",
       "rule": "blasto/polling.blasto decides how often an open web page reads: every 1.5 seconds while a bot replies, every 6 seconds when idle and every 60 seconds in a hidden tab, where only GET /api/state/unread is read for the title and app badge. Coming back to the tab reads at once. Reads of one conversation never overlap. A sent message appears in the chat, or in the queue while a bot replies, before the server answers. After a failure remove it, return the text and files to the composer of the same conversation above anything typed since, and show one error. The page keeps up to 20 opened conversations in memory only, shows them at once while the current messages load, and drops them when the workspace is loaded again. A 403 or 404 removes the saved copy and clears the chat. Never write messages to browser storage.",
       "severity": "must"
@@ -917,8 +922,8 @@
           "method": "GET",
           "path": "/api/state/unread",
           "auth": "bearer_or_session",
-          "notes": "Preserves total, threads and replies. X-Blasto-Switcher-Revision signals a change to the authenticated switcher.",
-          "response_fields": { "total": {"type": "number"}, "threads": {"type": "object"}, "replies": {"type": "object"} }
+          "notes": "Preserves total, threads and replies. Additive activity maps a bot or group ID to working, needs_input or done and leaves out chats with no status. X-Blasto-Switcher-Revision signals a change to the authenticated switcher.",
+          "response_fields": { "total": {"type": "number"}, "threads": {"type": "object"}, "replies": {"type": "object"}, "activity": {"type": "object", "description": "Optional. Chat ID to working, needs_input or done."} }
         },
         {
           "method": "GET",

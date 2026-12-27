@@ -149,12 +149,7 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 #composer textarea::placeholder,#setupChat input::placeholder{color:var(--muted);opacity:1}
 .tools{display:flex;align-items:center;gap:4px;padding:4px 8px 8px}
 #attach{padding:0;border:0;background:none;color:var(--muted)}
-#modelBar{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:4px}
-.pick{position:relative;display:block;min-width:0;color:var(--muted)}
-.pick select{width:auto;max-width:100%;min-height:44px;margin:0;padding:0 34px 0 10px;border:0;background:none;color:inherit;font-size:14px;text-overflow:ellipsis;appearance:none;field-sizing:content;cursor:pointer}
-.pick select:hover,#attach:hover{background:var(--blasto-surface-hover);border-radius:10px}
-.pick option{background:var(--blasto-surface-raised);color:var(--ink)}
-.pick .i{position:absolute;right:10px;top:14px;width:16px;height:16px;pointer-events:none}
+#attach:hover{background:var(--blasto-surface-hover);border-radius:10px}
 #send{flex:none;width:44px;min-width:44px;height:44px;min-height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--blasto-on-accent)}
 #send:hover:not(:disabled){background:var(--blasto-accent-hover)}
 #send .i{stroke-width:2}
@@ -270,7 +265,7 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
  .stackable{flex-direction:column;align-items:stretch}
 }
 /* 16px stops iOS Safari zooming on focus. */
-@media(max-width:1023px),(pointer:coarse){.pick select,#nav .side-search input{font-size:16px}}
+@media(max-width:1023px),(pointer:coarse){#nav .side-search input{font-size:16px}}
 @media(pointer:coarse){button,.button,select,#nav .side-search input{min-height:44px}}
 ${markdownStyle}
 ${topBarStyle}
@@ -303,8 +298,6 @@ ${navSheet(t)}
 <textarea rows="1" id="draft" aria-label="${t("message")}" placeholder="${t("message")}"></textarea>
 <div class="tools"><input type="file" id="fileInput" multiple hidden accept="${accept}">
 <button type="button" class="icon-btn" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">${glyph("plus")}</button>
-<div id="modelBar">
-<label class="pick"><select id="model" aria-label="${t("modelLabel")}"></select>${glyph("down")}</label></div>
 <button id="send" class="primary" aria-label="${t("send")}" title="${t("send")}">${glyph("up")}</button></div>
 </form>
 </section>
@@ -332,7 +325,6 @@ function applyLanguage(lang){
   strings=catalogs[lang]
   clock=new Intl.DateTimeFormat(locales[lang],${JSON.stringify(dateTimeOptions)})
   $('language').value=lang
-  $('model').ariaLabel=t('modelLabel')
   $('aiKeysDialog').ariaLabel=t('aiKeys')
   $('language').ariaLabel=t('language')
   $('helpOpen').ariaLabel=$('helpOpen').querySelector('span').textContent=t('helpOpen')
@@ -373,18 +365,6 @@ let pending=[],usageSeen=''
 const iconSrc=x=>x.src||'/api/storage/objects/'+encodeURIComponent(x.id)
 const icon=(bot,cls='')=>bot?.icon?'<img class="icon '+cls+'" alt="" src="'+esc(iconSrc(bot.icon))+'">':''
 const icons=x=>x?.members?'<span class="icons">'+x.members.slice(0,3).map(id=>icon(state.bots.find(b=>b.id===id))).join('')+'</span>':icon(x)
-const statusLabel=m=>m.status==='offline'?t('aiOffline'):m.status==='online'?t('aiOnline'):''
-// Two providers can serve the same model, so a choice is identified by both.
-const modelKey=m=>m.provider?m.provider+'|'+m.model:m.model
-function modelOptions(){
-  const configured=state.core_models.filter(m=>m.allowed)
-  return [...state.models.filter(m=>m.allowed&&!configured.some(x=>x.model===m.model)),...configured]
-}
-const pickedModel=()=>modelOptions().find(m=>modelKey(m)===$('model').value)||state.models[0]
-// The composer names each choice.
-const shortInfo=m=>[m.provider,m.name||m.model,statusLabel(m)].filter(Boolean).join(' · ')
-const options=(models,value,label=shortInfo)=>models.map(m=>'<option value="'+esc(modelKey(m))+'" '+(modelKey(m)===value?'selected':'')+'>'+
-  esc(m.model==='auto'?[m.provider,t('auto'),statusLabel(m)].filter(Boolean).join(' · '):label(m))+'</option>').join('')
 const unreadText=id=>{
   const n=state.unread.threads[id]||state.unread.replies[id]
   return n>99?'99+':n||''
@@ -478,7 +458,6 @@ async function load(id=current?.id){
   identifyAccount()
   sidebar()
   badges(state.unread)
-  $('model').innerHTML=options(modelOptions(),$('model').value||'auto',shortInfo)
   const first=state.bots.find(b=>!b.archived)?.id||state.rooms.find(r=>!r.archived)?.id
   ;({spaces}=await shared)
   if(spaces.length)drawNavList()
@@ -682,7 +661,6 @@ function select(id){
     if(!id)parkedFrom=previous||''
     else if(previous||id!==parkedFrom){
       $('draft').value=''
-      $('model').value='auto'
       clearFiles()
     }
     if(id)parkedFrom=''
@@ -691,7 +669,6 @@ function select(id){
   usageSeen=''
   drawQueue($('queued'))
   sendButtons($('send'),null,false)
-  $('modelBar').hidden=false
   $('log').textContent=''
   $('thinking').hidden=true
   pageTitle(current?.name||t('build'))
@@ -854,10 +831,7 @@ function attached(m){
       (a.entry_count===undefined?'':'<span class="badge">'+esc(t('archiveFiles',{count:a.entry_count}))+'</span>')+'</a>'
   }).join('')+'</div>'
 }
-function turn(){
-  const {model,provider}=pickedModel()
-  return {timezone:deviceZone(),model,...(model!=='auto'&&{smart_routing:false,...(provider&&{provider})})}
-}
+const turn=()=>({timezone:deviceZone()})
 // Shows only what the page knows: files on the message, a handoff or a long wait.
 function working(el,thinking,messages){
   if(!thinking){el.hidden=true;return}
@@ -1373,7 +1347,6 @@ function showSpace(id){
   $('composer').hidden=!current.can_post
   if(previous!==current.id){
     $('draft').value=''
-    $('model').value='auto'
     clearFiles()
   }
   $('draft').placeholder=t('direct',{name:current.name})

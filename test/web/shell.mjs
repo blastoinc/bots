@@ -213,7 +213,7 @@ test("the chat view keeps only the controls a conversation needs", async t => {
     assert.equal($(id), null, id)
   }
   assert.doesNotMatch(html("en"), /legacy_ui|data-hidden-feature|data-legacy-ui/)
-  for (const id of ["logout", "newChat", "navSearch", "account", "draft", "attach", "model", "send"]) assert.equal(shown($(id)), true, id)
+  for (const id of ["logout", "newChat", "navSearch", "account", "draft", "attach", "send"]) assert.equal(shown($(id)), true, id)
   assert.ok($("helpOpen"))
   assert.equal(shown($("appSwitch").querySelector("button")), true)
   assert.equal($("appMenu").hidden, true)

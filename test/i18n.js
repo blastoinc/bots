@@ -69,7 +69,7 @@ test("literal t calls and dynamic UI keys resolve in both catalogs", () => {
 })
 
 test("AI routing and key controls have localized copy and formal Spanish instructions", () => {
-  for (const key of ["aiOffline", "aiOnline", "autoRouter", "speedMode", "modeStandard", "modeFast", "modeSpeed",
+  for (const key of ["autoRouter", "speedMode", "modeStandard", "modeFast", "modeSpeed",
     "tierDeep", "inheritSpeed", "speedDefault", "aiKeys", "aiPersonalOverride", "aiGlobalDefault", "aiNotConfigured",
     "aiClearGlobal", "aiClearUser", "aiKeyDenied", "aiKeysUnavailable", "aiKeyInvalid", "aiConfirmUser", "aiConfirmGlobal",
     "aiPersonalHelp", "aiGlobalHelp", "modelKeyChoice", "helpCoreBody"]) {
@@ -81,7 +81,7 @@ test("AI routing and key controls have localized copy and formal Spanish instruc
   assert.match(catalogs.es.modelKeyChoice, /abra Claves de proveedores de IA para administrar su clave/)
   for (const copy of Object.values(catalogs))
     assert.match(copy.helpCoreBody, /Luna.*Sol.*Astra.*Haiku 5\.5.*Sonnet 5\.6.*Opus 5\.5.*5\.6.*Grok.*4\.7.*Flash Lite.*Neon.*Carbon.*Fable/)
-  assert.match(catalogs.es.helpCoreBody, /Deje el modelo del chat en Automática/)
+  assert.match(catalogs.es.helpCoreBody, /Blasto Core elige el modelo de cada mensaje/)
   assert.match(catalogs.es.helpCoreBody, /Nunca pegue claves/)
 })
 

@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 31,
+  "revision": 32,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -174,7 +174,7 @@
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The account menu holds Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account, plus license status. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. The conversation is a centered column with a pinned composer that holds the text, attachments, the model picker and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and the account. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The account menu holds Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account, plus license status. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. The conversation is a centered column with a pinned composer that holds the text, attachments and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {
@@ -244,7 +244,7 @@
     },
     {
       "id": "visible-resolved-model",
-      "rule": "The resolved model, family and speed are always available, including when selection is auto. In web chat the composer always shows the model picker. Reply and context Details are a hidden feature and stay closed by default when shown. The original error text stays in a closed Details toggle under a failure note. Chat status and failure notes use plain localized words.",
+      "rule": "The resolved model, family and speed are always available, including when selection is auto. Web chat has no model picker and sends no model or provider, so bot, workspace and Blasto Core defaults apply. The API still accepts both from other clients. Reply and context Details are a hidden feature and stay closed by default when shown. The original error text stays in a closed Details toggle under a failure note. Chat status and failure notes use plain localized words.",
       "severity": "must"
     },
     {

@@ -73,7 +73,12 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     cleanupRemoved(db)
     const identity: { user?: CoreUser } = {}
     const admitted = await gate(req, db, fetch, env, defer, identity)
-    if (admitted instanceof Response) return admitted
+    if (admitted instanceof Response) {
+      const open = route === "health" && decide("public-health", {
+        route, status: admitted.status, bearer: req.headers.has("Authorization"),
+      }) === "yes"
+      return open ? Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } }) : admitted
+    }
     if (req.method === "GET") {
       if (route === "switcher")
         return Response.json(appSwitcher(manifest, env, identity.user), { headers: { "Cache-Control": "private, no-store" } })

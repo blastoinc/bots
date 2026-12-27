@@ -210,6 +210,43 @@ test("loopback preflight, localized lock and denial invalidate cached approval",
   assert.equal((await request(origin)).status, 503)
 })
 
+test("signed-out health only says that the server runs", async () => {
+  const { digest } = await import("../src/auth.ts")
+  const db = memory()
+  db.put("sso_session:" + await digest("session"), { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: 0 })
+  let status = "active", down = false
+  const config = { ...env, CORE_SSO_URL: "https://core.test", ADMIN: { fetch: async () => checkin(status) },
+    CORE: { fetch: async () => {
+      if (down) throw Error("offline")
+      return Response.json({ active: true, sub: "alice", app_role: "reader", permissions: ["bots:read"] })
+    } } }
+  const app = { fetch: async () => Response.json({ ok: true, service: "bots" }) }
+  for (const settings of [config, { ...config, CORE_SSO_URL: undefined }]) {
+    const service = runtime(app, db, settings, async () => {})
+    const get = (path, headers = {}, method = "GET") => service.fetch(new Request("https://bots.test" + path, { method, headers }))
+    for (const headers of [{}, { Cookie: "__Host-team=expired" }]) {
+      const health = await get("/api/health", headers)
+      assert.equal(health.status, 200)
+      assert.equal(health.headers.get("cache-control"), "no-store")
+      assert.deepEqual(await health.json(), { ok: true })
+    }
+    assert.equal((await get("/api/health", { Authorization: "Bearer wrong" })).status, 401)
+    assert.equal((await get("/api/health", {}, "POST")).status, 401)
+    for (const path of ["/api/health/", "/api/health/status", "/api/capabilities", "/api/state"])
+      assert.equal((await get(path)).status, 401, path)
+  }
+  const service = runtime(app, db, config, async () => {})
+  const get = headers => service.fetch(new Request("https://bots.test/api/health", { headers }))
+  const signedIn = { Cookie: "__Host-team=session" }
+  assert.deepEqual(await (await get(signedIn)).json(), { ok: true, service: "bots" })
+  down = true
+  for (const [key, value] of [...db.list({ prefix: "sso_session:" })]) db.put(key, { ...value, checked_at: 0 })
+  assert.equal((await get(signedIn)).status, 503)
+  db.get("license/installation").at -= 60000
+  status = "suspended_unpaid"
+  assert.equal((await get()).status, 402)
+})
+
 test("switcher requires authentication, uses signed products and Core scopes, and preserves suspension", async () => {
   const { digest } = await import("../src/auth.ts")
   const db = memory()

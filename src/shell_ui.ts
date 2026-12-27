@@ -266,7 +266,7 @@ ${sheetBrand(t, `<button type="button" class="icon-btn" id="sidebarToggle" aria-
 `)}
 <nav id="nav" aria-label="${t("chats")}"></nav>
 <div id="sheetTools"></div>
-<div id="accountBox"><button type="button" id="account" aria-expanded="false" aria-controls="accountMenu" aria-label="${t("account")}"><span class="face" id="accountInitial" aria-hidden="true"></span><span class="t" id="accountName"></span></button>
+<div id="accountBox"><button type="button" id="account" aria-expanded="false" aria-controls="accountMenu" aria-label="${t("settings")}"><span class="face" id="accountInitial" aria-hidden="true"></span><span class="t" id="accountLabel">${t("settings")}</span></button>
 <div id="accountMenu" hidden><button type="button" id="helpOpen" class="nav-item"><span>${t("helpOpen")}</span></button>
 <button type="button" id="settings" class="nav-item">${glyph("settings")}<span id="settingsLabel">${t("settings")}</span></button>
 <button type="button" id="signOut" class="nav-item">${glyph("signOut")}<span id="signOutLabel">${t("logout")}</span></button></div></div></aside>`

@@ -6,7 +6,7 @@ import { appSwitcher, configuredSwitcherUrls, switcherIcon } from "./app-switche
 import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
-import { css, cssHash, js, jsHash } from "./blasto-ui.ts"
+import { css, cssHash, fonts, js, jsHash } from "./blasto-ui.ts"
 import { billingLocked } from "./ui.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { localize, translator } from "./i18n/messages.ts"
@@ -15,9 +15,11 @@ function loopback(url: URL) {
   return /^https?:$/.test(url.protocol) && recall("loopback", [url.hostname]) === "yes"
 }
 
-const assets: Record<string, [string, string, string] | undefined> = {
-  "/blasto-ui.css": [css, "text/css", cssHash],
-  "/blasto-ui.js": [js, "text/javascript", jsHash],
+const assets: Record<string, [string | Uint8Array<ArrayBuffer>, string, string] | undefined> = {
+  "/blasto-ui.css": [css, "text/css; charset=utf-8", cssHash],
+  "/blasto-ui.js": [js, "text/javascript; charset=utf-8", jsHash],
+  ...Object.fromEntries(Object.entries(fonts).map(([name, { hash, base64 }]) =>
+    ["/fonts/" + name, [Uint8Array.from(atob(base64), char => char.charCodeAt(0)), "font/woff2", hash]])),
 }
 
 export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>, database?: Database) {
@@ -33,7 +35,7 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
       const [body, type, hash] = asset
       const etag = '"' + hash + '"'
       const headers = {
-        "Content-Type": type + "; charset=utf-8", "X-Content-Type-Options": "nosniff", ETag: etag,
+        "Content-Type": type, "X-Content-Type-Options": "nosniff", ETag: etag,
         "Cache-Control": recall("asset-cache", { current: url.searchParams.get("v") === hash }),
       }
       const seen = decide("asset-seen", { seen: req.headers.get("If-None-Match") ?? "", etag })

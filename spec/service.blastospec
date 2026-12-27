@@ -159,7 +159,7 @@
     },
     {
       "id": "theme-preference",
-      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads /blasto-ui.css by its content hash. src/theme_ui.ts holds the only color tokens. Light is Warm Light: ivory #FAF9F5 and #F5F4EE, white cards, ink #141413 and a coral accent. Dark is Focused Dark: charcoal #1A1A19 and #141413, raised #262624, ink #EFECE6, coral #D97757 and hairlines between replies. System follows prefers-color-scheme and uses the same Focused Dark colors as a chosen Dark, including the page background and every other color derived from them. Signed-out pages show the choice in the top bar from 1024px and in the menu below that. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
+      "rule": "theme_preference is system (default), light or dark. Every page runs the vendored blocking head script before any stylesheet, then loads /blasto-ui.css by its content hash. src/theme_ui.ts holds the only color tokens. Normal text, buttons and code use Geist and Geist Mono from the kit. Headings and Light replies use a serif stack. Light is Warm Light: ivory #FAF9F5 and #F5F4EE, white cards, ink #141413 and a coral accent. Dark is Focused Dark: charcoal #1A1A19 and #141413, raised #262624, ink #EFECE6, coral #D97757 and hairlines between replies. System follows prefers-color-scheme and uses the same Focused Dark colors as a chosen Dark, including the page background and every other color derived from them. Signed-out pages show the choice in the top bar from 1024px and in the menu below that. The Core profile is the source of truth. The browser caches the choice in the blasto_theme_preference cookie, shared across blasto.dev hosts, and the blasto.theme_preference localStorage key, which also updates other tabs. Apply a profile value only when synced is true and the user has not chosen again meanwhile. Without Core, keep the choice on the device and say so.",
       "severity": "must"
     },
     {
@@ -214,7 +214,7 @@
     },
     {
       "id": "web-asset-caching",
-      "rule": "blasto/delivery.blasto decides how long browsers keep /blasto-ui.css and /blasto-ui.js. Pages address them by content hash in v. Only the current hash is public, max-age=31536000, immutable. Any other address is public for 5 minutes with an ETag and answers 304 to a matching If-None-Match. Pages, API answers and anything with account data are never publicly cacheable.",
+      "rule": "blasto/delivery.blasto decides how long browsers keep /blasto-ui.css, /blasto-ui.js and the brand fonts at /fonts/{name}.woff2, which come from blastoinc/branding/fonts and load before sign-in. Pages address them by content hash in v. Only the current hash is public, max-age=31536000, immutable. Any other address is public for 5 minutes with an ETag and answers 304 to a matching If-None-Match. Pages, API answers and anything with account data are never publicly cacheable.",
       "severity": "must"
     },
     {
@@ -372,6 +372,10 @@
         {
           "method": "GET", "path": "/blasto-ui.js", "auth": "none",
           "notes": "Shared Blasto UI script with the same access and caching as /blasto-ui.css."
+        },
+        {
+          "method": "GET", "path": "/fonts/{name}.woff2", "auth": "none",
+          "notes": "Brand fonts geist, geist-mono and outfit as font/woff2, with the same access and caching as /blasto-ui.css."
         }
       ]
     },

@@ -80,8 +80,8 @@ test("every page sets the theme before any style loads", () => {
 test("the vendored UI kit is current", async () => {
   const { version, css, js } = await import("../src/blasto-ui.ts")
   assert.equal(await readFile(new URL("../src/blasto-ui.ts", import.meta.url), "utf8"), render(), "Run node scripts/vendor-blasto-ui.mjs")
-  assert.equal(version, "2.1.0")
-  for (const text of [css, js]) assert.match(text.slice(0, 40), /Blasto UI 2\.1\.0/)
+  assert.equal(version, "2.2.0")
+  for (const text of [css, js]) assert.match(text, /^\/\*!? Blasto UI 2\.2\.0/m)
 })
 
 test("the UI kit loads before sign-in and while a license is suspended", async () => {
@@ -89,7 +89,8 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
   assert.equal((await service.fetch(new Request("https://bots.test/"))).status, 402)
   for (const [name, type] of [["blasto-ui.css", "text/css"], ["blasto-ui.js", "text/javascript"]]) {
     const load = (query, headers) => service.fetch(new Request("https://bots.test/" + name + query, { headers }))
-    const text = await readFile(new URL("../vendor/blasto-ui/" + name, import.meta.url), "utf8")
+    const read = name => readFile(new URL("../vendor/blasto-ui/" + name, import.meta.url), "utf8")
+    const text = (name.endsWith(".css") ? await read("blasto-fonts.css") : "") + await read(name)
     // Every page names the content of the file it loads.
     const [query] = new Set([html(), loginPage(false, false), ssoPage("en"), billingLocked("en", "https://admin.test/")]
       .map(page => page.split("/" + name)[1].split('"')[0]))
@@ -100,7 +101,7 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
     assert.equal(res.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
     assert.equal(await res.text(), text)
     // Only the current address may stay for a year. Any other one is checked again soon.
-    for (const other of ["", "?v=2.1.0", "?v=", "?x=1"]) {
+    for (const other of ["", "?v=2.2.0", "?v=", "?x=1"]) {
       const res = await load(other)
       assert.equal(res.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=86400", other)
       assert.equal(await res.text(), text)
@@ -112,6 +113,24 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
     }
     assert.equal((await load("", { "If-None-Match": '"old"' })).status, 200)
   }
+})
+
+test("the brand fonts load before sign-in and while a license is suspended", async () => {
+  const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
+  const { css } = await import("../src/blasto-ui.ts")
+  const named = [...css.matchAll(/font-family: "([^"]+)"; src: url\("fonts\/([\w-]+\.woff2)\?v=(\w+)"\)/g)]
+  assert.deepEqual(named.map(match => match[1]), ["Outfit", "Geist", "Geist Mono"])
+  for (const [, , name, hash] of named) {
+    const file = await readFile(new URL("../vendor/blasto-ui/fonts/" + name, import.meta.url))
+    assert.equal(hash, createHash("sha256").update(file).digest("hex").slice(0, 16), name)
+    const res = await service.fetch(new Request(`https://bots.test/fonts/${name}?v=${hash}`))
+    assert.deepEqual([res.status, res.headers.get("Content-Type"), res.headers.get("Cache-Control")], [200, "font/woff2", "public, max-age=31536000, immutable"])
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), file)
+  }
+  assert.equal((await service.fetch(new Request("https://bots.test/fonts/other.woff2"))).status, 402)
+  // Normal text follows the kit. Only the display font stays with Bots.
+  assert.doesNotMatch(themeStyle, /--blasto-font-(body|heading|mono):|"Inter"/)
+  assert.match(themeStyle, /--blasto-font-display:var\(--serif\)/)
 })
 
 test("pages and API answers are never publicly cached, whatever the address says", async () => {

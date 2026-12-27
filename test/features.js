@@ -439,7 +439,8 @@ test("unread counts follow bots, groups and reply threads until read", async (t)
     await api("threads/" + thread + "/messages", "POST", { text: "Hi", ...data })
     await finish()
   }
-  const unread = async () => (await api()).unread
+  const counts = ({ activity, ...rest }) => rest
+  const unread = async () => counts((await api()).unread)
   const none = { total: 0, threads: {}, replies: {} }
   assert.deepEqual(await unread(), none)
   await say("engineer")
@@ -451,13 +452,13 @@ test("unread counts follow bots, groups and reply threads until read", async (t)
   const all = { total: 5, threads: { engineer: 2, general: 2 }, replies: { [parent]: 1 } }
   assert.deepEqual(await unread(), all)
   const before = writes()
-  assert.deepEqual(await api("state/unread"), all)
+  assert.deepEqual(counts(await api("state/unread")), all)
   assert.equal(writes(), before)
 
   // An empty body marks only the main conversation.
   const read = await api("threads/engineer/read", "POST")
-  assert.deepEqual(read, { ok: true, unread: { total: 3, threads: { general: 2 }, replies: { [parent]: 1 } } })
-  assert.deepEqual(await unread(), read.unread)
+  assert.deepEqual({ ...read, unread: counts(read.unread) }, { ok: true, unread: { total: 3, threads: { general: 2 }, replies: { [parent]: 1 } } })
+  assert.deepEqual(await unread(), counts(read.unread))
   await api("threads/engineer/read", "POST", { parent_id: parent })
   assert.deepEqual(await unread(), { total: 2, threads: { general: 2 }, replies: {} })
   await api("threads/general/read", "POST", {})
@@ -470,6 +471,24 @@ test("unread counts follow bots, groups and reply threads until read", async (t)
   await api("bots/engineer", "DELETE")
   assert.deepEqual(await unread(), none)
   assert.deepEqual(db.get("unread"), {})
+})
+
+test("chat activity is working, then needs input, then done", async (t) => {
+  let result = { status: "completed", report: "Done" }
+  const { api, finish } = setup(t, () => result)
+  const activity = async () => (await api("state/unread")).activity
+  assert.deepEqual(await activity(), {})
+  await api("threads/engineer/messages", "POST", { text: "Hi" })
+  assert.deepEqual(await activity(), { engineer: "working" })
+  result = { status: "needs_human", human_question: { question: "Which repo?" } }
+  await finish()
+  assert.deepEqual(await activity(), { engineer: "needs_input" })
+  assert.deepEqual((await api()).unread.activity, { engineer: "needs_input" })
+  result = { status: "completed", report: "Done" }
+  await api("threads/engineer/messages", "POST", { text: "This one" })
+  assert.deepEqual(await activity(), { engineer: "working" })
+  await finish()
+  assert.deepEqual(await activity(), { engineer: "done" })
 })
 
 test("errors and user messages are not unread", async (t) => {

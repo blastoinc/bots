@@ -57,3 +57,12 @@ export function conversationRecord(raw: string): string {
         "archived_at", quoted(text(input, "archived_at"))
     ]);
 }
+
+// The dot beside a chat in the sidebar. working: a reply is running. needs_input: the last message asks a person.
+// done: a bot answered last. No messages, or a person or a notice spoke last: no dot.
+export function chatStatus(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (flag(input, "working")) return "working";
+    if (flag(input, "asking")) return "needs_input";
+    return text(input, "sender") === "bot" ? "done" : "";
+}

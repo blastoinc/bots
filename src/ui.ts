@@ -340,7 +340,7 @@ function applyLanguage(lang){
   $('navSheet').ariaLabel=$('nav').ariaLabel=t('chats')
   $('newChatTop').ariaLabel=$('newChatTop').title=t('newChat')
   $('sidebarToggle').ariaLabel=$('sidebarToggle').title=t('toggleSidebar')
-  $('account').ariaLabel=t('account')
+  $('account').ariaLabel=$('accountLabel').textContent=t('settings')
   $('settingsLabel').textContent=t('settings')
   $('logout').textContent=$('signOutLabel').textContent=t('logout')
   $('sheetClose').ariaLabel=t('close')
@@ -484,10 +484,9 @@ async function load(id=current?.id){
   if(spaces.length)drawNavList()
   select(id||(!state.onboarding.complete?'setup':first))
 }
-// Only an opaque sign-in ID may be known, so show a name only when it reads like one.
+// Use the account initial when the sign-in ID reads like a name.
 function identifyAccount(){
   const id=state.user_id||'',name=/^[^\s@]{1,24}$/.test(id)&&!/\d{4}|^default$/.test(id)?id:t('accountName')
-  $('accountName').textContent=name
   $('accountInitial').textContent=name[0].toUpperCase()
   recents=[]
   try{

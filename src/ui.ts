@@ -139,6 +139,12 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 .thinking .spin{width:7px;height:7px;flex:none;border-radius:50%;background:var(--accent)}
 @media(prefers-reduced-motion:no-preference){.thinking .spin{animation:pulse 1.6s ease-in-out infinite}}
 @keyframes pulse{50%{opacity:.3}}
+.status-dot{width:9px;height:9px;flex:none;margin-right:8px;border-radius:50%;box-sizing:border-box}
+.status-dot[data-status=working]{border:2px solid #3b82f6;border-top-color:transparent}
+.status-dot[data-status=needs_input]{background:#eab308}
+.status-dot[data-status=done]{background:#22c55e}
+@media(prefers-reduced-motion:no-preference){.status-dot[data-status=working]{animation:spin .9s linear infinite}}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* Composer */
 #composer,#setupChat{flex:none;gap:0;width:calc(100% - 24px);max-width:712px;margin:0 auto max(20px,env(safe-area-inset-bottom));background:var(--blasto-surface);border:1px solid var(--blasto-line-strong);border-radius:24px;box-shadow:var(--blasto-shadow-raised)}
@@ -369,6 +375,12 @@ const unreadText=id=>{
   const n=state.unread.threads[id]||state.unread.replies[id]
   return n>99?'99+':n||''
 }
+// Blue and spinning while a bot works, yellow when it needs your input, green when it is done.
+const dot=id=>{
+  const s=state.unread.activity?.[id]
+  const label={working:t('status_working'),needs_input:t('status_needs_input'),done:t('status_done')}[s]
+  return label?'<span class="status-dot" data-status="'+s+'" role="img" aria-label="'+label+'" title="'+label+'"></span>':''
+}
 const pill=id=>'<span class="unread" title="'+t('unread')+'" data-unread="'+id+'">'+unreadText(id)+'</span>'
 async function appBadge(n){
   try{
@@ -490,10 +502,10 @@ function chatMenuButton(x){
   return '<button type="button" data-chat-menu="'+x.id+'" aria-haspopup="menu" aria-expanded="false" aria-label="'+esc(t('chatActionsFor',{name:x.name}))+'" title="'+esc(t('chatActions'))+'">${glyph("more")}</button>'
 }
 function recentItem(x){
-  return '<div class="item recent"><button data-open="'+x.id+'"><span class="t">'+esc(x.name)+'</span>'+(x.members?pill(x.id):'')+'</button>'+chatMenuButton(x)+'</div>'
+  return '<div class="item recent"><button data-open="'+x.id+'">'+dot(x.id)+'<span class="t">'+esc(x.name)+'</span>'+(x.members?pill(x.id):'')+'</button>'+chatMenuButton(x)+'</div>'
 }
 function chatItem(x){
-  return '<div class="item"><button data-open="'+x.id+'" title="'+esc(x.name)+'">'+icons(x)+'<span class="t">'+esc(x.name)+'</span>'+pill(x.id)+'</button>'+chatMenuButton(x)+'</div>'
+  return '<div class="item"><button data-open="'+x.id+'" title="'+esc(x.name)+'">'+dot(x.id)+icons(x)+'<span class="t">'+esc(x.name)+'</span>'+pill(x.id)+'</button>'+chatMenuButton(x)+'</div>'
 }
 function closeChatMenu(){
   $('chatMenu')?.remove()

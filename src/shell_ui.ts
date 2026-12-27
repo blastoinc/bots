@@ -13,6 +13,7 @@ export const pageHead = `<head>${themeHead}
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="${dark["--blasto-bg"]}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Blasto Bots</title>
+<link rel="icon" type="image/svg+xml" href="/repo-icons/bots.svg">
 <link rel="stylesheet" href="/blasto-ui.css?v=${cssHash}">`
 // blasto-ui.css reads data-module. data-blasto-module is the public hook for other Blasto tools.
 export const pageBody = '<body data-module="bots" data-blasto-module="bots">'
@@ -233,7 +234,8 @@ ${tools}<button type="button" class="icon-btn" id="sheetClose" data-blasto-nav-c
 
 /** The drawer on pages people see before the app opens. */
 export const authSheet = (t: (key: Key) => string) => `<aside id="navSheet" class="blasto-nav-sheet" hidden aria-label="${t("menu")}">
-${sheetBrand(t)}</aside>`
+${sheetBrand(t)}
+<div class="sheetTheme"><span id="sheetTheme">${t("appearance")}</span><div data-blasto-theme-control aria-labelledby="sheetTheme"></div></div></aside>`
 
 /** One sidebar. It sits beside the chat on desktop and becomes a drawer with a backdrop on iPad and phones. */
 export const navSheet = (t: (key: Key) => string) => `<aside id="navSheet" class="blasto-nav-sheet" aria-label="${t("chats")}">

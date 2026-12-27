@@ -72,7 +72,7 @@ export const themeStyle = `
 }
 :root,:root[data-theme=light]{${rules(light)}}
 :root[data-theme=dark]{${rules(dark)}}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){${rules(dark)}}}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]):not([data-theme=dark]){${rules(dark)}}}
 :root,:root[data-theme]{
  --blasto-surface-glass:var(--blasto-surface);--blasto-topbar-line:var(--blasto-line);
  --blasto-card-line:var(--blasto-line);--blasto-card-gradient:var(--blasto-surface);--blasto-canvas-gradient:var(--blasto-bg);

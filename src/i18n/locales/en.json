@@ -110,8 +110,8 @@
   "helpControlTitle": "Live sessions and remote computers",
   "helpControlCategory": "Operations",
   "helpControlSummary": "Use Blasto Core for live browser and remote computer work.",
-  "helpControlBody": "Live browser, remote computer and worker status are managed in Blasto Core. Open Blasto Core from the app switcher when you need a live session, a remote computer, or worker status.\n\nIf a session stalls, ask the installation owner to check Blasto Core. A browser takeover stays in Core, where a person can take control and hand it back.",
-  "helpControlKeywords": "worker,takeover,telemetry,screen,browser",
+  "helpControlBody": "Live browser, remote computer and worker status are managed in Blasto Core. Open Blasto Core from the app switcher when you need a live session, a remote computer, or worker status.\n\nBlasto Bots and Blasto Vibe use the same machines. To see, add or pause one, open Settings in Blasto Bots and choose Machines. The page opens in Blasto Core.\n\nIf a session stalls, ask the installation owner to check Blasto Core. A browser takeover stays in Core, where a person can take control and hand it back.",
+  "helpControlKeywords": "worker,machine,machines,takeover,telemetry,screen,browser",
   "helpAppsTitle": "Blasto Bots Mobile and Desktop apps",
   "helpAppsCategory": "Setup",
   "helpAppsSummary": "Pair a phone or computer with the right workspace.",
@@ -498,6 +498,8 @@
   "shareChat": "Share chat",
   "sharePerson": "Person to add",
   "sharedChats": "Shared chats",
+  "machines": "Machines",
+  "machinesHint": "Bots run on the machines in Blasto Core.",
   "moreInCore": "More in Blasto Core",
   "licenseSelfHosted": "This installation uses its own license."
 }

@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "bots",
   "repo": "blastoinc/bots",
-  "revision": 30,
+  "revision": 31,
   "purpose": "Blasto Bots: a shared bot workspace with DMs, rooms and visible bot handoffs. Runs on Cloudflare Workers or native Node and Docker, uses Blasto Core and Blasto Vibe, and pairs with the Flutter app blastoinc/bots-mobile.",
   "runtime": [
     "blasto",
@@ -179,7 +179,7 @@
     },
     {
       "id": "hidden-features",
-      "rule": "The web client ships only the chat view and the settings that chat needs. Workspace management, routing knobs, operator screens and the legacy UI switch are gone from the page. The Help links #help/docs and #help/assistant still open.",
+      "rule": "The web client ships only the chat view and the settings that chat needs. Workspace management, routing knobs, operator screens and the legacy UI switch are gone from the page. Settings links to the Machines page of Blasto Core at /#machines, because Core manages the machines that Bots and Vibe use. The Help links #help/docs and #help/assistant still open.",
       "severity": "must"
     },
     {

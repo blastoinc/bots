@@ -491,6 +491,15 @@ function displayRole(bot){
   return bot.role
 }
 ${themeScript}
+// Times for the Performance panel of the browser. They are never sent anywhere and hold no chat, name or text.
+const startTime=name=>performance.mark('blasto '+name)
+function endTime(name){
+  if(!performance.getEntriesByName('blasto '+name,'mark').length)return
+  performance.measure('blasto '+name,'blasto '+name)
+  performance.clearMarks('blasto '+name)
+}
+// The chat that waits for the first word of a reply, and its newest message before.
+let awaited=null
 async function load(id=current?.id){
   const shared=api('spaces').catch(()=>({spaces:[]})),before=state
   try {
@@ -793,6 +802,8 @@ function select(id){
 }
 // A chat opened before shows its last messages while the current ones load.
 function openChat(id,v){
+  awaited=null
+  startTime('chat opened')
   if(opened.has(id))drawChat(opened.get(id))
   else showOutline($('log'))
   poll(v)
@@ -1243,6 +1254,12 @@ function drawChat({messages,writing},sending){
   if(node?.parentNode===log)log.scrollTop+=node.getBoundingClientRect().top-log.getBoundingClientRect().top-place.offset
   else log.scrollTop=log.scrollHeight
   $('toEnd').hidden=!awayFromEnd(log)
+  endTime('chat opened')
+  const newest=messages.at(-1)
+  if(awaited?.id===id&&(writing||newest?.sender_type==='bot'&&newest.id!==awaited.newest)){
+    awaited=null
+    endTime('first word')
+  }
   loadOlder()
 }
 // Only new and changed messages are drawn. The others keep their selection, open details and answers being written.
@@ -1331,6 +1348,10 @@ function sendDraft(button){
     clearTimeout(timer)
     const path=thread(),shared=current.kind==='shared_space'
     const body=shared?{content:text}:{text,...turn(),send_mode}
+    if(!shared&&$('thinking').hidden){
+      awaited={id,newest:opened.get(id)?.messages.at(-1)?.id}
+      startTime('first word')
+    }
     const sent=showSent($('log'),$('thinking').hidden?null:$('queued'),text,files,shared)
     $('draft').value=''
     clearFiles()
@@ -1341,6 +1362,7 @@ function sendDraft(button){
       if(!shared)markConversationActive(id)
       if(current?.id===id)last=''
     }catch(error){
+      if(awaited?.id===id)awaited=null
       sent.undo()
       giveBack(id,draft,files)
       throw error
@@ -1594,7 +1616,10 @@ function shareChat(id){
     openSpace(space.id)
   })
 }
-load().then(helpCenter.shortcut)
+load().then(()=>{
+  performance.measure('blasto first screen')
+  helpCenter.shortcut()
+})
 `
 
 let files: Record<string, [string, string, string]> | undefined

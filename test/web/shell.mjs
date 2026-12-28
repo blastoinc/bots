@@ -48,7 +48,7 @@ class Files extends ResourceLoader {
 async function open(t, { page = html("en"), url = "https://bots.test/", phone = false, reply = () => undefined } = {}) {
   const db = memory()
   const app = new App(db, {}, async () => { throw Error("offline") })
-  const calls = [], errors = []
+  const calls = [], errors = [], times = [], marks = new Set()
   let closed = false
   const virtualConsole = new VirtualConsole()
   virtualConsole.on("jsdomError", error => { if (error.type !== "not implemented" && !/Not implemented|stylesheet/.test(error.message)) errors.push(error) })
@@ -66,6 +66,11 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
         return media.get(query)
       }
       window.ResizeObserver = class { observe() {} }
+      Object.assign(window.performance, {
+        mark: name => { marks.add(name) }, clearMarks: name => { marks.delete(name) },
+        getEntriesByName: name => marks.has(name) ? [{ name }] : [],
+        measure: (name, start) => { assert.ok(start === undefined || marks.has(start), start); times.push(name) },
+      })
       window.structuredClone = structuredClone
       window.CSS = { escape: String }
       for (const name of ["alert", "confirm", "prompt"]) window[name] = () => errors.push(Error("The browser's own " + name + " opened"))
@@ -102,7 +107,7 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
   t.after(() => { closed = true; dom.window.close() })
   const { window } = dom, { document } = window
   const $ = id => document.getElementById(id)
-  return { window, document, $, calls, errors, db, toasts: () => Array.from(document.querySelectorAll(".toast-message"), x => x.textContent) }
+  return { window, document, $, calls, errors, times, db, toasts: () => Array.from(document.querySelectorAll(".toast-message"), x => x.textContent) }
 }
 async function workspace(t, options = {}) {
   const page = await open(t, options)
@@ -1605,4 +1610,49 @@ test("another language is loaded when someone picks it, and a failure changes no
   await pick("en")
   assert.deepEqual([document.documentElement.lang, $("newChatTop").title], ["en", en.newChat])
   assert.deepEqual(loaded, ["/bots.es.js", "/bots.es.js"], "Each language is loaded once")
+})
+
+test("the browser's developer tools show the time to the first screen, a chat and the first word", async t => {
+  let messages = [spoken("m1")], writing, fails = false
+  const page = await workspace(t, { reply: c => isSend(c) ? fails ? Response.json({ error: "No" }, { status: 500 }) : Response.json({ id: "m2" })
+    : isRead(c) && c.path.includes("/engineer/") ? Response.json({ messages, thinking: !!writing, writing }) : undefined })
+  const { $, window, times, calls } = page
+  await until(() => times.includes("blasto first screen"), "first screen")
+  window.select("engineer")
+  await until(() => $("log").querySelector(".bubble"), "chat")
+  assert.equal(times.filter(name => name === "blasto first screen").length, 1)
+  assert.equal(times.at(-1), "blasto chat opened")
+  const say = async text => { $("draft").value = text; $("send").click() }
+
+  times.length = 0
+  fails = true
+  await say("Lost")
+  await until(() => $("draft").value === "Lost", "given back")
+  messages = [...messages, spoken("m3")]
+  await window.eval("poll(version)")
+  assert.deepEqual(times, [], "A failed message waits for no word")
+
+  fails = false
+  await say("Hello")
+  await until(() => calls.filter(isSend).length === 2, "sent")
+  messages = [...messages, line("m4", "Hello")]
+  await window.eval("poll(version)")
+  assert.deepEqual(times, [], "Neither the own message nor an earlier reply counts")
+  writing = { bot_id: "engineer", sender: "Engineer", text: "Hi" }
+  await window.eval("poll(version)")
+  await until(() => times.length, "first word")
+  messages = [...messages, spoken("m5", "Hi there")]
+  writing = undefined
+  await window.eval("poll(version)")
+  await until(() => $("thinking").hidden, "finished")
+  assert.deepEqual(times, ["blasto first word"], "Only once per message")
+
+  await say("Again")
+  await until(() => calls.filter(isSend).length === 3, "sent again")
+  window.select("engineer")
+  messages = [...messages, line("m6", "Again"), spoken("m7", "Yes")]
+  await window.eval("poll(version)")
+  await until(() => $("log").textContent.includes("Yes"), "answer")
+  assert.deepEqual(times, ["blasto first word", "blasto chat opened"], "Nobody watched for the first word")
+  assert.equal(calls.some(c => /blasto/.test(JSON.stringify(c.body ?? "") + c.path)), false, "Times stay in the browser")
 })

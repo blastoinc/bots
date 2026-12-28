@@ -40,7 +40,13 @@ export class BotsDO extends DurableObject<Env> {
 }
 
 export default {
-  fetch(request, env) {
-    return env.BOTS.getByName("default").fetch(request)
+  async fetch(request, env) {
+    const started = performance.now()
+    const answer = await env.BOTS.getByName("default").fetch(request)
+    if (!answer.headers.has("Server-Timing")) return answer
+    // The same time seen from the data center near the browser. The difference shows how far away the installation is.
+    const timed = new Response(answer.body, answer)
+    timed.headers.append("Server-Timing", "worker;dur=" + Math.round(performance.now() - started))
+    return timed
   },
 } satisfies ExportedHandler<Env>

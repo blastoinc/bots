@@ -30,6 +30,8 @@ jobs:
         run: |
           npm install --prefix test/web --no-save --ignore-scripts --no-package-lock jsdom@26.1.0
           node --test test/web/app-switcher.mjs test/web/shell.mjs
+      - name: Page weight (compressed size of what the chat page loads)
+        run: node scripts/page-weight.mjs
       - name: Compiled-only packages (Worker dry run, nothing is deployed)
         run: node scripts/verify-compiled.mjs
       - name: D1 and Hyperdrive bindings in the Workers runtime

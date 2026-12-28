@@ -24,7 +24,7 @@ const assets: Record<string, [string | Uint8Array<ArrayBuffer>, string, string] 
 
 export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig, schedule: (at: number) => Promise<void>, database?: Database) {
   const license = new Installation(db, env)
-  async function handle(req: Request, defer?: (task: Promise<unknown>) => void, waited = false): Promise<Response> {
+  async function handle(req: Request, defer?: (task: Promise<unknown>) => void, started = performance.now(), waited = false): Promise<Response> {
     const url = new URL(req.url)
     // Only the method and a bounded path prefix cross the WASI boundary.
     const route = invoke("request", (req.method + " " + url.pathname).slice(0, 64))
@@ -86,10 +86,12 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
         return Response.json(appSwitcher(manifest, env, identity.user), { headers: { "Cache-Control": "private, no-store" } })
     }
     // Time has passed after a wait, so the license, the sign-in and the access are checked again before the answer.
-    if (!waited && url.searchParams.has("wait") && await app.hold(admitted ?? req)) return handle(req, defer, true)
+    if (!waited && url.searchParams.has("wait") && await app.hold(admitted ?? req)) return handle(req, defer, started, true)
     const response = await app.fetch(admitted ?? req, defer)
     if (route === "unread" && response.ok)
       response.headers.set("X-Blasto-Switcher-Revision", String(appSwitcher(manifest, env, identity.user).switcher.revision))
+    // For the browser's developer tools. Only signed-in people get it, so it tells nobody else how long a check took.
+    response.headers.set("Server-Timing", "bots;dur=" + Math.round(performance.now() - started))
     return response
   }
   async function respond(req: Request, defer?: (task: Promise<unknown>) => void) {

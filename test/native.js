@@ -341,6 +341,33 @@ test("switcher requires authentication, uses signed products and Core scopes, an
   assert.equal((await locked.json()).code, "LICENSE_SUSPENDED")
 })
 
+test("only answers for signed-in people tell how long they took", async () => {
+  const { digest } = await import("../src/auth.ts")
+  const db = memory()
+  db.put("sso_session:" + await digest("session"), { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: Date.now(), permissions: [] })
+  const app = { fetch: async () => { await new Promise(resolve => setTimeout(resolve, 30)); return Response.json({}) } }
+  const service = runtime(app, db, { ...env, CORE_SSO_URL: "https://core.test", ADMIN: { fetch: async () => checkin() } }, async () => {})
+  const timing = async (path, headers) => (await service.fetch(new Request("https://bots.test" + path, { headers }))).headers.get("Server-Timing")
+  const [, took] = (await timing("/api/state", { Cookie: "__Host-team=session" })).match(/^bots;dur=(\d+)$/)
+  assert.ok(took >= 25 && took < 5000, took)
+  for (const path of ["/api/state", "/api/health", "/", "/bots.js"]) assert.equal(await timing(path, {}), null, path)
+})
+
+test("the Worker adds its own view of the time", async () => {
+  register("data:text/javascript," + encodeURIComponent(`export const resolve = (name, context, next) => name === "cloudflare:workers"
+    ? { url: "data:text/javascript,export class DurableObject {}", shortCircuit: true } : next(name, context)`))
+  const { default: worker } = await import("../src/index.ts")
+  const ask = headers => worker.fetch(new Request("https://bots.test/api/state"), { BOTS: { getByName: () => ({ fetch: async () => {
+    await new Promise(resolve => setTimeout(resolve, 30))
+    return new Response("{}", { status: 201, headers })
+  } }) } })
+  const timed = await ask([["Server-Timing", "bots;dur=4"], ["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]])
+  const [, took] = timed.headers.get("Server-Timing").match(/^bots;dur=4, worker;dur=(\d+)$/)
+  assert.ok(took >= 25 && took < 5000, took)
+  assert.deepEqual([timed.status, await timed.text(), timed.headers.getSetCookie()], [201, "{}", ["a=1", "b=2"]])
+  assert.equal((await ask([])).headers.get("Server-Timing"), null)
+})
+
 test("after a wait the sign-in is checked again before the answer", async () => {
   const { digest } = await import("../src/auth.ts")
   const db = memory(), key = "sso_session:" + await digest("session")

@@ -148,6 +148,13 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 | POST /api/email/test | Empty object, sends to owner |
 | POST /api/invites | Recipient `email` |
 
+## Check the speed
+
+Open the developer tools of the browser while you are signed in. The times stay there. Blasto Bots never sends them anywhere.
+
+- **Network, Timing tab of an `/api/` request.** `bots` is the time in Blasto Bots itself, mostly waiting for Blasto Core. On Cloudflare, `worker` is the same request seen from the data center near the browser. If `worker` is often far above `bots`, the installation is far from its users. Cloudflare creates the Durable Object near the first request and does not move it later, so make the first visit from where most people work. A request with `wait` in its address waits on purpose while a bot replies.
+- **Performance panel.** `blasto first screen` lasts from opening the page to the list of chats, `blasto chat opened` from choosing a chat to its messages, and `blasto first word` from sending a message to the first word of the reply.
+
 ## Troubleshooting
 
 - **503 `DATABASE_UNAVAILABLE`** - A new installation cannot reach its database. Check the binding, the MySQL user's permissions and that Hyperdrive points to MySQL. It retries about every 30 seconds.

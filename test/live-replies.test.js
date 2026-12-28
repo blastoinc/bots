@@ -249,6 +249,19 @@ test("a long message keeps all its words when Core shortens the finished event",
   assert.equal((await answer).writing.text, long + "\n\nNext")
 })
 
+test("a shortened event still shows more than the few words that arrived before it", async t => {
+  const { start, next, change, waiting } = setup(t)
+  const chat = await start(), long = "word ".repeat(1000).trim(), first = long.slice(0, 299), cut = long.slice(0, 1999)
+  let answer = next(chat.cursor)
+  await soon(() => waiting.size)
+  change("job1", { partial: first })
+  const { cursor } = await answer
+  answer = next(cursor)
+  await soon(() => waiting.size)
+  change("job1", { partial: undefined, events: [say(1, cut, { truncated: true })] })
+  assert.equal((await answer).writing.text, cut)
+})
+
 test("replies and other workspaces have their own text", async t => {
   const { core, api, start, next, change, waiting } = setup(t)
   await start()

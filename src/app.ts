@@ -838,8 +838,8 @@ class Workspace {
     const fresh = [...same.slice(cursor.count), ...messages.filter(m => m.at > cursor.at)]
     const last = watched?.partial ?? "", writing = watched && typeof partial === "string" ? partial : ""
     if (!fresh.length && writing === last) return true
-    // Core shortens long messages in its events, but whoever watched already has all the words.
-    let text = { done: fresh.map(m => m.cut && last.startsWith(m.text.slice(0, 200)) ? last : m.text).join("\n\n"), writing }
+    // Core shortens long messages in its events, but whoever watched can have more of the words.
+    let text = { done: fresh.map(m => m.cut && last.length > m.text.length && last.startsWith(m.text.slice(0, 200)) ? last : m.text).join("\n\n"), writing }
     if (turn.redact) {
       try {
         text = await redactJob(s, text)

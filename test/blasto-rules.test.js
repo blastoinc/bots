@@ -28,7 +28,8 @@ const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0,
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
 const pick = { provider: "", model: "", voice: "", smart: "true", catalog_smart: true, providers: ["gemini", "main"],
-  types: ["gemini", "claude"], usable: ["yes", "yes"], defaults: ["", "claude-opus-5-6"], serving: [] }
+  usable: ["yes", "yes"], defaults: ["", "claude-opus-5-6"], serving: [] }
+const one = { ...pick, usable: ["no", "yes"] }
 const upload = { extension: ".png", sent: "image/png", category: "image", size: 10, max_bytes: 100, nested: false,
   accepted: ["image/png"], blocked_extensions: [".exe"], blocked_types: ["text/html"] }
 const merge = { provider: "github", mergeable: "true", more: false, blocking: [], verdict: "", draft: false, merged: false,
@@ -54,13 +55,13 @@ const rules = {
   "turn-route": [[turn, { model: "gpt-6.2-sol", provider: "openai" }],
     [{ ...turn, model: "claude-opus-5-6" }, { model: "claude-opus-5-6", provider: "" }],
     [{ ...turn, provider: "grok" }, { model: "", provider: "grok" }]],
-  "turn-resolve": [[pick, { provider: "main", model: "" }], [{ ...pick, smart: "false" }, { provider: "main", model: "claude-opus-5-6" }],
-    [{ ...pick, smart: "", catalog_smart: false }, { provider: "main", model: "claude-opus-5-6" }],
-    // Claude must be usable. Several other providers leave the choice to Core.
-    [{ ...pick, usable: ["yes", "no"] }, { provider: "gemini", model: "" }],
-    [{ ...pick, types: ["gemini", "ollama"] }, { provider: "", model: "" }], [{ ...pick, usable: ["no", "no"] }, { provider: "", model: "" }],
-    [{ ...pick, providers: ["gemini"], types: ["gemini"], usable: ["no"], defaults: [""] }, { provider: "gemini" }],
-    [{ ...pick, voice: "grok-voice" }, { provider: "", model: "" }], [{ ...pick, voice: "auto" }, { provider: "main" }],
+  // Several usable providers leave the choice to Core, so it can move on when one fails. One usable provider is named.
+  "turn-resolve": [[pick, { provider: "", model: "" }], [{ ...pick, smart: "false" }, { provider: "", model: "" }],
+    [one, { provider: "main", model: "" }], [{ ...one, smart: "false" }, { provider: "main", model: "claude-opus-5-6" }],
+    [{ ...one, smart: "", catalog_smart: false }, { provider: "main", model: "claude-opus-5-6" }],
+    [{ ...pick, usable: ["yes", "no"] }, { provider: "gemini", model: "" }], [{ ...pick, usable: ["no", "no"] }, { provider: "", model: "" }],
+    [{ ...pick, providers: ["gemini"], usable: ["no"], defaults: [""] }, { provider: "gemini" }],
+    [{ ...pick, voice: "grok-voice" }, { provider: "", model: "" }], [{ ...one, voice: "auto" }, { provider: "main" }],
     [{ ...pick, provider: "gemini" }, { provider: "gemini", model: "" }],
     [{ ...pick, model: "x", serving: ["gemini"] }, { provider: "gemini", model: "x" }],
     [{ ...pick, model: "x", serving: ["gemini", "main"] }, { provider: "", model: "x" }]],

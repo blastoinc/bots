@@ -67,12 +67,23 @@ function setup(t, { providers = [], smart = true, trust, submit, job } = {}) {
 }
 const names = call => [call.body.provider, call.body.model]
 
-test("auto becomes connected Claude in the job body and smart routing picks the model", async t => {
-  const { say, tasks } = setup(t, { providers: [provider("gemini"), claude], trust: flags })
+test("auto names the only provider that can run and smart routing picks the model", async t => {
+  const { say, tasks } = setup(t, { providers: [provider("gemini", "gemini", { connected: false }), claude], trust: flags })
   await say("Hello", chief, { model: "auto" })
   assert.equal(tasks()[0].body.provider, "claude")
   assert.equal("model" in tasks()[0].body, false)
   assert.equal(tasks()[0].body.auto_model_selection, true)
+})
+
+test("auto names no provider when several can run, so Core can move on when one is not signed in", async t => {
+  const codex = provider("codex", "codex", { models: [{ model: "gpt-6-luna" }] })
+  for (const smart_routing of [undefined, false]) {
+    const { say, tasks } = setup(t, { providers: [claude, codex], trust: flags })
+    await say("Hello", chief, { model: "auto", smart_routing })
+    assert.deepEqual(names(tasks()[0]), [undefined, undefined])
+    assert.equal(tasks()[0].body.auto_model_selection, smart_routing ?? true)
+    t.mock.restoreAll()
+  }
 })
 
 test("without smart routing auto also names the provider's configured model", async t => {
@@ -90,7 +101,7 @@ test("follow-ups, handoffs, picked models, previews and approved retries keep th
   })
   await say("First")
   await say("Follow up", chief, { model: "gpt-6-luna" })
-  assert.deepEqual(tasks().map(names), [["claude", undefined], ["claude", undefined], ["codex", "gpt-6-luna"]])
+  assert.deepEqual(tasks().map(names), [[undefined, undefined], [undefined, undefined], ["codex", "gpt-6-luna"]])
   await api(chief, { text: "Needs approval" })
   await tick()
   await tick()
@@ -99,7 +110,7 @@ test("follow-ups, handoffs, picked models, previews and approved retries keep th
   assert.deepEqual(names(retried), names(asked))
   while (tasks().length && calls.at(-1).path !== "/api/trust/redact") await tick()
   await api(chief, { text: "Preview", dry_run: true })
-  assert.equal(calls.at(-1).body.payload.body.provider, "claude")
+  assert.equal("provider" in calls.at(-1).body.payload.body, false)
 })
 
 test("an unknown choice names nothing, so Core chooses", async t => {

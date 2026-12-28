@@ -169,14 +169,14 @@ export function routeTurn(routing: Bot["routing"], options: TurnOptions) {
   }
 }
 
-// Name the provider and model that will run, so previews, usage and retries agree.
+// Name the provider and model when only one can run, so previews, usage and retries agree. Core chooses among several.
 function resolveTurn(routing: ReturnType<typeof routeTurn>, voice = "", live?: CoreCatalog) {
   if (!live) return routing
   const { providers } = live
   const { provider, model } = rule<Record<"provider" | "model", string>>("turn-resolve", {
     provider: routing.provider ?? "", model: routing.model ?? "", voice,
     smart: String(routing.auto_model_selection ?? ""), catalog_smart: live.auto_model_selection,
-    providers: providers.map(p => p.provider), types: providers.map(p => p.type),
+    providers: providers.map(p => p.provider),
     usable: providers.map(p => p.online && (!p.models.length || p.models.some(usable)) ? "yes" : "no"),
     defaults: providers.map(p => p.models.find(m => m.model === p.default_model && usable(m))?.model ?? ""),
     serving: live.models.filter(m => m.model === routing.model && usable(m)).map(m => m.provider!),

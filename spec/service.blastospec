@@ -129,7 +129,7 @@
     },
     {
       "id": "core-job-model",
-      "rule": "The job body of every chat turn names the resolved provider and model, and the dry run, follow-ups, handoffs, voice turns and approved retries use the same names. Never send auto or default. blasto/turns.blasto resolves them. A turn without a provider or model uses the connected Claude provider, else the only provider that can run it. Otherwise it names none, so Core chooses. A concrete voice_model also leaves the provider to Core. A stated model adds its provider when exactly one online provider serves it. The configured default model is added only when smart routing is off. Schedule requests name only what the saved task states, because Core picks a provider for each run.",
+      "rule": "The job body of every chat turn names the resolved provider and model, and the dry run, follow-ups, handoffs, voice turns and approved retries use the same names. Never send auto or default. blasto/turns.blasto resolves them. A turn without a provider or model names the only provider that can run it. When several can, it names none, so Core chooses and moves on to the next provider when one fails, for example because it is not signed in on the worker. A concrete voice_model also leaves the provider to Core. A stated model adds its provider when exactly one online provider serves it. The configured default model is added only when smart routing is off. Schedule requests name only what the saved task states, because Core picks a provider for each run.",
       "severity": "must"
     },
     {
@@ -1266,7 +1266,7 @@
             "text": {"type": "string", "required": false, "description": "Required unless answer or attachment_ids is sent."},
             "attachment_ids": {"type": "array", "required": false, "description": "Up to 10 IDs of the caller's own uploads, 50 MB in total. Text may be empty when files are attached."},
             "parent_id": {"type": "string", "required": false},
-            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the workspace default, then connected Claude or the only provider."},
+            "model": {"type": "string", "required": false, "description": "Omitted or auto uses the workspace default, then the only provider that can run the turn. With several, Blasto Core chooses."},
             "provider": {"type": "string", "required": false, "description": "Core provider name. When omitted, Bots names one that serves the model if Core has reported it."},
             "smart_routing": {"type": "boolean", "required": false, "description": "Overrides smart routing for this turn. An explicit model always wins."},
             "speed_mode": {"type": "string", "required": false, "description": "Override the workspace mode for this turn with standard, fast or speed."},

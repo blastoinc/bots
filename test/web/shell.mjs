@@ -1064,6 +1064,25 @@ test("a reader who scrolled up stays there, and every chat keeps its place, text
   }
 })
 
+test("system notices follow a language change, from English to Spanish and back", async t => {
+  const page = await workspace(t), { $, window, document, db } = page
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  const id = window.eval("current.id")
+  db.put("msg/" + id + "/0000000000000001", { id: "n1", thread: id, sender_type: "system", sender: "System", text: en.databaseUnavailable, created_at: new Date().toISOString() })
+  db.put("seq", 1)
+  await window.eval("poll(version)")
+  assert.match($("log").textContent, new RegExp(en.databaseUnavailable.slice(0, 20)))
+  for (const [lang, from, to] of [["es", en, es], ["en", es, en]]) {
+    $("language").value = lang
+    await window.eval("changeLanguage($('language'))")
+    assert.equal(document.documentElement.lang, lang)
+    await until(() => $("log").textContent.includes(to.databaseUnavailable), "notice in " + lang)
+    assert.equal($("log").textContent.includes(from.databaseUnavailable), false)
+    assert.equal($("log").querySelectorAll(".note").length, 1)
+  }
+})
+
 test("a chat starts loading when the pointer rests on it or a finger touches it", async t => {
   const page = await workspace(t)
   const { $, window, calls, db } = page
@@ -1096,6 +1115,10 @@ test("a chat starts loading when the pointer rests on it or a finger touches it"
   window.eval("opened.delete('engineer')")
   pointer(page, button("engineer"), "touch")
   await until(() => window.eval("opened.has('engineer')"), "touched")
+  // Setup is not a conversation.
+  pointer(page, button("setup"), "touch")
+  await wait(20)
+  assert.equal(calls.some(c => c.path.includes("/setup/")), false)
 })
 
 test("a chat shows outlines while it loads, and other views wait before they show progress", async t => {

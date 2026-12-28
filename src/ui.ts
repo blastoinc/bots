@@ -700,7 +700,7 @@ const firstPage='?limit='+pageSize
 const preparing=new Map()
 let resting
 function prepare(id){
-  if(opened.has(id)||preparing.has(id))return
+  if(id==='setup'||opened.has(id)||preparing.has(id))return
   const reading=api('threads/'+id+'/messages'+firstPage)
   preparing.set(id,reading)
   reading.then(data=>{if(preparing.get(id)===reading&&!opened.has(id))keep(id,merged(null,data))}).catch(()=>{})
@@ -1011,6 +1011,7 @@ function showThread(id){
       if(data.reset){
         // Replies are always shown in full.
         saved=null
+        seen=''
         readAgain=true
         return
       }
@@ -1097,6 +1098,8 @@ async function poll(v){
     sendButtons($('send'),null,!!thinking)
     drawQueue($('queued'),queued,thread(),'',()=>{if(current?.id===id)poll(version)})
     keep(id,chat)
+    // The same messages can come back with other words, such as notices after a language change.
+    if(data.reset)last=''
     drawChat(chat)
   }catch(error){
     if(v!==version)return

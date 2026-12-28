@@ -986,6 +986,50 @@ test("a chat that started over is replaced, and short pages load older ones unti
   assert.equal($("log").querySelectorAll(".bubble").length, 1)
 })
 
+test("a change to an older message is kept while the page that holds it is still on its way", async t => {
+  const page = await workspace(t), { $, window, calls, errors, db } = page
+  const log = layout(page), count = id => log.querySelector('[data-reply="' + id + '"]')?.textContent
+  for (let i = 1; i <= 120; i++) db.put("msg/engineer/" + String(i).padStart(16, "0"), { id: "m" + i, thread: "engineer", sender_type: "user",
+    sender: "You", text: "Line " + i, hop: 0, created_at: new Date(1.7e12 + i).toISOString() })
+  db.put("seq", 120)
+  // The server answers the older page at once, but the answer takes a while to arrive.
+  const request = window.fetch
+  let arrive
+  const slow = new Promise(resolve => { arrive = resolve })
+  window.fetch = async (path, init) => {
+    const res = await request(path, init)
+    if (path.endsWith("before=m71")) await slow
+    return res
+  }
+  const reply = parent_id => window.eval("api('threads/engineer/messages','POST',{text:'Reply',parent_id:'" + parent_id + "'})")
+  window.select("engineer")
+  await until(() => log.querySelectorAll(".bubble").length === 50, "newest page")
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  await until(() => calls.some(c => c.path.endsWith("before=m71")), "older page asked for")
+  await wait(20)
+  // One change is in the page on its way, the other in the page before that one. Both reach the page first.
+  await reply("m40")
+  await reply("m10")
+  await window.eval("poll(version)")
+  assert.equal(log.querySelectorAll(".bubble").length, 50, "Neither message is loaded yet")
+  arrive()
+  await until(() => log.querySelectorAll(".bubble").length === 100, "older page")
+  assert.match(count("m40"), /^1/, "The new count, not the one the page was sent with")
+  assert.equal(log.querySelectorAll("[data-reply]").length, 1)
+  // It was used once. From here on newer changes win.
+  assert.deepEqual(window.eval("[...opened.get('engineer').skipped.keys()].join()"), "m10")
+  await reply("m40")
+  await window.eval("poll(version)")
+  assert.match(count("m40"), /^2/)
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  await until(() => log.querySelectorAll(".bubble").length === 120, "first page")
+  assert.match(count("m10"), /^1/)
+  assert.equal(window.eval("opened.get('engineer').skipped.size"), 0)
+  assert.deepEqual(errors, [])
+})
+
 test("a sent message shows at once and stays until the chat is read again", async t => {
   const send = held()
   const messages = []

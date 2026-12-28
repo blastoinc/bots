@@ -305,9 +305,10 @@ test(dispatch("sso-callback", "{\"flags\":{\"silent\":true,\"has_code\":false},\
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":false,\"has_code\":false},\"texts\":{\"error\":\"login_required\"},\"numbers\":{},\"lists\":{}}") === "failed");
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":true,\"has_code\":false},\"texts\":{\"error\":\"access_denied\"},\"numbers\":{},\"lists\":{}}") === "denied");
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":false,\"has_code\":true},\"texts\":{\"error\":\"\"},\"numbers\":{},\"lists\":{}}") === "continue");
-test(dispatch("sso-session", "{\"flags\":{\"revoked\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":59999},\"lists\":{}}") === "fresh");
-test(dispatch("sso-session", "{\"flags\":{\"revoked\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":64999},\"lists\":{}}") === "early");
-test(dispatch("sso-session", "{\"flags\":{\"revoked\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":65000},\"lists\":{}}") === "check");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false,\"unsure\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":59999},\"lists\":{}}") === "fresh");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false,\"unsure\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":64999},\"lists\":{}}") === "early");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false,\"unsure\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":65000},\"lists\":{}}") === "check");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false,\"unsure\":true},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":50001},\"lists\":{}}") === "check");
 test(dispatch("sso-confirm", "{\"flags\":{\"revoked\":false,\"allowed\":true,\"same_person\":true},\"texts\":{},\"numbers\":{\"asked_at\":2,\"checked_at\":1},\"lists\":{}}") === "save");
 test(dispatch("sso-confirm", "{\"flags\":{\"revoked\":false,\"allowed\":true,\"same_person\":true},\"texts\":{},\"numbers\":{\"asked_at\":1,\"checked_at\":1},\"lists\":{}}") === "keep");
 test(dispatch("sso-confirm", "{\"flags\":{\"revoked\":false,\"allowed\":false,\"same_person\":false},\"texts\":{},\"numbers\":{\"asked_at\":1,\"checked_at\":2},\"lists\":{}}") === "keep");

@@ -373,6 +373,24 @@ test("a late refusal ends only the sessions that no later question confirmed", a
   assert.equal(await c.state(), 200)
 })
 
+test("a refusal ends the other sessions even when the session that asked is gone", async t => {
+  const c = client(), advance = clock(t), answer = c.core.fetch
+  await c.login()
+  await c.login()
+  const [first, second] = c.sessions()
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  c.core.user = noAccess
+  c.core.fetch = async request => { const response = await answer(request); await held; return response }
+  advance(10001)
+  assert.equal(await c.state(), 200)
+  // The browser uses the second sign-in, so that is the session that asked.
+  c.db.delete(second)
+  release()
+  await c.settled()
+  assert.deepEqual([first, second].filter(key => c.map.has(key)), [])
+})
+
 test("a background answer that cannot be evaluated makes the next request wait for Core", async t => {
   const c = client(), advance = clock(t), answer = c.core.fetch, { Instance } = WebAssembly
   await c.login()

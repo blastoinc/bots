@@ -26,6 +26,8 @@ interface Session extends CoreUser {
   core_sid: string
   until: number
   checked_at: number
+  /** The last answer of Core could not be evaluated. */
+  unsure?: true
 }
 type Data = Record<string, unknown>
 type Jwk = JsonWebKey & { kid?: string }
@@ -127,13 +129,14 @@ async function verifyToken(env: SsoConfig, http: typeof fetch, value: unknown, t
   }
 }
 
-/** Who a Core session ID or access token belongs to, or null once it has ended. */
+/** Who a Core session ID or access token belongs to, or nobody once it has ended. The answer counts from the question, however long Core takes. */
 async function introspect(env: SsoConfig, http: typeof fetch, token: string) {
+  const checked_at = Date.now()
   const { ok, data } = await call(env, http, "/introspect", { token, app: "bots" })
   if (!ok || typeof data.active !== "boolean") throw new SsoError("ssoUnavailable", 503)
   const sub = text(data.sub)
   // The subject becomes a tenant ID.
-  if (!data.active || !sub || !/^[\w.@-]{1,120}$/.test(sub)) return null
+  if (!data.active || !sub || !/^[\w.@-]{1,120}$/.test(sub)) return { user: null, checked_at }
   const user: CoreUser = {
     sub, username: text(data.username), email: text(data.email),
     core_role: text(data.core_role), role: text(data.app_role),
@@ -141,7 +144,7 @@ async function introspect(env: SsoConfig, http: typeof fetch, token: string) {
       Array.isArray(data.product_scopes) ? data.product_scopes.filter(p => typeof p === "string") : [],
     permissions: Array.isArray(data.permissions) ? data.permissions.filter(p => typeof p === "string") : [],
   }
-  return { user, sid: text(data.sid), exp: typeof data.exp === "number" ? data.exp * 1000 : 0 }
+  return { user, checked_at, sid: text(data.sid), exp: typeof data.exp === "number" ? data.exp * 1000 : 0 }
 }
 interface UserAccess { allowed: boolean, write: boolean, admin: boolean }
 export const userAccess = ({ core_role, role, permissions }: CoreUser): UserAccess => rule("sso-access", {
@@ -154,13 +157,13 @@ export const publicUser = ({ sub, username, email, role, permissions }: CoreUser
 const revoked = (db: SyncKvStorage, sid: string) => db.get(revokedPrefix + sid) !== undefined
 
 /** Saves a local session, unless Core ended its session while Bots was waiting. */
-async function save(db: SyncKvStorage, token: string, core_sid: string, user: CoreUser, until: number) {
+async function save(db: SyncKvStorage, token: string, core_sid: string, { user, checked_at }: { user: CoreUser, checked_at: number }, until: number) {
   const key = sessionPrefix + await digest(token)
   if (revoked(db, core_sid)) return null
   const now = Date.now()
   for (const prefix of [sessionPrefix, revokedPrefix])
     for (const [old, value] of Array.from(db.list<{ until: number }>({ prefix }))) if (value.until <= now) db.delete(old)
-  const session: Session = { core_sid, ...user, until, checked_at: now }
+  const session: Session = { core_sid, ...user, until, checked_at }
   db.put(key, session)
   return session
 }
@@ -181,10 +184,10 @@ async function signIn(tokens: Data, db: SyncKvStorage, env: SsoConfig, http: typ
   const sid = text(claims.sid)
   if (!sid || (nonce !== undefined && claims.nonce !== nonce)) throw new SsoError("ssoFailed", 400)
   const found = await introspect(env, http, sid)
-  if (!found || !allowed(found.user)) throw new SsoError("ssoDenied", 403)
+  if (!found.user || !allowed(found.user)) throw new SsoError("ssoDenied", 403)
   if (found.user.sub !== claims.sub) throw new SsoError("ssoFailed", 400)
   const token = random()
-  if (!await save(db, token, sid, found.user, Date.now() + lifetime * 1000)) throw new SsoError("ssoFailed", 401)
+  if (!await save(db, token, sid, found, Date.now() + lifetime * 1000)) throw new SsoError("ssoFailed", 401)
   return token
 }
 
@@ -289,30 +292,51 @@ function confirmSession(db: SyncKvStorage, env: SsoConfig, http: typeof fetch, s
   return answer
 }
 
-/** Accepts a local session token or a Core access token. Confirms it with Core at most every 15 seconds. */
-export async function validateSession(db: SyncKvStorage, token: string, env: SsoConfig, http = fetch): Promise<Session | null> {
+/** Accepts a local session token or a Core access token. Confirms it with Core at most every 15 seconds, for active sessions in the background before that. */
+export async function validateSession(db: SyncKvStorage, token: string, env: SsoConfig, http = fetch, defer?: (task: Promise<unknown>) => void): Promise<Session | null> {
   const key = sessionPrefix + await digest(token)
   const session = db.get<Session>(key)
   if (!session) {
     if (!fromCore(token, env)) return null
     const found = await introspect(env, http, token)
-    if (!found?.sid || found.exp <= Date.now() || !allowed(found.user)) return null
-    return save(db, token, found.sid, found.user, found.exp)
+    if (!found.user || !found.sid || found.exp <= Date.now() || !allowed(found.user)) return null
+    return save(db, token, found.sid, found, found.exp)
   }
   const end = () => { db.delete(key); return null }
   const state = decide("sso-session", {
-    until: session.until, checked_at: session.checked_at, revoked: revoked(db, session.core_sid), now: Date.now(),
+    until: session.until, checked_at: session.checked_at, revoked: revoked(db, session.core_sid), unsure: !!session.unsure, now: Date.now(),
   })
   if (state === "end") return end()
   if (state === "fresh") return session
   // An outage throws and keeps the session, so nobody gets in and nobody is signed out.
-  const found = await confirmSession(db, env, http, session.core_sid)
-  // Another request may have signed out in the meantime.
-  if (!db.get(key)) return null
-  if (!found || found.user.sub !== session.sub || !allowed(found.user) || revoked(db, session.core_sid)) return end()
-  const next: Session = { ...session, ...found.user, checked_at: Date.now() }
-  db.put(key, next)
-  return next
+  const confirm = async () => {
+    const { user, checked_at: asked_at } = await confirmSession(db, env, http, session.core_sid)
+    const access = !!user && allowed(user)
+    const outcome = ({ core_sid, sub, checked_at }: Session) => decide("sso-confirm", {
+      revoked: revoked(db, core_sid), allowed: access, same_person: user?.sub === sub, asked_at, checked_at,
+    })
+    // Another request may have signed out or saved a later answer in the meantime. A refusal still counts for the other sessions.
+    const current = db.get<Session>(key), result = outcome(current ?? session)
+    if (result === "refuse")
+      for (const [other, value] of Array.from(db.list<Session>({ prefix: sessionPrefix })))
+        if (value.core_sid === session.core_sid && outcome(value) === "refuse") db.delete(other)
+    if (!current) return null
+    if (result === "keep") return current
+    if (result !== "save") return end()
+    const next: Session = { ...current, ...user, checked_at: asked_at, unsure: undefined }
+    db.put(key, next)
+    return next
+  }
+  if (state !== "early") return confirm()
+  const early = confirm().catch(error => {
+    // While Core is away the last confirmation stays as old as it is, so later requests wait for Core.
+    if (error instanceof SsoError) return
+    // After any other failure nobody knows what the answer means.
+    const current = db.get<Session>(key)
+    if (current) db.put(key, { ...current, unsure: true })
+  })
+  defer?.(early)
+  return session
 }
 
 export async function handleBackchannelLogout(request: Request, db: SyncKvStorage, env: SsoConfig, http = fetch) {

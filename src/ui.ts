@@ -1119,15 +1119,17 @@ async function poll(v){
   }
 }
 // Adds what changed to the messages the page has. A changed message that is not loaded is older than all of them.
+// It is kept aside, because an older page that is already on its way can still hold the version before the change.
 function merged(saved,data){
   if(!saved?.cursor||!data.cursor||data.reset)return {messages:data.messages,cursor:data.cursor,more:data.has_more}
-  const messages=[...saved.messages],newest=messages.at(-1)
+  const messages=[...saved.messages],newest=messages.at(-1),skipped=new Map(saved.skipped)
   for(const m of data.messages){
     const i=messages.findIndex(x=>x.id===m.id)
     if(i>=0)messages[i]=m
     else if(!newest||m.created_at>=newest.created_at)messages.push(m)
+    else skipped.set(m.id,m)
   }
-  return {...saved,messages,cursor:data.cursor}
+  return {...saved,messages,skipped,cursor:data.cursor}
 }
 const chatKey=messages=>messages[0]?.id+':'+messages.at(-1)?.id+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
 // Reads the page before the first message when the reader comes near it. What is on the screen stays where it is.
@@ -1142,7 +1144,9 @@ async function loadOlder(){
     setTimeout(loadOlder)
     const saved=opened.get(id)
     if(saved?.messages[0]?.id!==first)return
-    saved.messages=[...page.messages,...saved.messages]
+    const older=page.messages.map(m=>saved.skipped?.get(m.id)||m)
+    for(const m of older)saved.skipped?.delete(m.id)
+    saved.messages=[...older,...saved.messages]
     saved.more=page.has_more
     if(current?.id===id&&last)drawChat(saved)
   }catch(error){

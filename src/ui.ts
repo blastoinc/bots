@@ -165,6 +165,8 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 @supports not (field-sizing:content){#composer textarea{height:70px}}
 #composer textarea::placeholder,#setupChat input::placeholder{color:var(--muted);opacity:1}
 .tools{display:flex;align-items:center;gap:4px;padding:4px 8px 8px}
+.tools select{width:auto;max-width:34vw;min-height:36px;padding:4px 8px;font-size:13px;border-radius:999px;color:var(--muted)}
+#send{margin-left:auto}
 #attach{padding:0;border:0;background:none;color:var(--muted)}
 #attach:hover{background:var(--blasto-surface-hover);border-radius:10px}
 #send{flex:none;width:44px;min-width:44px;height:44px;min-height:44px;margin-left:auto;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--blasto-on-accent)}
@@ -324,6 +326,7 @@ ${navSheet(t)}
 <textarea rows="1" id="draft" aria-label="${t("message")}" placeholder="${t("message")}"></textarea>
 <div class="tools"><input type="file" id="fileInput" multiple hidden accept="${accept}">
 <button type="button" class="icon-btn" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">${glyph("plus")}</button>
+<select id="modelPick" aria-label="${t("model")}"></select><select id="speedPick" aria-label="${t("speedMode")}"></select>
 <button id="send" class="primary" aria-label="${t("send")}" title="${t("send")}">${glyph("up")}</button></div>
 </form>
 </section>
@@ -506,6 +509,7 @@ async function load(id=current?.id){
     const next=await api('state')
     await loadWords(next.settings.locale)
     state=next
+    renderPicker()
   }catch(error){
     applyLanguage(document.documentElement.lang)
     $('nav').innerHTML='<p>'+esc(error.message)+'</p>'
@@ -945,7 +949,26 @@ function attached(m){
       (a.entry_count===undefined?'':'<span class="badge">'+esc(t('archiveFiles',{count:a.entry_count}))+'</span>')+'</a>'
   }).join('')+'</div>'
 }
-const turn=()=>({timezone:deviceZone()})
+const pickKey=()=>'blasto.bots.pick.'+state.user_id+'/'+state.workspace_id
+const picked=()=>{try{return JSON.parse(localStorage.getItem(pickKey())||'{}')}catch{return{}}}
+// Automatic sends no model or speed, so bot, workspace and Blasto Core defaults apply.
+const turn=()=>{
+  const {model,speed}=picked()
+  return {timezone:deviceZone(),...(model&&model!=='auto'&&{model}),...(speed&&{speed_mode:speed})}
+}
+function renderPicker(){
+  const speedLabels={standard:t('modeStandard'),fast:t('modeFast'),speed:t('modeSpeed')}
+  const saved=picked(),models=(state.models||[]).filter(m=>m.model==='auto'||m.allowed!==false)
+  const model=models.some(m=>m.model===saved.model)?saved.model:'auto'
+  $('modelPick').innerHTML=models.map(m=>'<option value="'+esc(m.model)+'"'+(m.model===model?' selected':'')+'>'+
+    esc(m.model==='auto'?t('auto'):m.name||m.model)+'</option>').join('')
+  const speeds=['',...(state.speed_modes||['standard','fast','speed'])]
+  $('speedPick').innerHTML=speeds.map(x=>'<option value="'+x+'"'+(x===(saved.speed||'')?' selected':'')+'>'+
+    (x?speedLabels[x]:t('inheritSpeed'))+'</option>').join('')
+}
+for(const id of ['modelPick','speedPick'])$(id).onchange=()=>{
+  try{localStorage.setItem(pickKey(),JSON.stringify({model:$('modelPick').value,speed:$('speedPick').value}))}catch{}
+}
 // Shows only what the page knows: words that arrive, files on the message, a handoff or a long wait.
 function working(el,thinking,messages,writing){
   if(!thinking){el.hidden=true;return}

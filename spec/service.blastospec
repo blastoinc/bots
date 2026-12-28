@@ -269,7 +269,7 @@
     },
     {
       "id": "visible-resolved-model",
-      "rule": "The resolved model, family and speed are always available, including when selection is auto. Web chat has no model picker and sends no model or provider, so bot, workspace and Blasto Core defaults apply. The API still accepts both from other clients. Reply and context Details are a hidden feature and stay closed by default when shown. The original error text stays in a closed Details toggle under a failure note. Chat status and failure notes use plain localized words.",
+      "rule": "The resolved model, family and speed are always available, including when selection is auto. Web chat has a model picker and a speed picker beside the send button. Both default to Automatic, which sends no model, provider or speed_mode, so bot, workspace and Blasto Core defaults apply. A choice is remembered per user and workspace in the browser and sent as model and speed_mode with that user's turns. The API still accepts both from other clients. Reply and context Details are a hidden feature and stay closed by default when shown. The original error text stays in a closed Details toggle under a failure note. Chat status and failure notes use plain localized words.",
       "severity": "must"
     },
     {

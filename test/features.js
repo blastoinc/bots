@@ -506,9 +506,16 @@ test("browser script parses and only looks up elements that exist", () => {
     assert.ok(html.includes('id="' + id + '"'), id)
 })
 
-test("web chat has no model picker and leaves the model to the server", () => {
-  assert.doesNotMatch(html, /id="model(Bar)?"|\$\('model(Bar)?'\)/)
+test("web chat picks model and speed, defaulting to automatic", () => {
+  assert.match(html, /id="modelPick"/)
+  assert.match(html, /id="speedPick"/)
   const script = html.split("<script>").at(-1).split("</script>")[0]
-  const line = script.split("\n").find(x => x.startsWith("const turn="))
-  assert.deepEqual(new Function("deviceZone", line + "\nreturn turn()")(() => "UTC"), { timezone: "UTC" })
+  const start = script.indexOf("const pickKey=")
+  const code = script.slice(start, script.indexOf("function renderPicker"))
+  const run = saved => new Function("deviceZone", "state", "localStorage", code + "\nreturn turn()")(
+    () => "UTC", { user_id: "u", workspace_id: "w" }, { getItem: () => saved })
+  assert.deepEqual(run(null), { timezone: "UTC" })
+  assert.deepEqual(run('{"model":"auto","speed":""}'), { timezone: "UTC" })
+  assert.deepEqual(run('{"model":"claude-haiku-5-5","speed":"fast"}'),
+    { timezone: "UTC", model: "claude-haiku-5-5", speed_mode: "fast" })
 })

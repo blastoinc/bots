@@ -42,7 +42,8 @@ export function turnRoute(raw: string): string {
     ]);
 }
 
-// Connected Claude first, else the only provider that can run the job. Empty text leaves the choice to Core.
+// The only provider that can run the job. With several, empty text leaves the choice to Core, which
+// moves on to the next one when a provider fails, for example because it is not signed in on the worker.
 export function autoProvider(input: Facts): string {
     const count = listSize(input, "providers");
     let only = "";
@@ -51,7 +52,6 @@ export function autoProvider(input: Facts): string {
     while (i < count) {
         if (itemAt(input, "usable", i) === "yes") {
             only = itemAt(input, "providers", i);
-            if (["claude", "anthropic"].includes(itemAt(input, "types", i))) return only;
             live = live + 1;
         }
         i = i + 1;
@@ -60,7 +60,7 @@ export function autoProvider(input: Facts): string {
     return live === 0 && count === 1 ? itemAt(input, "providers", 0) : "";
 }
 
-// Replaces "auto" with what Core's catalog says will run. The job pins the result, so previews,
+// Names the provider and model when Core's catalog leaves one choice. The job keeps the result, so previews,
 // usage and retries agree. Smart routing still picks the model inside the provider.
 export function turnResolve(raw: string): string {
     const input: Facts = JSON.parse(raw);

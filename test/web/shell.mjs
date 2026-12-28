@@ -1,9 +1,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { register } from "node:module"
-import { JSDOM, VirtualConsole } from "jsdom"
+import { JSDOM, ResourceLoader, VirtualConsole } from "jsdom"
 register("../../scripts/loader.mjs", import.meta.url)
-const { html, loginPage, ssoPage, billingLocked } = await import("../../src/ui.ts")
+const { loginPage, pageFiles, ssoPage, billingLocked } = await import("../../src/ui.ts")
+const { html } = await import("./page.mjs")
 const { kit } = await import("./kit.mjs")
 const { App } = await import("../../src/app.ts")
 const { catalogs } = await import("../../src/i18n/messages.ts")
@@ -34,6 +35,15 @@ function memory() {
 
 const appIds = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
 
+/** Files that the page asks for later, such as the words of another language. */
+class Files extends ResourceLoader {
+  async fetch(url) {
+    const { pathname, search } = new URL(url), [text, , hash] = pageFiles()[pathname]
+    assert.equal(search, "?v=" + hash)
+    return Buffer.from(text)
+  }
+}
+
 /** Opens a page against the real app, with a phone or desktop viewport. */
 async function open(t, { page = html("en"), url = "https://bots.test/", phone = false, reply = () => undefined } = {}) {
   const db = memory()
@@ -44,7 +54,7 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
   virtualConsole.on("jsdomError", error => { if (error.type !== "not implemented" && !/Not implemented|stylesheet/.test(error.message)) errors.push(error) })
   const dom = new JSDOM(page.replace(/<script src="\/blasto-ui\.js[^>]*><\/script>/, () => "<script>" + kit + "</script>")
     .replace(/<link rel="stylesheet"[^>]*>/, ""), {
-    url, runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
+    url, runScripts: "dangerously", resources: new Files(), pretendToBeVisual: true, virtualConsole,
     beforeParse(window) {
       const media = new Map()
       window.visits = []
@@ -1570,4 +1580,29 @@ test("words also arrive in the reply panel", async t => {
   await until(() => $("panel").querySelector(".thinking").hidden, "finished")
   assert.deepEqual(texts(), ["m1", "m2", "Almost done"])
   assert.deepEqual(errors, [])
+})
+
+test("another language is loaded when someone picks it, and a failure changes nothing", async t => {
+  let fails = false
+  const load = Files.prototype.fetch, loaded = []
+  t.mock.method(Files.prototype, "fetch", function (url) {
+    loaded.push(new URL(url).pathname)
+    return fails ? Promise.reject(Error("offline")) : load.call(this, url)
+  })
+  const page = await workspace(t), { $, window, document, calls } = page
+  const pick = lang => {
+    $("language").value = lang
+    return window.eval("switchLanguage($('language'))")
+  }
+  const chats = $("nav").innerHTML
+  fails = true
+  await assert.rejects(pick("es"), error => error.message === en.loadFailed)
+  assert.deepEqual([document.documentElement.lang, $("language").value, $("nav").innerHTML], ["en", "en", chats])
+  assert.equal(calls.some(c => c.method === "PUT"), false, "Nothing is saved")
+  fails = false
+  await pick("es")
+  assert.deepEqual([document.documentElement.lang, $("newChatTop").title], ["es", es.newChat])
+  await pick("en")
+  assert.deepEqual([document.documentElement.lang, $("newChatTop").title], ["en", en.newChat])
+  assert.deepEqual(loaded, ["/bots.es.js", "/bots.es.js"], "Each language is loaded once")
 })

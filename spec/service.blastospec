@@ -229,7 +229,7 @@
     },
     {
       "id": "web-asset-caching",
-      "rule": "blasto/delivery.blasto decides how long browsers keep /blasto-ui.css, /blasto-ui.js and the brand fonts at /fonts/{name}.woff2, which come from blastoinc/branding/fonts and load before sign-in. Pages address them by content hash in v. Only the current hash is public, max-age=31536000, immutable. Any other address is public for 5 minutes with an ETag and answers 304 to a matching If-None-Match. Pages, API answers and anything with account data are never publicly cacheable.",
+      "rule": "blasto/delivery.blasto decides how long browsers keep /blasto-ui.css, /blasto-ui.js and the brand fonts at /fonts/{name}.woff2, which come from blastoinc/branding/fonts and load before sign-in, and the files of the chat page: /bots.css, /bots.js and its words in /bots.en.js or /bots.es.js. These files are the same for everyone and hold no configuration, address, account data or secret. What differs per installation stays in the page, which is never stored. A page loads one language, and the other one only when someone picks it. Pages address them by content hash in v. Only the current hash is public, max-age=31536000, immutable. Any other address is public for 5 minutes with an ETag and answers 304 to a matching If-None-Match. Pages, API answers and anything with account data are never publicly cacheable.",
       "severity": "must"
     },
     {

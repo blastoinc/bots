@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { markdownScript, markdownStyle } = await import("../src/markdown.ts")
-const { html } = await import("../src/ui.ts")
+const { html } = await import("./web/page.mjs")
 
 const render = new Function(markdownScript + "\nreturn renderMarkdown")()
 /** The rendered HTML without the wrapper every reply shares. */

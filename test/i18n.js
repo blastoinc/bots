@@ -8,7 +8,8 @@ const { catalogs, translator, localize } = await import("../src/i18n/messages.ts
 const { normalizeLanguage, languageFromAcceptLanguage } = await import("../src/i18n/languages.ts")
 const { localeFor, atTimeWord } = await import("../src/i18n/locale-format.ts")
 const { formatDate, formatTime, formatDateTime, formatRelativeTime } = await import("../src/i18n/datetime.ts")
-const { html, loginPage } = await import("../src/ui.ts")
+const { loginPage } = await import("../src/ui.ts")
+const { html } = await import("./web/page.mjs")
 const { App } = await import("../src/app.ts")
 const { gate } = await import("../src/auth.ts")
 

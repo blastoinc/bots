@@ -7,7 +7,7 @@ import type { CoreUser } from "./core-sso.ts"
 import { gate } from "./auth.ts"
 import { Installation, type LicenseConfig } from "./licensing.ts"
 import { css, cssHash, fonts, js, jsHash } from "./blasto-ui.ts"
-import { billingLocked } from "./ui.ts"
+import { billingLocked, pageFiles } from "./ui.ts"
 import { requestLanguage } from "./i18n/languages.ts"
 import { localize, translator } from "./i18n/messages.ts"
 
@@ -29,8 +29,8 @@ export function runtime(app: App, db: SyncKvStorage, env: Config & LicenseConfig
     // Only the method and a bounded path prefix cross the WASI boundary.
     const route = invoke("request", (req.method + " " + url.pathname).slice(0, 64))
     if (route === "probe") return Response.json({ ok: true })
-    // Public brand files, also needed by the sign-in and renewal pages.
-    const asset = req.method === "GET" && assets[url.pathname]
+    // Public files, the same for everyone. The sign-in and renewal pages need the brand files too.
+    const asset = req.method === "GET" && (assets[url.pathname] ?? pageFiles()[url.pathname])
     if (asset) {
       const [body, type, hash] = asset
       const etag = '"' + hash + '"'

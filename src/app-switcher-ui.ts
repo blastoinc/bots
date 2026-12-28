@@ -63,12 +63,13 @@ ${title}
 <script type="application/json" id="blastoSwitcherApps">${JSON.stringify(switcherMenu(hostname, urls)).replaceAll("<", "\\u003c")}</script>`
 }
 
-/** Fills the 9-dot menu and the drawer list through Blasto UI and adds the Ctrl/Cmd+K quick jump. Needs kitScript first. */
-export function switcherScript(lang: Language = "en") {
-  const copy = catalogs[lang]
+/** Fills the 9-dot menu and the drawer list through Blasto UI and adds the Ctrl/Cmd+K quick jump. Needs kitScript first.
+ *  Without a language it uses the words that the page has loaded. */
+export function switcherScript(lang?: Language) {
+  const copy = lang && catalogs[lang]
   return String.raw`
 const appSwitch=(()=>{
-  const catalog=${JSON.stringify({
+  const catalog=${!copy ? "strings" : JSON.stringify({
     switcher_aria_label: copy.switcher_aria_label,
     switcher_menu_label: copy.switcher_menu_label,
     switcher_sheet_title: copy.switcher_sheet_title,

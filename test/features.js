@@ -7,7 +7,7 @@ const { autoIcon, bubbleColors, contrast, dominantColor, promptIcon, uploadIcon 
 const { describe, modelChoices, modelName, voiceCatalog } = await import("../src/models.ts")
 const { payload } = await import("../src/team.ts")
 const { starters } = await import("../src/seed.ts")
-const { html: renderHtml } = await import("../src/ui.ts")
+const { html: renderHtml } = await import("./web/page.mjs")
 const html = renderHtml("en")
 
 const env = { FOREMAN_URL: "https://control.test", FOREMAN_API_TOKEN: "secret" }

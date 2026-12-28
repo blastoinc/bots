@@ -7,6 +7,7 @@ import { markdownScript, markdownStyle } from "./markdown.ts"
 import { ATTACHMENT_POLICY } from "./attachments.ts"
 import { actionScript, authSheet, baseStyle, glyph, kitScript, navScript, navSheet, pageBody, pageHead, themeScript } from "./shell_ui.ts"
 import { catalogs, translator, type Key } from "./i18n/messages.ts"
+import { hash } from "./icons.ts"
 import type { Language } from "./i18n/languages.ts"
 import { INTL_LOCALES } from "./i18n/locale-format.ts"
 import { dateTimeOptions } from "./i18n/datetime.ts"
@@ -18,16 +19,16 @@ function switcher(lang: Language = "en") {
 <option lang="es" value="es" ${lang === "es" ? "selected" : ""}>Español</option></select>`
 }
 
+const languages = Object.keys(catalogs) as Language[]
+// Technical notes and the plain words shown instead.
+const plainNotes = { offline: "noteOffline", badToken: "noteAccess", timedOut: "noteSlow", noReport: "noteNoReply", maxHops: "noteHandoffs", noTask: "noteFailed", http: "noteFailed" }
+
 // Browsers match only the last suffix, so .gz already covers .tar.gz.
 const accept = Object.values(ATTACHMENT_POLICY.categories).flatMap(c => c.types.flatMap(x => x.extensions))
   .filter((x, i, all) => x.lastIndexOf(".") === 0 && all.indexOf(x) === i).join(",")
 
-export function html(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
-  const t = translator(lang)
-  return String.raw`<!doctype html>
-<html lang="${lang}" dir="ltr">
-${pageHead}
-<style>
+const embed = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c")
+const pageStyle = String.raw`
 ${baseStyle}
 /* The canvas stays put. Only the conversation, the sidebar list and dialogs scroll. */
 :root{--side:264px;--measure:736px;--gutter:max(20px,calc((100% - var(--measure))/2 + 20px))}
@@ -285,7 +286,15 @@ dialog>form>.actions,#panel>form>.actions{position:sticky;bottom:0;margin:0 -22p
 @media(pointer:coarse){button,.button,select,#nav .side-search input{min-height:44px}}
 ${markdownStyle}
 ${topBarStyle}
-</style></head>
+`
+
+/** The chat page. Its style, script and words are files that browsers keep, so it holds only what differs per installation. */
+export function html(lang: Language = "en", urls: Record<string, string> = {}, hostname = "") {
+  const t = translator(lang)
+  return String.raw`<!doctype html>
+<html lang="${lang}" dir="ltr">
+${pageHead}
+<link rel="stylesheet" href="${fileUrl("/bots.css")}"></head>
 ${pageBody}
 ${topBar(lang, urls, hostname, {
     title: `<h1 class="blasto-topbar-title"><button type="button" id="botSwitch" aria-controls="navSheet"><span class="t" id="topTitle">${t("chats")}</span>${glyph("down")}</button></h1>`,
@@ -325,8 +334,23 @@ ${helpDialog}
 <dialog id="aiKeysDialog" class="wide" aria-label="${t("aiKeys")}"></dialog>
 ${kitScript}
 <script>
-const catalogs=${JSON.stringify(catalogs).replaceAll("<", "\\u003c")}
+const appUrls=${embed(Object.fromEntries(switcherMenu(hostname, urls).map(app => [app.id, app.web_url])))}
+const catalogs={},wordFiles=${embed(Object.fromEntries(languages.map(l => [l, fileUrl(`/bots.${l}.js`)])))}
+</script>
+<script src="${fileUrl(`/bots.${lang}.js`)}"></script>
+<script src="${fileUrl("/bots.js")}"></script></html>`
+}
+
+// The page brings the words of its language. Another one is loaded when someone picks it.
+const pageScript = () => String.raw`
 let strings=catalogs[document.documentElement.lang]
+const loadWords=lang=>catalogs[lang]?undefined:new Promise((resolve,reject)=>{
+  const script=document.createElement('script')
+  script.src=wordFiles[lang]
+  script.onload=resolve
+  script.onerror=()=>{script.remove();reject(Error(t('loadFailed')))}
+  document.head.append(script)
+})
 function t(key,vars={}){
   return strings[key].replace(/{{(\w+)}}/g,(_,name)=>vars[name])
 }
@@ -462,15 +486,18 @@ async function api(path,method='GET',data,signal){
   return result
 }
 function displayRole(bot){
-  if(bot.id==='chief'&&bot.role===catalogs.en.chiefRole)return t('chiefRole')
-  if(bot.id==='engineer'&&bot.role===catalogs.en.engineerRole)return t('engineerRole')
+  if(bot.id==='chief'&&bot.role===${embed(catalogs.en.chiefRole)})return t('chiefRole')
+  if(bot.id==='engineer'&&bot.role===${embed(catalogs.en.engineerRole)})return t('engineerRole')
   return bot.role
 }
 ${themeScript}
 async function load(id=current?.id){
   const shared=api('spaces').catch(()=>({spaces:[]})),before=state
-  try { state=await api('state') }
-  catch(error){
+  try {
+    const next=await api('state')
+    await loadWords(next.settings.locale)
+    state=next
+  }catch(error){
     applyLanguage(document.documentElement.lang)
     $('nav').innerHTML='<p>'+esc(error.message)+'</p>'
     if(!wide.matches)BlastoUI.openNavSheet(sheet,$('menu'))
@@ -947,12 +974,13 @@ function drawQueue(host,items=[],path,parent,refresh){
   }
   host.querySelectorAll('[data-unqueue]').forEach(b=>onAction(b,'delete',()=>change(b.dataset.unqueue,'DELETE'),{pendingLabel:'…',successLabel:'✓',toast:false}))
 }
-const plainNotes={offline:'noteOffline',badToken:'noteAccess',timedOut:'noteSlow',noReport:'noteNoReply',maxHops:'noteHandoffs',noTask:'noteFailed',http:'noteFailed'}
+// Notes may be stored in either language.
+const plainNotes=${embed(languages.flatMap(l => Object.entries(plainNotes).map(([key, plain]) => [catalogs[l][key as Key], plain])))}
 const rawError=/^(Blasto Core (failed|error|cancelled|canceled|expired|timeout|timed_out|needs_human|Invalid job)\b|Blasto runtime failed|[{[<]|\w*Error:)|is not valid JSON|^(fetch failed|Failed to fetch|Load failed|NetworkError|Network connection lost)/
 // Rewords known technical notes. Any other text stays as sent.
 function plainNote(text){
-  for(const [key,plain] of Object.entries(plainNotes))for(const catalog of Object.values(catalogs)){
-    const [start,end]=catalog[key].split(/{{\w+}}/)
+  for(const [note,plain] of plainNotes){
+    const [start,end]=note.split(/{{\w+}}/)
     if(end===undefined?text===start:text.startsWith(start)&&text.endsWith(end))return t(plain)
   }
   if(text.startsWith('Vibe sync failed.'))return t('noteVibe')
@@ -1501,6 +1529,7 @@ async function changeLanguage(select){
   const preferred_language=select.value
   select.disabled=true
   try{
+    await loadWords(preferred_language)
     await api('settings','PUT',{preferred_language})
     document.cookie='bots_language='+preferred_language+'; Path=/; SameSite=Lax; Max-Age=31536000; Secure'
     await load()
@@ -1510,10 +1539,9 @@ async function changeLanguage(select){
     throw error
   }finally{select.disabled=false}
 }
-${switcherScript(lang)}
+${switcherScript()}
 ${helpScript}
 ${aiKeysScript}
-const appUrls=${JSON.stringify(Object.fromEntries(switcherMenu(hostname, urls).map(app => [app.id, app.web_url]))).replaceAll("<", "\\u003c")}
 const guardrails={
   discover(){},
   preview(){return Promise.resolve(true)},
@@ -1567,8 +1595,18 @@ function shareChat(id){
   })
 }
 load().then(helpCenter.shortcut)
-</script></html>`
+`
+
+let files: Record<string, [string, string, string]> | undefined
+/** The files of the chat page by path, each with its type and content hash. They are the same for everyone. */
+export function pageFiles() {
+  return files ??= Object.fromEntries([
+    ["/bots.css", pageStyle, "text/css; charset=utf-8"],
+    ["/bots.js", pageScript(), "text/javascript; charset=utf-8"],
+    ...languages.map(l => [`/bots.${l}.js`, `catalogs.${l}=${embed(catalogs[l])}`, "text/javascript; charset=utf-8"]),
+  ].map(([path, text, type]) => [path, [text, type, hash(text).toString(36) + "-" + text.length.toString(36)]]))
 }
+const fileUrl = (path: string) => path + "?v=" + pageFiles()[path][2]
 
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
 const escapeHtml = (value: string) => escapeAttr(value).replaceAll(">", "&gt;")

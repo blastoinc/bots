@@ -1267,6 +1267,39 @@ test("loading the workspace again keeps saved chats of the same person only", as
   assert.equal(page.$("draft").value, "")
 })
 
+test("a message on its way stays at the end while older messages arrive", async t => {
+  const page = await workspace(t), { $, window, calls, errors, db } = page
+  const log = layout(page)
+  for (let i = 1; i <= 120; i++) db.put("msg/engineer/" + String(i).padStart(16, "0"), { id: "m" + i, thread: "engineer", sender_type: "user",
+    sender: "You", text: "Line " + i, hop: 0, created_at: new Date(1.7e12 + i).toISOString() })
+  db.put("seq", 120)
+  const request = window.fetch
+  let arrive, accept
+  const older = new Promise(resolve => { arrive = resolve }), sent = new Promise(resolve => { accept = resolve })
+  window.fetch = async (path, init) => {
+    if (path.endsWith("before=m71")) await older
+    if (init?.method === "POST" && path.endsWith("threads/engineer/messages")) await sent
+    return request(path, init)
+  }
+  const bubbles = () => [...log.querySelectorAll(".bubble")]
+  window.select("engineer")
+  await until(() => bubbles().length === 50, "newest page")
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  $("draft").value = "On its way"
+  $("send").click()
+  const message = bubbles().at(-1)
+  assert.equal(message.getAttribute("aria-busy"), "true")
+  arrive()
+  await until(() => bubbles().length > 51, "older page")
+  assert.equal(bubbles().at(-1), message, "It stays, after all others")
+  assert.equal(message.getAttribute("aria-busy"), "true")
+  accept()
+  await until(() => !message.isConnected, "read again")
+  assert.equal(bubbles().filter(node => /On its way/.test(node.textContent)).length, 1)
+  assert.deepEqual(errors, [])
+})
+
 test("a sent message shows at once and stays until the chat is read again", async t => {
   const send = held()
   const messages = []

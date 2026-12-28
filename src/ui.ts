@@ -1148,7 +1148,8 @@ async function loadOlder(){
     for(const m of older)saved.skipped?.delete(m.id)
     saved.messages=[...older,...saved.messages]
     saved.more=page.has_more
-    if(current?.id===id&&last)drawChat(saved)
+    // A message on its way is not in the saved chat yet, so it stays until the send is done.
+    if(current?.id===id&&last)drawChat(saved,log.querySelector(':scope>[aria-busy=true]'))
   }catch(error){
     if(current?.id===id)connection(error)
   }finally{
@@ -1171,13 +1172,13 @@ function readingPlace(log){
     if(node.parentNode===log&&box.bottom>top)return {id,offset:box.top-top}
   }
 }
-function drawChat({messages}){
+function drawChat({messages},sending){
   const key=chatKey(messages),log=$('log')
   if(last===key)return
   last=key
   const id=current.id,place=places.get(id)||readingPlace(log)
   places.delete(id)
-  if(messages.length)drawMessages(log,messages,bubble)
+  if(messages.length)drawMessages(log,messages,bubble,sending)
   else log.innerHTML='<div class="empty"><h2>'+t('greeting')+'</h2></div>'
   questionForms(log,messages,async answer=>{
     if($('send').disabled)throw Error(t('threadBusy'))
@@ -1192,7 +1193,7 @@ function drawChat({messages}){
   loadOlder()
 }
 // Only new and changed messages are drawn. The others keep their selection, open details and answers being written.
-function drawMessages(log,messages,draw){
+function drawMessages(log,messages,draw,sending){
   const before=log.drawn,drawn=log.drawn=new Map()
   for(const m of messages){
     let entry=before?.get(m.id)
@@ -1208,7 +1209,7 @@ function drawMessages(log,messages,draw){
     drawn.set(m.id,entry)
   }
   const nodes=new Set(Array.from(drawn.values(),entry=>entry.node))
-  for(const node of [...log.children])if(!nodes.has(node))node.remove()
+  for(const node of [...log.children])if(!nodes.has(node)&&node!==sending)node.remove()
   let next=log.firstChild
   for(const node of nodes)if(node===next)next=next.nextSibling
   else log.insertBefore(node,next)

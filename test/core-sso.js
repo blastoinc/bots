@@ -352,6 +352,47 @@ test("an answer ends every session of the Core session, and never replaces a lat
   assert.deepEqual(c.sessions(), [], "A paired app with the same Core session is refused too")
 })
 
+test("a late refusal ends only the sessions that no later question confirmed", async t => {
+  const c = client(), advance = clock(t), answer = c.core.fetch
+  await c.login()
+  const [old] = c.sessions()
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  c.core.user = noAccess
+  c.core.fetch = async request => { const response = await answer(request); await held; return response }
+  advance(10001)
+  assert.equal(await c.state(), 200)
+  // Core gives the permission back and the person signs in again before the refusal arrives.
+  c.core.fetch = answer
+  advance(1)
+  await c.login()
+  const [now] = c.sessions().filter(key => key !== old)
+  release()
+  await c.settled()
+  assert.deepEqual(c.sessions(), [now])
+  assert.equal(await c.state(), 200)
+})
+
+test("a background answer that cannot be evaluated makes the next request wait for Core", async t => {
+  const c = client(), advance = clock(t), answer = c.core.fetch, { Instance } = WebAssembly
+  await c.login()
+  let broken = false
+  t.mock.method(WebAssembly, "Instance", function (...values) {
+    if (broken) throw Error("broken")
+    return new Instance(...values)
+  })
+  // The rules stop working once Core has answered.
+  c.core.fetch = async request => { const response = await answer(request); broken = true; return response }
+  advance(10001)
+  assert.equal(await c.state(), 200)
+  await c.settled()
+  broken = false
+  await assert.rejects(c.state(), { name: "BlastoRuntimeError" }, "Nobody gets in without a valid answer")
+  broken = false
+  c.core.fetch = answer
+  assert.equal(await c.state(), 200)
+})
+
 test("a sign-in counts from the question to Core", async t => {
   const c = client(), advance = clock(t), answer = c.core.fetch
   c.core.fetch = async request => {

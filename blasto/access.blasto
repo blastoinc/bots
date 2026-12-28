@@ -59,6 +59,18 @@ export function ssoSession(raw: string): string {
     return age < 15000.0 ? "early" : "check";
 }
 
+// What Core's answer does to a local session: "save" it, "keep" the session as it is, "end" this session, or "refuse", which ends
+// every session it holds for. An answer counts from the question, so it never replaces a later one.
+export function ssoConfirm(raw: string): string {
+    const answer: Facts = JSON.parse(raw);
+    if (flag(answer, "revoked")) return "end";
+    const newer = number(answer, "asked_at") - number(answer, "checked_at");
+    if (newer < 0.0) return "keep";
+    if (!flag(answer, "allowed")) return "refuse";
+    if (!flag(answer, "same_person")) return "end";
+    return newer > 0.0 ? "save" : "keep";
+}
+
 // Five attempts in 15 minutes. The first number is the current time, followed by earlier attempts.
 export function attempts(raw: string): string {
     const times: float[] = JSON.parse(raw);

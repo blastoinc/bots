@@ -209,7 +209,11 @@ function report(host,state){
   if(host.strip?.parentNode===host)BlastoUI.statusStrip.update(host.strip,next)
   else host.strip=BlastoUI.statusStrip.create(host,next)
 }
-const showLoading=host=>report(host,{kind:'info',label:t('loadingNow'),progress:true})
+// Quick answers arrive before this shows.
+const showLoading=host=>{
+  report(host,{kind:'info',label:t('loadingNow'),progress:true})
+  host.strip.classList.add('late')
+}
 const showFailed=(host,error,retry)=>report(host,{kind:'danger',label:t('loadFailed'),summary:error.message,
   action:{label:t('tryAgain'),onClick:retry}})
 // Open the dialog at once, then fill it. A failed load stays there with a retry.

@@ -44,7 +44,7 @@ const shapes = [
   "M32 14a18 18 0 1 0 0 36 18 18 0 0 0 0-36M32 26a6 6 0 1 0 0 12 6 6 0 0 0 0-12",
 ]
 
-function hash(text: string) {
+export function hash(text: string) {
   let h = 2166136261
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
   return h >>> 0

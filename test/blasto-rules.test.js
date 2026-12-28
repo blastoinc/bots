@@ -19,8 +19,10 @@ const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys
   reason: "missing", reason_length: 0, scope: "bot", scope_id: "text", bot_id: "missing", limits_ok: true,
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
 const permit = { method: "POST", path: "/api/chat", personal_key: false, write: false }
-const page = { sized: false, before: false, after: false }
+const page = { sized: false, before: false, after: false, waits: false }
 const outgoing = { busy: false, late: false, mode: "", queued: 0 }
+const holding = { thinking: true, changed: false, left: 1000, waiting: 0 }
+const followed = { source: "job", http: 0, status: "running", revision: true, changed: true }
 const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
@@ -239,9 +241,23 @@ const rules = {
   "message-page": [[page, { read: "all", limit: 50, most: 200 }], [{ ...page, sized: true, limit: 1 }, { read: "newest", limit: 1 }],
     [{ ...page, sized: true, limit: 200 }, { read: "newest", limit: 200 }], [{ ...page, sized: true, limit: 0 }, { read: "invalid" }],
     [{ ...page, sized: true, limit: 201 }, { read: "invalid" }], [{ ...page, before: true }, { read: "older", limit: 50 }],
-    [{ ...page, after: true }, { read: "changes", limit: 50 }], [{ ...page, before: true, after: true }, { read: "invalid" }]],
+    [{ ...page, after: true }, { read: "changes", limit: 50 }], [{ ...page, before: true, after: true }, { read: "invalid" }],
+    ...[1, 25].map(wait => [{ ...page, after: true, waits: true, wait }, { read: "changes", wait }]),
+    ...[0, 26, -1].map(wait => [{ ...page, after: true, waits: true, wait }, { read: "invalid", wait: 0 }]),
+    [{ ...page, waits: true, wait: 5 }, { read: "all", wait: 0 }]],
   "message-changes": [[{ known: true, added: 200 }, "changes"], [{ known: true, added: 201 }, "reset"], [{ known: false, added: 0 }, "reset"]],
-  "chat-polling": [[{}, { active: 1500, idle: 6000, hidden: 60000 }]],
+  "chat-polling": [[{}, { active: 1500, idle: 6000, hidden: 60000, wait: 6 }]],
+  "message-hold": [[holding, "hold"], [{ ...holding, thinking: false }, "answer"], [{ ...holding, changed: true }, "answer"],
+    [{ ...holding, left: 0 }, "answer"], [{ ...holding, waiting: 99 }, "hold"], [{ ...holding, waiting: 100 }, "answer"]],
+  "job-wait": [[{ open: 0 }, "10"], [{ open: 2 }, "10"], [{ open: 3 }, "0"]],
+  "job-follow": [[followed, { follow: true, ended: false, pace: 300 }], [{ ...followed, changed: false }, { follow: true, ended: false, pace: 2000 }],
+    // An older Core, and one whose job has just ended.
+    [{ ...followed, revision: false }, { follow: false, ended: false }], [{ ...followed, revision: false, status: "completed" }, { follow: false, ended: true }],
+    ...["completed", "failed", "needs_human", "cancelled"].map(status => [{ ...followed, status }, { ended: true }]),
+    [{ ...followed, status: "completed", changed: false }, { ended: false, pace: 2000 }],
+    [{ ...followed, source: "network", revision: false, changed: false }, { follow: true, ended: false, pace: 2000 }],
+    [{ ...followed, source: "http", http: 503, revision: false, changed: false }, { follow: true, ended: false, pace: 2000 }],
+    ...[401, 404].map(http => [{ ...followed, source: "http", http, revision: false, changed: false }, { follow: false, ended: false }])],
   "asset-seen": [[{ etag: '"a"', seen: '"x", W/"a"' }, "yes"], [{ etag: '"a"', seen: "*" }, "yes"],
     [{ etag: '"a"', seen: '"ab"' }, "no"], [{ etag: '"a"', seen: "" }, "no"]],
   "asset-cache": [[{ current: true }, "public, max-age=31536000, immutable"],

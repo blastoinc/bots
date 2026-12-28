@@ -145,7 +145,9 @@ test("a cursor that no longer fits gives the newest page to start over", async t
     assert.deepEqual([answer.messages.length, answer.has_more], [50, true])
     return answer
   }
-  for (const value of ["", "x", "zzzzzzzzzzzzzzzzzzzz", "-1..en.0", "0..en.0x", cursor + "0", cursor.replace(".", "..")]) await fresh(value)
+  for (const value of ["", "x", "zzzzzzzzzzzzzzzzzzzz", "-1..en.0", "0..en.0x", cursor.replace(/\.0\./, ".00."), cursor.replace(".", "..")]) await fresh(value)
+  // The last part says nothing about messages. A reader from before it existed also gets only what changed.
+  for (const value of [cursor + "0", cursor.split(".").slice(0, 4).join(".")]) assert.deepEqual(await after(value), { messages: [], cursor, thinking: false })
   assert.equal((await api(chief + "?limit=5&after=x")).messages.length, 5)
   // System notes are worded in the language of the request.
   await fresh(cursor, { lang: "es" })

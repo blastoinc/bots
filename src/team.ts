@@ -114,6 +114,11 @@ export function parseDirectives(text: string) {
   return { visible, sends }
 }
 
+/** What a chat may show of a reply that is still being written. A handoff stays hidden, also while it is unfinished. */
+export function visibleSoFar(text: string) {
+  return parseDirectives(text).visible.replace(/(?:^|\n)(?:@[^:\r\n]*(?::[ \t]*)?|`{1,2}|```(?:m[a-z_]*)?|```message_bot[^]*)$/, "").trimEnd()
+}
+
 export function recipients(bots: Bot[], room: Room, text: string) {
   const members = bots.filter((b) => room.members.includes(b.id))
   const names = members.map((b) => b.name).sort((a, b) => b.length - a.length)

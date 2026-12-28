@@ -63,8 +63,37 @@ export function workBusy(raw: string): string {
 
 // How many milliseconds an open page waits between reads. active: a bot is replying. idle: nothing is running.
 // hidden: the tab is in the background, where the page reads only the unread counts for its title.
+// wait: how many seconds a read may wait for news while a bot replies, so the unread counts stay as fresh as when idle.
 export function chatPolling(): string {
-    return record(["active", "1500", "idle", "6000", "hidden", "60000"]);
+    return record(["active", "1500", "idle", "6000", "hidden", "60000", "wait", "6"]);
+}
+
+// A read is held only while a bot replies and this reader knows everything, for at most 100 readers at once.
+// The others get their answer at once and read again at the usual pace.
+export function messageHold(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "thinking") && !flag(input, "changed") && number(input, "left") > 0.0 && number(input, "waiting") < 100.0 ? "hold" : "answer";
+}
+
+// How many seconds Core may hold a read of a job that someone is watching. A Worker can wait for six answers at a time,
+// so at most three of them are held and the rest stay free for sign-in checks and the other chats.
+export function jobWait(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return number(input, "open") < 3.0 ? "10" : "0";
+}
+
+// What a read for a watching reader means. follow: read on. A Core without revisions is left to the usual checks.
+// ended: the job has a result, so the usual check should read it now. pace: milliseconds between the starts of two reads.
+export function jobFollow(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const found = checked(input);
+    const known = flag(input, "revision");
+    const changed = flag(input, "changed");
+    return record([
+        "follow", bool(found === "retry" || (known && found !== "fail")),
+        "ended", bool(changed && (found === "read" || found === "gone")),
+        "pace", known && changed ? "300" : "2000"
+    ]);
 }
 
 // The other bots in a group do not wait for a reply that is past its deadline.

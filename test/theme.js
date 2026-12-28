@@ -8,7 +8,8 @@ const { App } = await import("../src/app.ts")
 const { digest, gate } = await import("../src/auth.ts")
 const { sessionPrefix } = await import("../src/core-sso.ts")
 const { runtime } = await import("../src/runtime.ts")
-const { html, loginPage, ssoPage, billingLocked } = await import("../src/ui.ts")
+const { loginPage, ssoPage, billingLocked } = await import("../src/ui.ts")
+const { html } = await import("./web/page.mjs")
 const { render } = await import("../scripts/vendor-blasto-ui.mjs")
 
 const path = "https://bots.test/api/profile/theme"
@@ -113,6 +114,38 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
     }
     assert.equal((await load("", { "If-None-Match": '"old"' })).status, 200)
   }
+})
+
+test("the chat page is small, and browsers keep its style, script and words", async () => {
+  const { html, pageFiles } = await import("../src/ui.ts")
+  const { catalogs } = await import("../src/i18n/messages.ts")
+  const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
+  for (const [lang, other] of [["en", "es"], ["es", "en"]]) {
+    const page = html(lang, { core: "https://core.example" }, "bots.example")
+    assert.ok(page.length < 12000, "The page has " + page.length + " characters")
+    assert.ok(page.includes("https://core.example"), "What differs per installation stays in the page")
+    const names = [...page.matchAll(/(?:src|href)="(\/bots\.[^"]+)"/g)].map(match => match[1])
+    assert.deepEqual(names.map(name => name.split("?")[0]), ["/bots.css", `/bots.${lang}.js`, "/bots.js"], "One language per page")
+    assert.ok(page.indexOf("/blasto-ui.css") < page.indexOf("/bots.css") && page.indexOf("/blasto-ui.js") < page.indexOf("/bots.js"))
+    for (const name of names) {
+      const load = (address, headers) => service.fetch(new Request("https://bots.test" + address, { headers }))
+      const res = await load(name), text = await res.text()
+      assert.equal(res.status, 200, name)
+      assert.match(res.headers.get("Content-Type"), name.startsWith("/bots.css") ? /^text\/css/ : /^text\/javascript/)
+      assert.equal(res.headers.get("Cache-Control"), "public, max-age=31536000, immutable")
+      assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff")
+      assert.doesNotMatch(text, /core\.example/, "Files are the same for everyone")
+      const old = await load(name + "0")
+      assert.equal(old.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=86400")
+      assert.equal((await load(name, { "If-None-Match": res.headers.get("ETag") })).status, 304)
+      if (!name.startsWith("/bots.css")) new Function(text)
+    }
+    const words = pageFiles()[`/bots.${lang}.js`][0]
+    assert.deepEqual(new Function("catalogs", words + "\nreturn catalogs")({}), { [lang]: catalogs[lang] })
+    assert.equal(pageFiles()["/bots.js"][0].includes(catalogs[other].helpStartBody.slice(0, 40)), false)
+  }
+  const versions = Object.values(pageFiles()).map(file => file[2])
+  assert.equal(new Set(versions).size, versions.length)
 })
 
 test("the brand fonts load before sign-in and while a license is suspended", async () => {

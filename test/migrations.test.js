@@ -4,7 +4,7 @@ import { register, isBuiltin } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { MigrationEngine, migrations } = await import("../src/migrations.ts")
 const { App } = await import("../src/app.ts")
-const { html: render } = await import("../src/ui.ts")
+const { html: render } = await import("./web/page.mjs")
 const { DatabaseSync } = isBuiltin("node:sqlite") ? await import("node:sqlite") : {}
 const sqlite = DatabaseSync ? test : (title, fn) => test(title, { skip: "Requires Node 22.13+ for node:sqlite" }, fn)
 

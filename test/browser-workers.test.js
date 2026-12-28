@@ -4,7 +4,7 @@ import { register } from "node:module"
 register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { normalizeWorker } = await import("../src/workers.ts")
-const { html: renderHtml } = await import("../src/ui.ts")
+const { html: renderHtml } = await import("./web/page.mjs")
 const html = renderHtml("en")
 
 const version = "2026-12-22"

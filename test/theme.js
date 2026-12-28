@@ -81,8 +81,8 @@ test("every page sets the theme before any style loads", () => {
 test("the vendored UI kit is current", async () => {
   const { version, css, js } = await import("../src/blasto-ui.ts")
   assert.equal(await readFile(new URL("../src/blasto-ui.ts", import.meta.url), "utf8"), render(), "Run node scripts/vendor-blasto-ui.mjs")
-  assert.equal(version, "2.4.1")
-  for (const text of [css, js]) assert.match(text, /^\/\*!? Blasto UI 2\.4\.1/m)
+  assert.equal(version, "2.5.0")
+  for (const text of [css, js]) assert.match(text, /^\/\*!? Blasto UI 2\.5\.0/m)
 })
 
 test("the UI kit loads before sign-in and while a license is suspended", async () => {

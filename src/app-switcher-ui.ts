@@ -89,12 +89,13 @@ const appSwitch=(()=>{
   let configured={}
   try{configured=byId(JSON.parse(doc.getElementById('blastoSwitcherApps').textContent))}catch{}
   let cache,scope,language,controller,switcher,last=0,request=0
-  // Always all six apps for this environment. Configured and signed-in addresses replace the default ones.
+  // Cloud uses only same-workspace links. Elsewhere, use the six configured or public origins.
   // Blasto UI describes the apps. Bots has its own subtitle for Blasto Core.
   function apps(){
     const signedIn=byId(cache?.entitled_apps)
-    return BlastoUI.getDefaultApps().map(app=>({...app,...configured[app.id],...signedIn[app.id],
-      ...(app.id==='core'&&{description:text('switcher_desc_core'),descriptions:undefined})}))
+    const cloud=BlastoUI.workspaceApps(cache?.entitled_apps)
+    const list=cloud||BlastoUI.getDefaultApps().map(app=>({...app,...configured[app.id],...signedIn[app.id]}))
+    return list.map(app=>app.id==='core'?{...app,description:text('switcher_desc_core'),descriptions:undefined}:app)
   }
   function render(){
     if(!live())return

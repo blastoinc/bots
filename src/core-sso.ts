@@ -127,14 +127,14 @@ async function verifyToken(env: SsoConfig, http: typeof fetch, value: unknown, t
   }
 }
 
-/** Who a Core session ID or access token belongs to, or null once it has ended. The answer counts from the question, however long Core takes. */
+/** Who a Core session ID or access token belongs to, or nobody once it has ended. The answer counts from the question, however long Core takes. */
 async function introspect(env: SsoConfig, http: typeof fetch, token: string) {
   const checked_at = Date.now()
   const { ok, data } = await call(env, http, "/introspect", { token, app: "bots" })
   if (!ok || typeof data.active !== "boolean") throw new SsoError("ssoUnavailable", 503)
   const sub = text(data.sub)
   // The subject becomes a tenant ID.
-  if (!data.active || !sub || !/^[\w.@-]{1,120}$/.test(sub)) return null
+  if (!data.active || !sub || !/^[\w.@-]{1,120}$/.test(sub)) return { user: null, checked_at }
   const user: CoreUser = {
     sub, username: text(data.username), email: text(data.email),
     core_role: text(data.core_role), role: text(data.app_role),
@@ -182,7 +182,7 @@ async function signIn(tokens: Data, db: SyncKvStorage, env: SsoConfig, http: typ
   const sid = text(claims.sid)
   if (!sid || (nonce !== undefined && claims.nonce !== nonce)) throw new SsoError("ssoFailed", 400)
   const found = await introspect(env, http, sid)
-  if (!found || !allowed(found.user)) throw new SsoError("ssoDenied", 403)
+  if (!found.user || !allowed(found.user)) throw new SsoError("ssoDenied", 403)
   if (found.user.sub !== claims.sub) throw new SsoError("ssoFailed", 400)
   const token = random()
   if (!await save(db, token, sid, found, Date.now() + lifetime * 1000)) throw new SsoError("ssoFailed", 401)
@@ -297,7 +297,7 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
   if (!session) {
     if (!fromCore(token, env)) return null
     const found = await introspect(env, http, token)
-    if (!found?.sid || found.exp <= Date.now() || !allowed(found.user)) return null
+    if (!found.user || !found.sid || found.exp <= Date.now() || !allowed(found.user)) return null
     return save(db, token, found.sid, found, found.exp)
   }
   const end = () => { db.delete(key); return null }
@@ -308,23 +308,34 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
   if (state === "fresh") return session
   // An outage throws and keeps the session, so nobody gets in and nobody is signed out.
   const confirm = async () => {
-    const found = await confirmSession(db, env, http, session.core_sid)
-    if (!found || !allowed(found.user)) {
-      endSessions(db, session.core_sid)
-      return null
-    }
+    const { user, checked_at: asked_at } = await confirmSession(db, env, http, session.core_sid)
+    const access = !!user && allowed(user)
+    const outcome = ({ core_sid, sub, checked_at }: Session) => decide("sso-confirm", {
+      revoked: revoked(db, core_sid), allowed: access, same_person: user?.sub === sub, asked_at, checked_at,
+    })
     // Another request may have signed out or saved a later answer in the meantime.
     const current = db.get<Session>(key)
     if (!current) return null
-    if (found.user.sub !== current.sub || revoked(db, current.core_sid)) return end()
-    if (current.checked_at >= found.checked_at) return current
-    const next: Session = { ...current, ...found.user, checked_at: found.checked_at }
-    db.put(key, next)
-    return next
+    const result = outcome(current)
+    if (result === "keep") return current
+    if (result === "save") {
+      const next: Session = { ...current, ...user, checked_at: asked_at }
+      db.put(key, next)
+      return next
+    }
+    if (result === "refuse")
+      for (const [other, value] of Array.from(db.list<Session>({ prefix: sessionPrefix })))
+        if (value.core_sid === current.core_sid && outcome(value) === "refuse") db.delete(other)
+    return end()
   }
   if (state !== "early") return confirm()
-  // Without an answer the last confirmation stays as old as it is, so later requests wait for Core.
-  const early = confirm().catch(() => {})
+  const early = confirm().catch(error => {
+    // While Core is away the last confirmation stays as old as it is, so later requests wait for Core.
+    if (error instanceof SsoError) return
+    // After any other failure nobody knows what the answer means, so the next request waits right away.
+    const current = db.get<Session>(key)
+    if (current) db.put(key, { ...current, checked_at: 0 })
+  })
   defer?.(early)
   return session
 }

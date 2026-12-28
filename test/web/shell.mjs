@@ -69,9 +69,16 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
         this.dispatchEvent(new window.Event("close"))
       }
       window.fetch = async (path, init = {}) => {
-        const call = { path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined }
+        const { signal, ...rest } = init
+        const call = { path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined, signal }
         calls.push(call)
-        const res = await reply(call) ?? await app.fetch(new Request(new URL(path, "https://bots.test"), { ...init, headers: { ...init.headers, "Accept-Language": "en" } }))
+        const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)))
+        const respond = async () => {
+          const req = new Request(new URL(path, "https://bots.test"), { ...rest, headers: { ...init.headers, "Accept-Language": "en" } })
+          await app.hold(req)
+          return app.fetch(req)
+        }
+        const res = await Promise.race([aborted, (async () => await reply(call) ?? await respond())()])
         // A closed page runs no more code, so neither the response nor its body arrives.
         const whileOpen = async value => { const result = await value; return closed ? new Promise(() => {}) : result }
         for (const read of ["json", "text", "blob", "arrayBuffer"]) {
@@ -1422,4 +1429,145 @@ test("a reply in a thread shows at once and comes back after a failure", async t
   send.open({ error: "Broken" }, 400)
   await until(() => text.value === "Thanks", "given back")
   assert.equal($("panel").querySelectorAll(".bubble").length, 2)
+})
+
+test("the words of a reply show as they arrive, and the finished message takes their place", async t => {
+  for (const lang of ["en", "es"]) {
+    const gates = [], first = { messages: [line("m1")], cursor: "a", thinking: true }
+    const page = await workspace(t, { page: html(lang), reply: c => {
+      if (!isRead(c) || !c.path.includes("/engineer/")) return
+      if (!c.path.includes("&wait=")) return Response.json(first)
+      gates.push({ ...held(), path: c.path })
+      return gates.at(-1).answer
+    } })
+    const { $, window, calls, errors } = page
+    window.applyLanguage(lang)
+    const log = layout(page), bubbles = () => [...log.querySelectorAll(".bubble")], label = () => $("thinkingLabel").textContent
+    const writing = text => ({ bot_id: "engineer", sender: "Engineer", text })
+    window.select("engineer")
+    await until(() => gates.length === 1, "the server holds the next read")
+    assert.match(gates[0].path, /\?after=a&wait=6$/)
+    assert.equal(label(), catalogs[lang].thinking)
+    const unread = () => calls.filter(c => c.path === "/api/state/unread").length, counts = unread()
+
+    gates[0].open({ messages: [], cursor: "b", thinking: true, writing: writing("Here is **the") })
+    await until(() => bubbles().length === 2, "first words")
+    assert.equal(label(), catalogs[lang].writing)
+    assert.equal(bubbles()[1].querySelector(".who").textContent, "Engineer")
+    await until(() => gates.length === 2, "the next read starts at once")
+    const mine = bubbles()[0]
+    gates[1].open({ messages: [], cursor: "c", thinking: true, writing: writing("Here is **the plan**") })
+    await until(() => bubbles()[1].querySelector("strong")?.textContent === "the plan", "more words")
+    assert.equal(bubbles()[0], mine, "Only the words are drawn again")
+    // Screen readers hear one short phrase, not every word.
+    for (let node = bubbles()[1]; node.getAttribute; node = node.parentNode) assert.equal(node.getAttribute("aria-live") ?? node.getAttribute("role"), null)
+    assert.equal(unread(), counts, "The counts are not read for every word")
+
+    await until(() => gates.length === 3, "third read")
+    gates[2].open({ messages: [spoken("m2", "Here is **the plan**")], cursor: "d", thinking: false })
+    await until(() => $("thinking").hidden, "finished")
+    assert.deepEqual(bubbles().map(b => b.querySelector(".who").textContent), [catalogs[lang].you, "Ada"])
+    await until(() => unread() === counts + 1, "The counts follow the message")
+    await wait(50)
+    assert.equal(gates.length, 3, "Nothing is held while no bot replies")
+    assert.deepEqual(errors, [])
+  }
+})
+
+test("words that arrive do not move what the reader looks at", async t => {
+  const messages = Array.from({ length: 20 }, (_, i) => line("m" + (i + 1))), gates = []
+  const page = await workspace(t, { reply: c => {
+    if (!isRead(c) || !c.path.includes("/engineer/")) return
+    if (!c.path.includes("&wait=")) return Response.json({ messages, cursor: "a", thinking: true })
+    gates.push(held())
+    return gates.at(-1).answer
+  } })
+  const log = layout(page), writing = text => ({ bot_id: "engineer", sender: "Engineer", text })
+  page.window.select("engineer")
+  await until(() => gates.length === 1, "first")
+  log.scrollTop = 550
+  gates[0].open({ messages: [], cursor: "b", thinking: true, writing: writing("One") })
+  await until(() => gates.length === 2, "second")
+  assert.equal(log.scrollTop, 550)
+  // Someone who reads the words stays with them when the message is finished.
+  log.scrollTop = 2010
+  gates[1].open({ messages: [spoken("m21", "One two")], cursor: "c", thinking: false })
+  await until(() => page.$("thinking").hidden, "finished")
+  assert.equal(log.scrollTop, 2010)
+})
+
+test("leaving a chat or sending a message ends the read that waits", async t => {
+  const waits = []
+  const page = await workspace(t, { reply: c => {
+    if (!isRead(c) || !c.path.includes("/engineer/")) return
+    if (!c.path.includes("&wait=")) return Response.json({ messages: [line("m1")], cursor: "a", thinking: true })
+    waits.push(c)
+    return new Promise(() => {})
+  } })
+  const { $, window, errors } = page
+  window.select("engineer")
+  await until(() => waits.length === 1, "held")
+  window.eval("poll(version)")
+  await until(() => waits.length === 2, "asked again")
+  assert.equal(waits[0].signal.aborted, true)
+  assert.equal(shown($("thinking")), true, "Ending a read is no connection problem")
+  assert.notEqual($("thinkingLabel").textContent, en.checkingConnection)
+  window.select("chief")
+  await until(() => waits[1].signal.aborted, "left")
+  assert.equal(waits.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+test("a hidden page and a server that does not wait are not asked in a loop", async t => {
+  const reads = []
+  let hidden = false, cursor = "a"
+  const page = await workspace(t, { reply: c => {
+    if (!isRead(c) || !c.path.includes("/engineer/")) return
+    reads.push(c.path)
+    return Response.json({ messages: c.path.includes("after=") ? [] : [line("m1")], cursor, thinking: true })
+  } })
+  const { window, document } = page
+  Object.defineProperty(document, "hidden", { get: () => hidden })
+  window.select("engineer")
+  await until(() => reads.length === 2, "second read")
+  await wait(300)
+  assert.equal(reads.length, 2, "The usual pace")
+  hidden = true
+  window.eval("poll(version)")
+  await wait(100)
+  assert.equal(reads.length, 2)
+  // An older server has no cursor and is never asked to wait.
+  hidden = false
+  cursor = undefined
+  window.eval("opened.clear()")
+  window.eval("poll(version)")
+  await until(() => reads.length === 3, "older server")
+  await wait(300)
+  assert.equal(reads.length, 3)
+  assert.doesNotMatch(reads[2], /wait/)
+})
+
+test("words also arrive in the reply panel", async t => {
+  const parent = line("m1"), gates = []
+  const page = await workspace(t, { reply: c => {
+    if (!isRead(c) || !c.path.includes("/engineer/")) return
+    if (!c.path.includes("parent_id=")) return Response.json({ messages: [parent], cursor: "x", thinking: false })
+    if (!c.path.includes("&wait=")) return Response.json({ parent, messages: [line("m2")], cursor: "a", thinking: true })
+    gates.push(held())
+    return gates.at(-1).answer
+  } })
+  const { $, window, errors } = page
+  window.select("engineer")
+  await until(() => $("log").querySelector(".bubble"), "chat")
+  window.openThread("m1")
+  const texts = () => Array.from($("panel").querySelectorAll(".bubble"), b => b.lastChild.textContent.trim())
+  await until(() => gates.length === 1, "held")
+  gates[0].open({ parent, messages: [], cursor: "b", thinking: true, writing: { bot_id: "engineer", sender: "Engineer", text: "Almost" } })
+  await until(() => gates.length === 2, "held again")
+  assert.deepEqual(texts(), ["m1", "m2", "Almost"])
+  assert.equal($("panel").querySelector(".thinking").textContent, en.writing)
+  gates[1].open({ parent, messages: [spoken("m3", "Almost done")], cursor: "c", thinking: false })
+  await until(() => $("panel").querySelector(".thinking").hidden, "finished")
+  assert.deepEqual(texts(), ["m1", "m2", "Almost done"])
+  assert.deepEqual(errors, [])
 })

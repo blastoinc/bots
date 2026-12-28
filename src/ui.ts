@@ -372,7 +372,7 @@ let state,current,room,timer,version=0,last='',navQuery='',recents=[],showArchiv
 const paces=${recall("chat-polling", {})}
 const pace=busy=>document.hidden?paces.hidden:busy?paces.active:paces.idle
 // A chat opens with its newest messages, also from blasto/conversations.blasto.
-const pageSize=${JSON.parse(recall("message-page", { sized: false, before: false, after: false })).limit}
+const pageSize=${JSON.parse(recall("message-page", { sized: false, before: false, after: false, waits: false })).limit}
 let reading=0,again=false,wake=()=>{},wakePanel=()=>{}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){wake();wakePanel()}})
 // Chats opened before, the text and files not sent in each, and where the person was reading. In memory only.
@@ -444,11 +444,11 @@ function signOutWith(button){onAction(button,'signOut',async()=>{
   helpCenter.identify(null)
   location.replace(logout_url||'/')
 },{toast:false,errorBox:document.createElement('div'),ask:()=>new Promise(resolve=>leaveForms(document,()=>resolve(true),()=>resolve(false)))})}
-async function api(path,method='GET',data){
+async function api(path,method='GET',data,signal){
   // The browser sets the multipart boundary for uploads.
   const upload=data instanceof FormData
   const headers={...(!upload&&{'Content-Type':'application/json'}),'Accept-Language':navigator.languages?.join(',')||navigator.language}
-  const res=await fetch('/api/'+path,{method,headers,body:upload?data:JSON.stringify(data)})
+  const res=await fetch('/api/'+path,{method,headers,body:upload?data:JSON.stringify(data),signal})
   if(res.status===402){appSwitch.clear();location.replace('/')}
   if(path==='state/unread'&&res.ok)appSwitch.revision(res.headers.get('X-Blasto-Switcher-Revision'))
   const result=await res.json()
@@ -908,15 +908,15 @@ function attached(m){
   }).join('')+'</div>'
 }
 const turn=()=>({timezone:deviceZone()})
-// Shows only what the page knows: files on the message, a handoff or a long wait.
-function working(el,thinking,messages){
+// Shows only what the page knows: words that arrive, files on the message, a handoff or a long wait.
+function working(el,thinking,messages,writing){
   if(!thinking){el.hidden=true;return}
   const tail=messages.findLast(m=>m.sender_type!=='system'),id=String(tail?.id)
   if(el.hidden||el.dataset.tail!==id){
     el.dataset.tail=id
     el.dataset.since=Date.now()
   }
-  const text=Date.now()-el.dataset.since>20000?t('stillWorking'):tail?.to?t('askingBot',{name:tail.to}):
+  const text=writing?t('writing'):Date.now()-el.dataset.since>20000?t('stillWorking'):tail?.to?t('askingBot',{name:tail.to}):
     tail?.steered?t('steering'):tail?.sender_type==='user'&&tail.attachments?.length?t('readingFiles'):t('thinking')
   const label=el.querySelector('.step').lastChild
   if(label.textContent!==text)label.textContent=text
@@ -996,17 +996,20 @@ function showThread(id){
   const send=form.lastChild.querySelector('button')
   const other=null
   const open=()=>panel.firstChild===root&&!panel.hidden
-  let wait,seen,busyReading,readAgain,sending,saved
+  let wait,seen,busyReading,readAgain,sending,saved,held
   root.querySelector('button').onclick=()=>panel.hidden=true
   async function refresh(){
     clearTimeout(wait)
     if(!open()||sending||document.hidden&&seen)return
-    if(busyReading){readAgain=true;return}
+    if(busyReading){readAgain=true;held?.abort();return}
     busyReading=true
     readAgain=false
+    held=holds(saved,!busy.hidden)
+    const before=saved?.cursor,started=Date.now()
+    let next
     try{
-      const part=saved?.cursor?'&after='+encodeURIComponent(saved.cursor):''
-      const [data,unread]=await Promise.all([api(path+'?parent_id='+id+part),api('state/unread')])
+      const part=before?'&after='+encodeURIComponent(before)+(held?'&wait='+paces.wait:''):''
+      const [data,early]=await Promise.all([api(path+'?parent_id='+id+part,'GET',undefined,held?.signal),held?null:readUnread()])
       if(!open()||sending||readAgain)return
       if(data.reset){
         // Replies are always shown in full.
@@ -1016,27 +1019,30 @@ function showThread(id){
         return
       }
       saved=merged(saved,data)
-      const {parent,thinking,queued}=data,{messages}=saved
+      const {parent,thinking,queued,writing}=data,{messages}=saved
+      next=nextRead(data,held,before,started)
       connection()
-      viewed(unread,id)
-      working(busy,thinking,[parent,...messages])
+      working(busy,thinking,[parent,...messages],writing)
       drawQueue(waiting,queued,path,id,refresh)
       sendButtons(send,other,thinking)
-      const key=messages.at(-1)?.id||'empty'
-      if(key===seen)return
-      seen=key
-      drawMessages(log,[parent,...messages],m=>bubble(m,false))
-      questionForms(log,messages,async answer=>{
-        await api(path,'POST',{answer,parent_id:id,...turn(),send_mode:'queue'})
-        await refresh()
-      },1)
-      form.scrollIntoView({block:'nearest'})
+      const key=(messages.at(-1)?.id||'empty')+':'+(writing?.text||'')
+      if(key!==seen){
+        seen=key
+        drawMessages(log,[parent,...messages,...live(writing)],m=>bubble(m,false))
+        questionForms(log,messages,async answer=>{
+          await api(path,'POST',{answer,parent_id:id,...turn(),send_mode:'queue'})
+          await refresh()
+        },1)
+        form.scrollIntoView({block:'nearest'})
+      }
+      const unread=early||await lateUnread(data)
+      if(unread&&open())viewed(unread,id)
     }catch(error){
-      if(open())connection(error)
+      if(open()&&!readAgain)connection(error)
     }finally{
       busyReading=false
       clearTimeout(wait)
-      if(open())wait=setTimeout(refresh,readAgain?0:pace(!busy.hidden))
+      if(open())wait=setTimeout(refresh,readAgain?0:next??pace(!busy.hidden))
     }
   }
   wakePanel=refresh
@@ -1072,28 +1078,42 @@ function showThread(id){
   }
   refresh()
 }
+// While a bot replies, the server holds a read until there is news. Leaving or asking again ends it early.
+let holding,unreadAt=0
+const holds=(saved,busy)=>saved?.cursor&&busy&&!document.hidden?new AbortController():null
+// When to read next while a bot replies. A server that had no room to wait is asked again at the usual pace.
+const nextRead=({cursor,thinking},held,before,started)=>cursor&&thinking&&!document.hidden?
+  held&&cursor===before?Math.max(0,paces.active-(Date.now()-started)):0:undefined
+const live=writing=>writing?[{id:'writing',sender_type:'bot',...writing}]:[]
+function readUnread(){
+  unreadAt=Date.now()
+  return api('state/unread')
+}
+// A read that waited brings no counts. They are read when a message came, when the reply ended and now and then.
+const lateUnread=({messages,thinking})=>messages.length||!thinking||Date.now()-unreadAt>=paces.idle?readUnread():null
 // One read at a time. A read asked for meanwhile starts right after the running one, whose answer may be too old.
 async function poll(v){
   clearTimeout(timer)
   if(v!==version)return
   wake=()=>poll(v)
-  if(reading===v){again=true;return}
+  if(reading===v){again=true;holding?.abort();return}
+  holding?.abort()
   reading=v
   again=false
-  const id=current.id,cursor=opened.get(id)?.cursor
-  const part=current.kind==='shared_space'?'':cursor?'?after='+encodeURIComponent(cursor):firstPage
+  const id=current.id,shared=current.kind==='shared_space',cursor=opened.get(id)?.cursor,started=Date.now()
+  const held=holding=shared?null:holds(opened.get(id),!$('thinking').hidden)
+  const part=shared?'':cursor?'?after='+encodeURIComponent(cursor)+(held?'&wait='+paces.wait:''):firstPage
+  let next
   try{
-    const [data,unread]=await Promise.all([document.hidden&&last?null:!cursor&&preparing.get(id)||api(thread()+part),api('state/unread')])
+    const [data,early]=await Promise.all([document.hidden&&last?null:!cursor&&preparing.get(id)||api(thread()+part,'GET',undefined,held?.signal),
+      held?null:readUnread()])
     if(v!==version||again)return
     connection()
-    if(!data)return badges(unread)
-    const {thinking,queued}=data,chat=merged(opened.get(id),data)
-    if(current.kind==='shared_space'){
-      badges(unread)
-    }else{
-      viewed(unread)
-    }
-    working($('thinking'),thinking,chat.messages)
+    if(!data)return badges(early)
+    const {thinking,queued,writing}=data,chat=merged(opened.get(id),data)
+    chat.writing=writing
+    next=nextRead(data,held,cursor,started)
+    working($('thinking'),thinking,chat.messages,writing)
     $('send').disabled=current.kind==='shared_space'&&!current.can_post
     sendButtons($('send'),null,!!thinking)
     drawQueue($('queued'),queued,thread(),'',()=>{if(current?.id===id)poll(version)})
@@ -1101,8 +1121,12 @@ async function poll(v){
     // The same messages can come back with other words, such as notices after a language change.
     if(data.reset)last=''
     drawChat(chat)
+    const unread=early||await lateUnread(data)
+    if(!unread||v!==version)return
+    if(shared)badges(unread)
+    else viewed(unread)
   }catch(error){
-    if(v!==version)return
+    if(v!==version||again)return
     // Someone who lost access must not keep reading a saved copy.
     if(error.status===403||error.status===404){
       opened.delete(id)
@@ -1114,7 +1138,7 @@ async function poll(v){
     if(reading===v)reading=0
     if(v===version){
       clearTimeout(timer)
-      timer=setTimeout(()=>poll(v),again?0:pace(!$('thinking').hidden))
+      timer=setTimeout(()=>poll(v),again?0:next??pace(!$('thinking').hidden))
     }
   }
 }
@@ -1172,13 +1196,13 @@ function readingPlace(log){
     if(node.parentNode===log&&box.bottom>top)return {id,offset:box.top-top}
   }
 }
-function drawChat({messages},sending){
-  const key=chatKey(messages),log=$('log')
+function drawChat({messages,writing},sending){
+  const key=chatKey(messages)+':'+(writing?.text||''),log=$('log')
   if(last===key)return
   last=key
   const id=current.id,place=places.get(id)||readingPlace(log)
   places.delete(id)
-  if(messages.length)drawMessages(log,messages,bubble,sending)
+  if(messages.length)drawMessages(log,[...messages,...live(writing)],bubble,sending)
   else log.innerHTML='<div class="empty"><h2>'+t('greeting')+'</h2></div>'
   questionForms(log,messages,async answer=>{
     if($('send').disabled)throw Error(t('threadBusy'))
@@ -1186,7 +1210,8 @@ function drawChat({messages},sending){
     if(current?.id===id){markConversationActive(id);poll(version)}
   })
   // New messages come into view only when the reader is at the end. Otherwise what is on the screen stays there.
-  const node=place&&log.drawn?.get(place.id)?.node
+  // The finished message takes the place of the words that were still arriving.
+  const node=place&&(log.drawn?.get(place.id)||place.id==='writing'&&log.drawn?.get(messages.at(-1)?.id))?.node
   if(node?.parentNode===log)log.scrollTop+=node.getBoundingClientRect().top-log.getBoundingClientRect().top-place.offset
   else log.scrollTop=log.scrollHeight
   $('toEnd').hidden=!awayFromEnd(log)

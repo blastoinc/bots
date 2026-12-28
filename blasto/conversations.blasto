@@ -68,16 +68,19 @@ export function chatStatus(raw: string): string {
 }
 
 // Which part of a conversation a request reads. Without a size, a place or a cursor it gets the whole conversation,
-// as older apps expect. A page has 50 messages unless the client asks for 1 to 200.
+// as older apps expect. A page has 50 messages unless the client asks for 1 to 200. Only a request for changes can wait
+// for them, for 1 to 25 seconds.
 export function messagePage(raw: string): string {
     const input: Facts = JSON.parse(raw);
     const sized = flag(input, "sized");
     const limit = sized ? number(input, "limit") : 50.0;
     const older = flag(input, "before");
     const changes = flag(input, "after");
+    const waits = flag(input, "waits");
+    const wait = waits ? number(input, "wait") : 0.0;
     let read = older ? "older" : changes ? "changes" : sized ? "newest" : "all";
-    if (limit < 1.0 || limit > 200.0 || (older && changes)) read = "invalid";
-    return record(["read", quoted(read), "limit", JSON.stringify(limit), "most", "200"]);
+    if (limit < 1.0 || limit > 200.0 || (older && changes) || (waits && (wait < 1.0 || wait > 25.0))) read = "invalid";
+    return record(["read", quoted(read), "limit", JSON.stringify(limit), "most", "200", "wait", JSON.stringify(read === "changes" ? wait : 0.0)]);
 }
 
 // A cursor from a restored, deleted or differently worded conversation cannot say what changed, and after a long

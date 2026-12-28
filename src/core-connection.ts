@@ -31,7 +31,10 @@ export interface Result {
   report?: string
   human_question?: string | import("./answers.ts").HumanQuestion
   error?: string
-  events?: { type?: unknown, timestamp?: unknown, summary?: unknown }[]
+  events?: { type?: unknown, timestamp?: unknown, summary?: unknown, truncated?: unknown }[]
+  // Newer Cores only. revision changes with the job. partial is the message being written, before it is an event.
+  revision?: string
+  partial?: string
 }
 
 export class CoreError extends Error {
@@ -49,8 +52,8 @@ export function fetchWithBinding(binding: Fetcher | undefined, url: URL | string
   return binding ? binding.fetch(new Request(url.toString(), init)) : fetch(url, init)
 }
 
-export async function callCore<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET") {
-  const res = await coreRequest(s, path, body, timeout, method)
+export async function callCore<T = Result>(s: Settings, path: string, body?: unknown, timeout = 15000, method = body ? "POST" : "GET", query?: URLSearchParams) {
+  const res = await coreRequest(s, path, body, timeout, method, query)
   if (res.status === 204) return {} as T
   return res.json<T>()
 }

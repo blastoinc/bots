@@ -17,8 +17,9 @@ import { advance, initial, resume, validUrl, view, type Setup } from "./onboardi
 import { starters } from "./seed.ts"
 import {
   type Bot, type Room, type Message, type TurnOptions,
-  chatTurn, handoff, parseDirectives, pinnedFirst, recipients, withDefaults,
+  chatTurn, handoff, parseDirectives, pinnedFirst, recipients, visibleSoFar, withDefaults,
 } from "./team.ts"
+import { LiveReplies, type Followed, type Received } from "./live-replies.ts"
 import { HISTORY_LIMIT, type ContextUsage } from "./context-budget.ts"
 import {
   ATTACHMENT_POLICY, attachmentRecord, attachmentResponse, blank, conversationFiles, inspection, ownsAttachment,
@@ -36,7 +37,7 @@ import { contract, core } from "./health.ts"
 import { API_VERSION, ApiError, type Raw, type Schedule, capabilities as coreCapabilities, coreClient, notFound } from "./core-client.ts"
 import { Browsers, parseAction, parseController, parseSession } from "./browser.ts"
 import { fleet } from "./workers.ts"
-import { autoIcon, bubbleColors, type Icon, makeIcon } from "./icons.ts"
+import { autoIcon, bubbleColors, hash, type Icon, makeIcon } from "./icons.ts"
 import {
   botModel, coreCatalog, describe, LiveCatalog, migrateModel, modelAliases, modelChoices, modelName,
   providerName, savedSpeedMode, SPEED_MODES, speedMode, usable, voiceCatalog, voiceModelName,
@@ -99,7 +100,7 @@ interface Team {
   rooms: Room[]
   settings: Settings
 }
-interface Turn {
+interface Turn extends Received {
   bot: string
   hop: number
   job?: string
@@ -114,10 +115,6 @@ interface Turn {
   late?: boolean
   dispatching?: boolean
   pending?: PendingJob
-  redact?: boolean
-  // Text that Core streamed for this turn, and how far into its events we have read.
-  received?: string
-  cursor?: { at: string, count: number }
 }
 const seenKey = (id: string) => "schedule-runs/" + id
 const pollKey = (id: string) => "work/schedules/" + id
@@ -167,12 +164,25 @@ const uuid = () => crypto.randomUUID()
 const messagePrefix = (thread: string, parent?: string) =>
   parent ? "reply/" + thread + "/" + parent + "/" : "msg/" + thread + "/"
 const messageKey = (prefix: string, seq: number) => prefix + String(seq).padStart(16, "0")
+function messagePage(query: URLSearchParams) {
+  const whole = (name: string) => {
+    const value = Number(query.get(name))
+    return Number.isSafeInteger(value) ? value : -1
+  }
+  return JSON.parse(recall("message-page", {
+    sized: query.has("limit"), limit: whole("limit"), before: query.has("before"), after: query.has("after"),
+    waits: query.has("wait"), wait: whole("wait"),
+  })) as { read: "all" | "newest" | "older" | "changes" | "invalid", limit: number, most: number, wait: number }
+}
 const usageKey = (thread: string, parent?: string) => "usage/" + thread + (parent ? "/" + parent : "")
 const workKey = (thread: string, parent?: string) => "work/" + thread + (parent ? "/" + parent : "")
 // Zero-padded keys keep the list in the order the messages were queued.
 const queuePrefix = (thread: string, parent?: string) => "queue/" + messagePrefix(thread, parent)
 const sendModeText = (value: unknown) => value == null ? "" : typeof value === "string" ? value.slice(0, 16) : "invalid"
 const connectionOf = (s: Settings) => s.core_url + "\n" + s.core_project
+const liveKey = ({ context, turns }: Work) => (context?.prefix ?? "") + "\0" + turns?.[0]?.job
+const ahead = ({ cursor: a }: Received, { cursor: b }: Received) =>
+  !!a && (!b || a.at > b.at || (a.at === b.at && a.count > b.count))
 const withBubble = (icon: Icon) => ({ ...icon, bubble: bubbleColors(icon.color) })
 function check(ok: unknown, message = en.invalid): asserts ok {
   if (!ok) throw Error(message)
@@ -217,6 +227,7 @@ export class App {
   private browsers = new Map<string, Browsers>()
   private catalogs = new Map<string, LiveCatalog>()
   private setups = new Set<string>()
+  private live = new LiveReplies()
   private walkthroughAcks = new Map<string, string>()
   private walkthroughPending = new Map<string, Promise<void>>()
 
@@ -264,11 +275,28 @@ export class App {
         return response
       } finally {
         this.active--
+        if (!read) this.live.wake(context.prefix)
       }
     } catch (e) {
       if (e instanceof BlastoRuntimeError) return blastoFailure(e.op)
       return json({ error: errorText(e) }, { status: 400 })
     }
+  }
+
+  /** Holds a read that asks to wait until its chat has news. True when it waited, so the caller checks access again. */
+  async hold(req: Request) {
+    const { pathname, searchParams } = new URL(req.url)
+    const thread = pathname.match(/^\/api\/threads\/([\w-]+)\/messages$/)?.[1]
+    if (req.method !== "GET" || !thread || this.maintenance || this.engine?.safeMode) return false
+    let context
+    try {
+      context = identity(req, this.db)
+    } catch (e) {
+      // The answer says what is wrong with the request.
+      if (e instanceof BlastoRuntimeError) throw e
+      return false
+    }
+    return this.workspace(context).hold(thread, searchParams, requestLanguage(req, workspaceStorage(this.db, context.prefix)))
   }
 
   // One acknowledgment per Core connection. Do not persist: GET requests must stay read-only.
@@ -303,7 +331,7 @@ export class App {
     this.browsers.set(context.prefix, browsers)
     const catalog = this.catalogs.get(context.prefix) ?? new LiveCatalog()
     this.catalogs.set(context.prefix, catalog)
-    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers, catalog, this.store, context.prefix ? undefined : this.database)
+    return new Workspace(this.db, env, this.schedule, context, this.setups, browsers, catalog, this.live, this.store, context.prefix ? undefined : this.database)
   }
 
   // Space participants read a file from its uploader's storage. Only the installation owner's
@@ -322,15 +350,22 @@ export class App {
   }
 
   private async processAlarm() {
+    const followed = (work: Work | SchedulePoll) => "turns" in work ? this.live.get(liveKey(work)) : undefined
+    // A reader saw this job end, so its result is read without waiting for the next check.
+    const due = (work: Work | SchedulePoll) => followed(work)?.ended ? 0 : work.due
     const pending = () =>
-      Array.from(this.db.list<Work | SchedulePoll>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => a.due - b.due)[0]
+      Array.from(this.db.list<Work | SchedulePoll>({ prefix: "work/" }), (x) => x[1]).sort((a, b) => due(a) - due(b))[0]
     const work = pending()
     if (!work) return
-    if (work.due > Date.now()) return this.schedule(work.due)
-    const workspace = this.workspace(work.context ?? { user: "default", workspace: "default", prefix: "" })
+    if (due(work) > Date.now()) return this.schedule(due(work))
+    const watched = followed(work)
+    if (watched) watched.ended = false
+    const context = work.context ?? { user: "default", workspace: "default", prefix: "" }
+    const workspace = this.workspace(context)
     const notify = "scheduleId" in work ? await workspace.pollSchedule(work) : await workspace.run(work)
+    this.live.wake(context.prefix)
     const next = pending()
-    if (next) await this.schedule(next.due)
+    if (next) await this.schedule(due(next))
     // Schedule before waiting for a potentially slow webhook.
     await notify()
   }
@@ -369,6 +404,7 @@ class Workspace {
     private setups: Set<string>,
     private browsers: Browsers,
     private catalog: LiveCatalog,
+    private live: LiveReplies,
     private store: (prefix: string) => ObjectStore,
     private database?: Database,
   ) {
@@ -463,11 +499,10 @@ class Workspace {
   // Only adding, deleting a conversation and restoring a snapshot write messages. A reply also changes the count on its
   // parent, which changed/ remembers. The cursor names the newest write the reader has seen, the last message at that
   // point, the language of the notices and the number of restores, so an old or foreign cursor never fits by accident.
-  readMessages(thread: string, query: URLSearchParams, lang: Language, parent?: string) {
-    const prefix = messagePrefix(thread, parent), limit = Number(query.get("limit")), before = query.get("before"), after = query.get("after")
-    const page = JSON.parse(recall("message-page", {
-      sized: query.has("limit"), limit: Number.isSafeInteger(limit) ? limit : -1, before: before !== null, after: after !== null,
-    })) as { read: "all" | "newest" | "older" | "changes" | "invalid", limit: number, most: number }
+  readMessages(thread: string, query: URLSearchParams, lang: Language, parent?: string): { messages: Message[], cursor: string, has_more?: boolean, reset?: boolean } {
+    const prefix = messagePrefix(thread, parent), before = query.get("before"), page = messagePage(query)
+    // chat() adds a fifth part, which says nothing about the messages.
+    const after = query.get("after")?.split(".").slice(0, 4).join(".")
     check(page.read !== "invalid")
     const seq = this.db.get<number>("seq") || 0, restores = this.db.get<number>("restores") ?? 0
     const counts = parent ? {} : this.replyCounts(thread)
@@ -511,6 +546,77 @@ class Workspace {
     }
     const { rows, has_more } = newest()
     return { ...view(rows.map(x => x[1]), seq), has_more, ...(page.read === "changes" && { reset: true }) }
+  }
+
+  /** A chat as a reader sees it. The last part of the cursor stands for everything besides the messages. */
+  private chat(thread: string, query: URLSearchParams, lang: Language, bots: Bot[], vibe: VibeBridgeClient, parent?: string) {
+    const work = this.db.get<Work>(workKey(thread, parent))
+    const { cursor, ...messages } = this.readMessages(thread, query, lang, parent)
+    const rest = {
+      thinking: !!work, vibe: vibe.linked(thread), queued: this.queueView(thread, parent), writing: work && this.writing(work, bots),
+      context_usage: this.db.get<ContextUsage>(usageKey(thread, parent)),
+    }
+    return { ...messages, cursor: cursor + "." + hash(JSON.stringify(rest)).toString(36), ...rest }
+  }
+
+  // The bot's words so far. They become a message only when the reply ends.
+  private writing(work: Work, bots: Bot[]) {
+    const turn = work.turns?.[0], watched = this.live.get(liveKey(work))
+    const bot = turn?.job && bots.find(b => b.id === turn.bot)
+    if (!bot) return
+    // The usual checks may have read further while nobody was watching.
+    const text = visibleSoFar((watched && !ahead(turn, watched) ? watched.text : turn.received) ?? "")
+    return text ? { bot_id: bot.id, sender: bot.name, text } : undefined
+  }
+
+  /** Waits while a bot replies and this reader has seen everything. It only reads. True when it waited. */
+  async hold(thread: string, query: URLSearchParams, lang: Language) {
+    const { wait } = messagePage(query), parent = query.get("parent_id") || undefined
+    const until = Date.now() + wait * 1000, seen = query.get("after")?.split(".")[4]
+    for (let held = false; ; held = true) {
+      const team = this.savedTeam()
+      if (!wait || !team) return held
+      const s = this.settings(team.settings), work = this.db.get<Work>(workKey(thread, parent))
+      const { messages, reset, cursor } = this.chat(thread, query, lang, team.bots, new VibeBridgeClient(this.db, s), parent)
+      const left = until - Date.now()
+      if (decide("message-hold", {
+        thinking: !!work, changed: !!messages.length || !!reset || cursor.split(".")[4] !== seen, left, waiting: this.live.waiting,
+      }) !== "hold") return held
+      await this.live.sleep(this.context.prefix, left, work && this.follow(s, work))
+    }
+  }
+
+  // The reads that wait for a job follow it. The alarm serves every workspace, so it never waits for one job.
+  private follow(s: Settings, work: Work) {
+    const [turn] = work.turns
+    if (!turn?.job || !s.core_url || turn.core !== connectionOf(s)) return
+    const path = "/api/jobs/" + encodeURIComponent(turn.job)
+    return this.live.follow(liveKey(work), async (job, wait) => {
+      if (ahead(turn, job)) Object.assign(job, { received: turn.received, cursor: turn.cursor, text: turn.received, partial: undefined })
+      job.redact = turn.redact
+      let result: Result = {}, failure: unknown
+      try {
+        const query = wait ? new URLSearchParams({ after: job.revision!, wait: String(wait) }) : undefined
+        result = await callCore(s, path, undefined, 15000 + wait * 1000, "GET", query)
+        // Text that could not be checked is not shown. The next read asks for it again.
+        if (result.status === "running") check(await this.receive(s, job, result))
+      } catch (e) {
+        failure = e
+      }
+      const status = (failure as { status?: unknown } | undefined)?.status
+      const revision = !failure && typeof result.revision === "string" ? result.revision : undefined
+      const next = rule<{ follow: boolean, ended: boolean, pace: number }>("job-follow", {
+        source: !failure ? "job" : typeof status === "number" ? "http" : "network", http: typeof status === "number" ? status : 0,
+        status: typeof result.status === "string" ? result.status.slice(0, 64) : "",
+        revision: !!revision, changed: !failure && (!revision || revision !== job.revision),
+      })
+      job.revision = revision ?? job.revision
+      if (next.ended) {
+        job.ended = true
+        await this.schedule(Date.now())
+      }
+      return next
+    })
   }
 
   replyCounts(thread: string) {
@@ -720,27 +826,36 @@ class Workspace {
     }
   }
 
-  // Core streams reply text as message events and returns the most recent ones on every read.
-  private async receive(s: Settings, turn: Turn, { events }: Result) {
-    if (!Array.isArray(events)) return
+  // Core streams reply text as message events and returns the most recent ones on every read. Someone who watches also
+  // sees the message being written. False when the text could not be checked.
+  private async receive(s: Settings, turn: Turn | Followed, { events, partial }: Result) {
+    const watched = "text" in turn ? turn : undefined
     const cursor = turn.cursor ?? { at: "", count: 0 }
-    const messages = events.flatMap(e => e?.type === "message" && typeof e.timestamp === "string" && typeof e.summary === "string"
-      ? [{ at: e.timestamp, text: e.summary }] : [])
+    const messages = (Array.isArray(events) ? events : []).flatMap(e =>
+      e?.type === "message" && typeof e.timestamp === "string" && typeof e.summary === "string"
+        ? [{ at: e.timestamp, text: e.summary, cut: e.truncated === true }] : [])
     const same = messages.filter(m => m.at === cursor.at)
     const fresh = [...same.slice(cursor.count), ...messages.filter(m => m.at > cursor.at)]
-    if (!fresh.length) return
-    let text = fresh.map(m => m.text).join("\n\n")
+    const last = watched?.partial ?? "", writing = watched && typeof partial === "string" ? partial : ""
+    if (!fresh.length && writing === last) return true
+    // Core shortens long messages in its events, but whoever watched can have more of the words.
+    let text = { done: fresh.map(m => m.cut && last.length > m.text.length && last.startsWith(m.text.slice(0, 200)) ? last : m.text).join("\n\n"), writing }
     if (turn.redact) {
       try {
-        text = (await redactJob(s, { text })).text
+        text = await redactJob(s, text)
       } catch {
         // Never keep text that could not be checked. The next read tries again.
-        return
+        return false
       }
     }
-    turn.received = [turn.received, redact(text, s.core_token)].filter(Boolean).join("\n\n")
-    const at = fresh[fresh.length - 1].at
-    turn.cursor = { at, count: messages.filter(m => m.at === at).length }
+    const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join("\n\n")
+    if (fresh.length) {
+      turn.received = join(turn.received, redact(text.done, s.core_token))
+      const at = fresh[fresh.length - 1].at
+      turn.cursor = { at, count: messages.filter(m => m.at === at).length }
+    }
+    if (watched) Object.assign(watched, { partial: writing, text: join(turn.received, redact(text.writing, s.core_token)) })
+    return true
   }
 
   add(
@@ -1434,11 +1549,7 @@ class Workspace {
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
           check(!parentId || parent, "Message not found")
-          return json({
-            parent, ...this.readMessages(id, searchParams, lang, parent?.id), thinking: !!busy, vibe: vibe.linked(id),
-            queued: this.queueView(id, parent?.id),
-            context_usage: this.db.get<ContextUsage>(usageKey(id, parent?.id)),
-          })
+          return json({ parent, ...this.chat(id, searchParams, lang, bots, vibe, parent?.id) })
         }
         if (route === "threads" && sub === "context" && !fileId && (bot || room)) {
           check(!parentId || parent, "Message not found")
@@ -1996,6 +2107,7 @@ class Workspace {
       this.start(thread, next[1])
     } else this.db.delete(key)
     // The history and the next turn are saved before this waits on Blasto Vibe.
+    this.live.wake(this.context.prefix)
     await this.record(vibe, [...posted, ...sent])
     return async () => {
       await Promise.all([this.push(team, posted), notice && notify(this.db, this.env, notice)])

@@ -281,3 +281,26 @@ test("switcher requires authentication, uses signed products and Core scopes, an
   assert.equal(locked.status, 402)
   assert.equal((await locked.json()).code, "LICENSE_SUSPENDED")
 })
+
+test("after a wait the sign-in is checked again before the answer", async () => {
+  const { digest } = await import("../src/auth.ts")
+  const db = memory(), key = "sso_session:" + await digest("session")
+  let active = true, during = () => {}, holds = 0, answers = 0
+  const settings = { ...env, CORE_SSO_URL: "https://core.test", ADMIN: { fetch: async () => checkin() },
+    CORE: { fetch: async () => Response.json({ active, sub: "alice", app_role: "reader", permissions: ["bots:read"] }) } }
+  const app = { hold: async () => { holds++; during(); return true }, fetch: async () => { answers++; return Response.json({}) } }
+  const read = async (path = "?after=a&wait=5") => {
+    db.put(key, { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: 0 })
+    const service = runtime(app, db, settings, async () => {})
+    return (await service.fetch(new Request("https://bots.test/api/threads/chief/messages" + path, { headers: { Cookie: "__Host-team=session" } }))).status
+  }
+  assert.deepEqual([await read(), holds, answers], [200, 1, 1])
+  assert.deepEqual([await read(""), holds, answers], [200, 1, 2])
+  // The person signs out of Core while the read waits.
+  during = () => { active = false; db.put(key, { ...db.get(key), checked_at: Date.now() - 16000 }) }
+  assert.deepEqual([await read(), holds, answers], [401, 2, 2])
+  assert.deepEqual([await read(), holds, answers], [401, 2, 2], "Nobody waits without a sign-in")
+  active = true
+  during = () => { db.delete(key) }
+  assert.deepEqual([await read(), holds, answers], [401, 3, 2])
+})

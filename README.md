@@ -194,7 +194,7 @@ Send JSON under `/api`. Use the bot ID for a DM and room ID for a room.
 | PUT, DELETE | `/bots/:id/files/:fileId` | Edit or delete a file |
 | GET | `/setup/walkthrough` | Check configuration and discover optional capabilities |
 | POST | `/setup/walkthrough/progress` | Update walkthrough dismissal or mobile confirmation |
-| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `provider`, `speed_mode`, `smart_routing`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread |
+| GET, POST | `/threads/:id/messages` | Read `{messages, thinking}` or send `{"text":"Hello"}` with optional `model`, `provider`, `speed_mode`, `smart_routing`, `parent_id`, `mode` and `voice_model`. Add `?parent_id=` to read a reply thread. With `after`, the `cursor` of the last answer, only changes are sent, and `wait` (1 to 25 seconds) holds the read while a bot replies. `writing` has the words of a reply that is not finished |
 | POST | `/threads/:id/voice` | Send a voice turn with `text` and the same optional fields as chat |
 | POST | `/threads/:id/read` | Mark the main conversation as read, or a reply thread with `{parent_id}`. Returns the new `unread` counts |
 | POST | `/push/register` | Register `{kind: "web", endpoint, keys: {p256dh, auth}}` (`kind` is optional here) or `{kind: "apns" or "fcm", token, platform, device_id}` (`platform` and `device_id` are optional). Returns `{ok, id, count}` |
@@ -348,7 +348,7 @@ The default view is Chat. The left sidebar lists bots and recent chats, with New
 
 The web app keeps chat, sharing inside a chat, and those settings. APIs for older clients stay in place.
 
-A sent message appears at once. If sending fails, the text and files return to the message box with one error. Chats opened before show their last messages while new ones load. An open chat checks for messages every 1.5 seconds while a bot replies and every 6 seconds otherwise. A hidden tab checks only the unread counts, once a minute, and catches up when you return. These times are in `blasto/polling.blasto`.
+A sent message appears at once. If sending fails, the text and files return to the message box with one error. Chats opened before show their last messages while new ones load. While a bot replies, its words appear as they arrive and the finished message follows at once. This needs a Blasto Core that reports job changes. With an older one, an open chat shows only finished parts and checks every 2 seconds. When no bot replies, the chat checks for messages every 6 seconds. A hidden tab checks only the unread counts, once a minute, and catches up when you return. These times are in `blasto/polling.blasto`.
 
 Colors, buttons, notices, questions such as "Delete this conversation?", the top bar, the app switcher and the phone navigation sheet come from the Blasto UI kit in `vendor/blasto-ui`. Do not edit those files here. To update them, copy the files of the `ui` folder and `fonts/blasto-fonts.css` from `blastoinc/branding`, copy its other font files to `vendor/blasto-ui/fonts`, and run `node scripts/vendor-blasto-ui.mjs`. In the web client, start every server action with `run`, `onAction` or `onSubmit` from `src/shell_ui.ts`. The kit also brings Geist and Geist Mono for normal text and code, which Bots serves itself. Browsers keep the CSS, script and fonts for a year under an address that names their content, so an update reaches everyone at once. `blasto/delivery.blasto` holds that rule.
 

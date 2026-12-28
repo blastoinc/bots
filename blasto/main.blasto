@@ -21,7 +21,7 @@ import { subscriptionError } from "./push.blasto";
 import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attachments.blasto";
 import { viewportOk } from "./browser.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
-import { chatStatus, conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView } from "./conversations.blasto";
+import { chatStatus, conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView, messageChanges, messagePage } from "./conversations.blasto";
 import { assetCache, assetSeen } from "./delivery.blasto";
 import { backoff, chatPolling, jobCheck, lateNote, turnRotate, workBusy } from "./polling.blasto";
 import { chatJob, chatNote, jobAnswer } from "./jobs.blasto";
@@ -133,6 +133,8 @@ function dispatch(op: string, input: string): string {
     if (op === "conversation-include") return conversationInclude(input);
     if (op === "conversation-record") return conversationRecord(input);
     if (op === "chat-status") return chatStatus(input);
+    if (op === "message-page") return messagePage(input);
+    if (op === "message-changes") return messageChanges(input);
     if (op === "send-mode") return sendMode(input);
     if (op === "send-action") return sendAction(input);
     if (op === "schedule-send") return scheduleSend(input);
@@ -196,6 +198,11 @@ test(chatStatus("{\"flags\":{\"working\":true,\"asking\":true},\"texts\":{\"send
 test(chatStatus("{\"flags\":{\"working\":false,\"asking\":true},\"texts\":{\"sender\":\"bot\"},\"numbers\":{},\"lists\":{}}") === "needs_input");
 test(chatStatus("{\"flags\":{\"working\":false,\"asking\":false},\"texts\":{\"sender\":\"bot\"},\"numbers\":{},\"lists\":{}}") === "done");
 test(chatStatus("{\"flags\":{\"working\":false,\"asking\":false},\"texts\":{\"sender\":\"user\"},\"numbers\":{},\"lists\":{}}") === "");
+
+test(dispatch("message-page", "{\"flags\":{\"sized\":false,\"before\":false,\"after\":false},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "{\"read\":\"all\",\"limit\":50,\"most\":200}");
+test(dispatch("message-page", "{\"flags\":{\"sized\":true,\"before\":false,\"after\":false},\"texts\":{},\"numbers\":{\"limit\":200},\"lists\":{}}") === "{\"read\":\"newest\",\"limit\":200,\"most\":200}");
+test(dispatch("message-changes", "{\"flags\":{\"known\":true},\"texts\":{},\"numbers\":{\"added\":200},\"lists\":{}}") === "changes");
+test(dispatch("message-changes", "{\"flags\":{\"known\":true},\"texts\":{},\"numbers\":{\"added\":201},\"lists\":{}}") === "reset");
 
 test(dispatch("send-mode", "[\"\",\"\"]") === "queue");
 test(dispatch("send-mode", "[\"\",\"steer\"]") === "steer");

@@ -112,9 +112,10 @@ main{grid-area:2/2;gap:0;min-width:0;min-height:0}
 section{flex:1;min-width:0;display:flex;flex-direction:column}
 #chatPane{gap:0;min-height:0}
 #live{padding:8px var(--gutter)}
-#log{flex:1;min-height:0;display:flex;flex-direction:column;gap:32px;overflow-y:auto;overscroll-behavior:contain;padding:28px var(--gutter) 40px;scrollbar-width:thin;scrollbar-color:var(--blasto-line-strong) transparent}
+#log{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;gap:32px;overflow-y:auto;overscroll-behavior:contain;padding:28px var(--gutter) 40px;scrollbar-width:thin;scrollbar-color:var(--blasto-line-strong) transparent}
 #log>*{flex-shrink:0;margin-top:0;margin-bottom:0}
 #log>button{align-self:flex-start}
+#log[data-older]::before{content:attr(data-older);position:absolute;inset:4px 0 auto;color:var(--muted);font:400 12px/16px var(--blasto-font-body);text-align:center}
 .bubble{position:relative;white-space:pre-wrap;font-size:16px;line-height:1.5}
 .bubble.user{align-self:flex-end;width:fit-content;max-width:76%;padding:10px 16px;border-radius:18px;background:var(--bubble)}
 .bubble:not(.user){font:var(--reply);color:var(--soft)}
@@ -359,6 +360,8 @@ let state,current,room,timer,version=0,last='',newest='',navQuery='',parkedFrom=
 // How often to read, from blasto/polling.blasto. Coming back to the tab reads at once.
 const paces=${recall("chat-polling", {})}
 const pace=busy=>document.hidden?paces.hidden:busy?paces.active:paces.idle
+// A chat opens with its newest messages, also from blasto/conversations.blasto.
+const pageSize=${JSON.parse(recall("message-page", { sized: false, before: false, after: false })).limit}
 let reading=0,again=false,wake=()=>{},wakePanel=()=>{}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){wake();wakePanel()}})
 // Chats opened before, in memory only, and messages that failed after the person moved to another chat.
@@ -931,7 +934,7 @@ function showThread(id){
   const send=form.lastChild.querySelector('button')
   const other=null
   const open=()=>panel.firstChild===root&&!panel.hidden
-  let wait,seen,busyReading,readAgain,sending
+  let wait,seen,busyReading,readAgain,sending,saved
   root.querySelector('button').onclick=()=>panel.hidden=true
   async function refresh(){
     clearTimeout(wait)
@@ -940,8 +943,17 @@ function showThread(id){
     busyReading=true
     readAgain=false
     try{
-      const [{parent,messages,thinking,queued},unread]=await Promise.all([api(path+'?parent_id='+id),api('state/unread')])
+      const part=saved?.cursor?'&after='+encodeURIComponent(saved.cursor):''
+      const [data,unread]=await Promise.all([api(path+'?parent_id='+id+part),api('state/unread')])
       if(!open()||sending||readAgain)return
+      if(data.reset){
+        // Replies are always shown in full.
+        saved=null
+        readAgain=true
+        return
+      }
+      saved=merged(saved,data)
+      const {parent,thinking,queued}=data,{messages}=saved
       connection()
       viewed(unread,id)
       working(busy,thinking,[parent,...messages])
@@ -1005,26 +1017,27 @@ async function poll(v){
   if(reading===v){again=true;return}
   reading=v
   again=false
-  const id=current.id
+  const id=current.id,cursor=opened.get(id)?.cursor
+  const part=current.kind==='shared_space'?'':cursor?'?after='+encodeURIComponent(cursor):'?limit='+pageSize
   try{
-    const [data,unread]=await Promise.all([document.hidden&&last?null:api(thread()),api('state/unread')])
+    const [data,unread]=await Promise.all([document.hidden&&last?null:api(thread()+part),api('state/unread')])
     if(v!==version||again)return
     connection()
     if(!data)return badges(unread)
-    const {messages,thinking,queued}=data
+    const {thinking,queued}=data,chat=merged(opened.get(id),data)
     if(current.kind==='shared_space'){
       badges(unread)
     }else{
       viewed(unread)
     }
-    working($('thinking'),thinking,messages)
+    working($('thinking'),thinking,chat.messages)
     $('send').disabled=current.kind==='shared_space'&&!current.can_post
     sendButtons($('send'),null,!!thinking)
     drawQueue($('queued'),queued,thread(),'',()=>{if(current?.id===id)poll(version)})
     opened.delete(id)
-    opened.set(id,messages)
+    opened.set(id,chat)
     if(opened.size>20)opened.delete(opened.keys().next().value)
-    drawChat(messages,v)
+    drawChat(chat,v)
   }catch(error){
     if(v!==version)return
     // Someone who lost access must not keep reading a saved copy.
@@ -1042,9 +1055,53 @@ async function poll(v){
     }
   }
 }
-function drawChat(messages,v){
-  const tail=messages.at(-1)?.id||'empty'
-  const key=tail+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
+// Adds what changed to the messages the page has. A changed message that is not loaded is older than all of them.
+// It is kept aside, because an older page that is already on its way can still hold the version before the change.
+function merged(saved,data){
+  if(!saved?.cursor||!data.cursor||data.reset)return {messages:data.messages,cursor:data.cursor,more:data.has_more}
+  const messages=[...saved.messages],newest=messages.at(-1),skipped=new Map(saved.skipped)
+  for(const m of data.messages){
+    const i=messages.findIndex(x=>x.id===m.id)
+    if(i>=0)messages[i]=m
+    else if(!newest||m.created_at>=newest.created_at)messages.push(m)
+    else skipped.set(m.id,m)
+  }
+  return {...saved,messages,skipped,cursor:data.cursor}
+}
+const chatKey=messages=>messages[0]?.id+':'+messages.at(-1)?.id+':'+messages.reduce((n,m)=>n+(m.reply_count||0),0)
+// Reads the page before the first message when the reader comes near it. What is on the screen stays where it is.
+let readingOlder=false
+async function loadOlder(){
+  const log=$('log'),id=current?.id,first=opened.get(id)?.messages[0]?.id
+  if(readingOlder||!opened.get(id)?.more||log.scrollTop>600)return
+  readingOlder=true
+  log.dataset.older=t('loadingNow')
+  try{
+    const page=await api(thread()+'?limit='+pageSize+'&before='+encodeURIComponent(first))
+    setTimeout(loadOlder)
+    const saved=opened.get(id)
+    if(saved?.messages[0]?.id!==first)return
+    const shown=current?.id===id&&last===chatKey(saved.messages)
+    const older=page.messages.map(m=>saved.skipped?.get(m.id)||m)
+    for(const m of older)saved.skipped?.delete(m.id)
+    saved.messages=[...older,...saved.messages]
+    saved.more=page.has_more
+    if(!shown)return
+    last=chatKey(saved.messages)
+    const top=log.firstElementChild,place=top.getBoundingClientRect().top
+    delete log.dataset.older
+    top.insertAdjacentHTML('beforebegin',older.map(m=>bubble(m)).join(''))
+    log.scrollTop+=top.getBoundingClientRect().top-place
+  }catch(error){
+    if(current?.id===id)connection(error)
+  }finally{
+    readingOlder=false
+    delete log.dataset.older
+  }
+}
+$('log').addEventListener('scroll',loadOlder,{passive:true})
+function drawChat({messages},v){
+  const tail=messages.at(-1)?.id||'empty',key=chatKey(messages)
   if(last===key)return
   last=key
   $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
@@ -1057,6 +1114,7 @@ function drawChat(messages,v){
   // A new reply count alone should not move the reader.
   if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
   newest=tail
+  loadOlder()
 }
 // Shows a message at once, in the queue while a bot replies. done keeps it until the next read and undo removes it.
 function showSent(log,queue,text,files=[],shared=false){

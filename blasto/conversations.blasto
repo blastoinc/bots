@@ -1,5 +1,5 @@
 // Conversation archive, restore and delete decisions. The host supplies tenant facts.
-import { Facts, bool, flag, quoted, record, text } from "./facts.blasto";
+import { Facts, bool, flag, number, quoted, record, text } from "./facts.blasto";
 import { yesNo } from "./text.blasto";
 
 export function conversationView(raw: string): string {
@@ -65,4 +65,24 @@ export function chatStatus(raw: string): string {
     if (flag(input, "working")) return "working";
     if (flag(input, "asking")) return "needs_input";
     return text(input, "sender") === "bot" ? "done" : "";
+}
+
+// Which part of a conversation a request reads. Without a size, a place or a cursor it gets the whole conversation,
+// as older apps expect. A page has 50 messages unless the client asks for 1 to 200.
+export function messagePage(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const sized = flag(input, "sized");
+    const limit = sized ? number(input, "limit") : 50.0;
+    const older = flag(input, "before");
+    const changes = flag(input, "after");
+    let read = older ? "older" : changes ? "changes" : sized ? "newest" : "all";
+    if (limit < 1.0 || limit > 200.0 || (older && changes)) read = "invalid";
+    return record(["read", quoted(read), "limit", JSON.stringify(limit), "most", "200"]);
+}
+
+// A cursor from a restored, deleted or differently worded conversation cannot say what changed, and after a long
+// absence the newest page is smaller than everything that was missed.
+export function messageChanges(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "known") && number(input, "added") <= 200.0 ? "changes" : "reset";
 }

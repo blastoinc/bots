@@ -55,6 +55,7 @@ const capabilities = {
   context_budget: true,
   conversation_archive: true,
   chat_steer_queue: true,
+  message_updates: true,
   ...contract.capabilities,
   ...Object.fromEntries(apiInfo.capabilities.map(key => [key, true])),
   ...collaborationCapabilities,
@@ -165,6 +166,7 @@ const json = Response.json.bind(Response)
 const uuid = () => crypto.randomUUID()
 const messagePrefix = (thread: string, parent?: string) =>
   parent ? "reply/" + thread + "/" + parent + "/" : "msg/" + thread + "/"
+const messageKey = (prefix: string, seq: number) => prefix + String(seq).padStart(16, "0")
 const usageKey = (thread: string, parent?: string) => "usage/" + thread + (parent ? "/" + parent : "")
 const workKey = (thread: string, parent?: string) => "work/" + thread + (parent ? "/" + parent : "")
 // Zero-padded keys keep the list in the order the messages were queued.
@@ -444,6 +446,73 @@ class Workspace {
     ).reverse()
   }
 
+  // Newest first and in parts, so finding a recent message does not load the whole conversation.
+  private *newestFirst(thread: string, parent?: string, end?: string) {
+    let rows: [string, Message][]
+    do {
+      rows = Array.from(this.db.list<Message>({ prefix: messagePrefix(thread, parent), reverse: true, limit: 200, ...(end && { end }) }))
+      yield* rows
+      end = rows.at(-1)?.[0]
+    } while (rows.length === 200)
+  }
+
+  private find(thread: string, id: string, parent?: string) {
+    for (const row of this.newestFirst(thread, parent)) if (row[1].id === id) return row
+  }
+
+  // Only adding, deleting a conversation and restoring a snapshot write messages. A reply also changes the count on its
+  // parent, which changed/ remembers. The cursor names the newest write the reader has seen, the last message at that
+  // point, the language of the notices and the number of restores, so an old or foreign cursor never fits by accident.
+  readMessages(thread: string, query: URLSearchParams, lang: Language, parent?: string) {
+    const prefix = messagePrefix(thread, parent), limit = Number(query.get("limit")), before = query.get("before"), after = query.get("after")
+    const page = JSON.parse(recall("message-page", {
+      sized: query.has("limit"), limit: Number.isSafeInteger(limit) ? limit : -1, before: before !== null, after: after !== null,
+    })) as { read: "all" | "newest" | "older" | "changes" | "invalid", limit: number, most: number }
+    check(page.read !== "invalid")
+    const seq = this.db.get<number>("seq") || 0, restores = this.db.get<number>("restores") ?? 0
+    const counts = parent ? {} : this.replyCounts(thread)
+    const mark = (at: number, last?: Message) => [at.toString(36), last?.id.slice(0, 8) ?? "", lang, restores].join(".")
+    const view = (rows: Message[], at: number, last = rows.at(-1)) => ({
+      messages: rows.map(m => ({
+        ...m, ...(m.sender_type === "system" && { text: localize(m.text, lang) }), ...(counts[m.id] && { reply_count: counts[m.id] }),
+      })),
+      cursor: mark(at, last),
+    })
+    const newest = (end?: string) => {
+      const rows = Array.from(this.db.list<Message>({ prefix, reverse: true, limit: page.limit + 1, ...(end && { end }) })).reverse()
+      const has_more = rows.length > page.limit
+      return { rows: has_more ? rows.slice(1) : rows, has_more }
+    }
+    if (page.read === "all") return view(this.messages(thread, undefined, parent), seq)
+    if (page.read === "older") {
+      const end = this.find(thread, before!, parent)?.[0]
+      check(end, en.missing)
+      const { rows, has_more } = newest(end)
+      // This cursor marks the page itself. A reader keeps the one from its newest read.
+      return { ...view(rows.map(x => x[1]), Number(rows.at(-1)?.[0].slice(prefix.length) ?? 0)), has_more }
+    }
+    if (page.read === "changes") {
+      const at = parseInt(after!, 36)
+      const inRange = at >= 0 && at <= seq
+      const [last] = inRange ? this.db.list<Message>({ prefix, reverse: true, limit: 1, end: messageKey(prefix, at + 1) }) : []
+      const added = inRange ? Array.from(this.db.list<Message>({ prefix, startAfter: messageKey(prefix, at), limit: page.most + 1 }), x => x[1]) : []
+      if (decide("message-changes", { known: inRange && after === mark(at, last?.[1]), added: added.length }) === "changes") {
+        const changed = parent ? {} : this.db.get<Record<string, number>>("changed/" + thread) ?? {}
+        const ids = new Set(Object.keys(changed).filter(id => changed[id] > at))
+        for (const m of added) ids.delete(m.id)
+        const older: Message[] = []
+        if (ids.size) for (const [, m] of this.newestFirst(thread, undefined, messageKey(prefix, at + 1))) {
+          if (!ids.delete(m.id)) continue
+          older.unshift(m)
+          if (!ids.size) break
+        }
+        return view([...older, ...added], seq, added.at(-1) ?? last?.[1])
+      }
+    }
+    const { rows, has_more } = newest()
+    return { ...view(rows.map(x => x[1]), seq), has_more, ...(page.read === "changes" && { reset: true }) }
+  }
+
   replyCounts(thread: string) {
     return this.db.get<Record<string, number>>("replies/" + thread) ?? {}
   }
@@ -502,6 +571,7 @@ class Workspace {
     for (const prefix of ["msg/", "reply/", "queue/msg/", "queue/reply/"])
       for (const [key] of this.db.list({ prefix: prefix + id + "/" })) this.db.delete(key)
     this.db.delete("replies/" + id)
+    this.db.delete("changed/" + id)
     this.db.delete(usageKey(id))
     for (const [key] of this.db.list({ prefix: usageKey(id) + "/" })) this.db.delete(key)
     this.db.delete("archive/" + id)
@@ -686,10 +756,11 @@ class Workspace {
     const msg: Message = {
       id: uuid(), thread, sender_type, sender, text, hop, to, created_at: new Date().toISOString(), ...extra,
     }
-    this.db.put(messagePrefix(thread, msg.parent_id) + String(seq).padStart(16, "0"), msg)
+    this.db.put(messageKey(messagePrefix(thread, msg.parent_id), seq), msg)
     if (msg.parent_id && sender_type !== "system") {
       const counts = this.replyCounts(thread)
       this.db.put("replies/" + thread, { ...counts, [msg.parent_id]: (counts[msg.parent_id] ?? 0) + 1 })
+      this.db.put("changed/" + thread, { ...this.db.get<Record<string, number>>("changed/" + thread), [msg.parent_id]: seq })
     }
     if (sender_type === "bot") {
       const counts = this.unreadCounts()
@@ -1013,13 +1084,14 @@ class Workspace {
       check(!this.busy(), en.wait)
       check(seq === this.db.get("seq") && this.unchanged(team), "Workspace changed. Retry restore.")
       for (const [key] of this.works()) this.db.delete(key)
-      for (const prefix of ["msg/", "reply/", "replies/", "icon/", "usage/", "queue/msg/", "queue/reply/"])
+      for (const prefix of ["msg/", "reply/", "replies/", "changed/", "icon/", "usage/", "queue/msg/", "queue/reply/"])
         for (const [key] of this.db.list({ prefix })) this.db.delete(key)
       for (const [key, msg] of data.messages) this.db.put(key, msg)
       for (const [key, icon] of data.icons ?? []) this.db.put(key, icon)
       for (const [key, counts] of data.replies ?? []) this.db.put(key, counts)
       this.db.put("unread", data.unread ?? {})
       this.db.put("seq", data.seq)
+      this.db.put("restores", (this.db.get<number>("restores") ?? 0) + 1)
       this.db.put("team", restored)
       return ok({ restored: snapshot.id })
     }
@@ -1286,9 +1358,8 @@ class Workspace {
       const room = rooms.find((r) => r.id === id)
       const parentId: unknown = route === "threads" ? searchParams.get("parent_id") || d.parent_id || undefined : undefined
       check(parentId === undefined || typeof parentId === "string")
-      const parent = parentId
-        ? this.messages(id).find((m) => m.id === parentId && m.sender_type !== "system")
-        : undefined
+      const found = parentId ? this.find(id, parentId)?.[1] : undefined
+      const parent = found?.sender_type === "system" ? undefined : found
       const busy = this.db.get<Work>(workKey(id, parentId))
       const save = (value: unknown) => {
         this.db.put("team", team)
@@ -1362,19 +1433,12 @@ class Workspace {
           }
         }
         if (route === "threads" && sub === "messages" && !fileId && (bot || room)) {
-          const localized = (m: Message) => m.sender_type === "system" ? { ...m, text: localize(m.text, lang) } : m
-          if (parentId) {
-            check(parent, "Message not found")
-            return json({
-              parent, messages: this.messages(id, undefined, parentId).map(localized), thinking: !!busy, vibe: vibe.linked(id),
-              queued: this.queueView(id, parentId),
-              context_usage: this.db.get<ContextUsage>(usageKey(id, parentId)),
-            })
-          }
-          const counts = this.replyCounts(id)
-          const messages = this.messages(id).map(localized).map((m) => (counts[m.id] ? { ...m, reply_count: counts[m.id] } : m))
-          return json({ messages, thinking: !!busy, vibe: vibe.linked(id), queued: this.queueView(id),
-            context_usage: this.db.get<ContextUsage>(usageKey(id)) })
+          check(!parentId || parent, "Message not found")
+          return json({
+            parent, ...this.readMessages(id, searchParams, lang, parent?.id), thinking: !!busy, vibe: vibe.linked(id),
+            queued: this.queueView(id, parent?.id),
+            context_usage: this.db.get<ContextUsage>(usageKey(id, parent?.id)),
+          })
         }
         if (route === "threads" && sub === "context" && !fileId && (bot || room)) {
           check(!parentId || parent, "Message not found")

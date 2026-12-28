@@ -25,9 +25,9 @@ function memory() {
     get: key => structuredClone(data.get(key)),
     put: (key, value) => data.set(key, structuredClone(value)),
     delete: key => data.delete(key),
-    list: ({ prefix = "", reverse } = {}) => {
-      const rows = [...data].filter(([key]) => key.startsWith(prefix)).sort()
-      return reverse ? rows.reverse() : rows
+    list: ({ prefix = "", startAfter = "", end, reverse, limit } = {}) => {
+      const rows = [...data].filter(([key]) => key.startsWith(prefix) && key > startAfter && (end === undefined || key < end)).sort()
+      return (reverse ? rows.reverse() : rows).slice(0, limit)
     },
   }
 }
@@ -36,7 +36,8 @@ const appIds = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
 
 /** Opens a page against the real app, with a phone or desktop viewport. */
 async function open(t, { page = html("en"), url = "https://bots.test/", phone = false, reply = () => undefined } = {}) {
-  const app = new App(memory(), {}, async () => { throw Error("offline") })
+  const db = memory()
+  const app = new App(db, {}, async () => { throw Error("offline") })
   const calls = [], errors = []
   let closed = false
   const virtualConsole = new VirtualConsole()
@@ -84,7 +85,7 @@ async function open(t, { page = html("en"), url = "https://bots.test/", phone = 
   t.after(() => { closed = true; dom.window.close() })
   const { window } = dom, { document } = window
   const $ = id => document.getElementById(id)
-  return { window, document, $, calls, errors, toasts: () => Array.from(document.querySelectorAll(".toast-message"), x => x.textContent) }
+  return { window, document, $, calls, errors, db, toasts: () => Array.from(document.querySelectorAll(".toast-message"), x => x.textContent) }
 }
 async function workspace(t, options = {}) {
   const page = await open(t, options)
@@ -543,7 +544,7 @@ test("chat shows plain status and keeps technical detail in closed toggles", asy
   const user = { id: "u1", sender: "You", sender_type: "user", text: "Read this", created_at: now, attachments: [] }
   let messages = [user], thinking = true
   const page = await workspace(t, { reply: ({ path, method }) =>
-    method === "GET" && path.endsWith("/messages") ? Response.json({ messages, thinking, context_usage: {
+    isRead({ path, method }) ? Response.json({ messages, thinking, context_usage: {
       model: "claude-opus-5-6", context_window: 200000, reply_budget: 16384, input_budget: 183616, used_tokens: 91808, utilization_pct: 50,
       level: "low", memories_included: 1, memories_total: 2, files_included: 0, files_total: 0, recent_messages: 1, summarized_messages: 0,
     } }) : undefined })
@@ -832,7 +833,7 @@ function tabs({ window, document }) {
     document.dispatchEvent(new window.Event("visibilitychange"))
   }
 }
-const isRead = c => c.method === "GET" && c.path.endsWith("/messages")
+const isRead = c => c.method === "GET" && /\/messages(\?|$)/.test(c.path)
 const isSend = c => c.method === "POST" && c.path.endsWith("/messages")
 const held = () => {
   const gate = {}
@@ -897,6 +898,136 @@ test("chat reads never overlap, and a request made meanwhile runs right after", 
   await until(() => reads() === 2, "one more read")
   await wait(50)
   assert.equal(reads(), 2)
+})
+
+/** Gives the chat list a size, because jsdom has no layout. Every message is 100 pixels high. */
+function layout({ $, window }) {
+  const log = $("log")
+  Object.defineProperty(log, "scrollHeight", { get: () => log.children.length * 100 })
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { top: this.parentNode === log ? [...log.children].indexOf(this) * 100 - log.scrollTop : 0 }
+  }
+  return log
+}
+
+test("a chat opens with its newest messages, loads older ones in place and then reads only changes", async t => {
+  const page = await workspace(t)
+  const { $, window, calls, errors, db } = page
+  const log = layout(page), shown = () => Array.from(log.querySelectorAll(".bubble"), x => Number(x.textContent.match(/\d+/)[0]))
+  const add = (from, to) => {
+    for (let i = from; i <= to; i++) db.put("msg/engineer/" + String(i).padStart(16, "0"), { id: "m" + i, thread: "engineer", sender_type: "user",
+      sender: "You", text: String(i), hop: 0, created_at: new Date(1.7e12 + i).toISOString() })
+    db.put("seq", to)
+  }
+  add(1, 120)
+  const reads = () => calls.filter(c => isRead(c) && c.path.includes("/engineer/")).map(c => c.path.split("?")[1])
+  window.select("engineer")
+  await until(() => shown().length === 50, "newest page")
+  assert.deepEqual([shown()[0], shown().at(-1), log.scrollTop], [71, 120, 5000])
+  assert.deepEqual(reads(), ["limit=50"])
+  // Coming near the top brings the page before it. The message on the screen keeps its place.
+  log.scrollTop = 300
+  const reading = log.children[3]
+  log.dispatchEvent(new window.Event("scroll"))
+  assert.equal(log.dataset.older, en.loadingNow)
+  log.dispatchEvent(new window.Event("scroll"))
+  await until(() => shown().length === 100, "older page")
+  assert.equal(reading.getBoundingClientRect().top, 0)
+  assert.equal(log.dataset.older, undefined)
+  await wait(20)
+  assert.deepEqual([shown()[0], reads().length], [21, 2], "One read at a time, and none while the reader is far from the top")
+  // The next read asks only for changes.
+  add(121, 121)
+  await window.eval("poll(version)")
+  assert.match(reads().at(-1), /^after=/)
+  assert.deepEqual([shown().length, shown()[0], shown().at(-1)], [101, 21, 121])
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  await until(() => shown().length === 121, "first page")
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  await wait(20)
+  assert.equal(reads().length, 4, "Nothing is left to load")
+  // A reply on a message that is loaded shows its count, wherever it is.
+  window.eval("api('threads/engineer/messages','POST',{text:'Reply',parent_id:'m5'})")
+  await until(() => db.get("replies/engineer"), "reply")
+  await window.eval("poll(version)")
+  assert.match(log.children[4].textContent, /1/)
+  assert.ok(log.querySelector('[data-reply="m5"]'))
+  assert.equal(shown().length, 121)
+  // Coming back shows everything that was loaded, then asks for changes.
+  window.select("chief")
+  window.select("engineer")
+  assert.equal(shown().length, 121)
+  await until(() => !$("send").disabled, "read again")
+  assert.match(reads().at(-1), /^after=/)
+  assert.deepEqual(errors, [])
+})
+
+test("a chat that started over is replaced, and short pages load older ones until the screen is full", async t => {
+  const messages = Array.from({ length: 60 }, (_, i) => ({ id: "m" + i, sender_type: "user", sender: "You", text: "Line " + i, created_at: new Date(1.7e12 + i).toISOString() }))
+  let answer = { messages: messages.slice(50), has_more: true, cursor: "a", thinking: false }
+  const page = await workspace(t, { reply: c => !isRead(c) ? undefined : Response.json(c.path.includes("before=m50")
+    ? { messages: messages.slice(0, 50), has_more: false, cursor: "old", thinking: false } : answer) })
+  const { $, window, calls } = page
+  window.select("chief")
+  await until(() => $("log").querySelectorAll(".bubble").length === 60, "both pages")
+  answer = { messages: [], cursor: "b", thinking: false }
+  await window.eval("poll(version)")
+  assert.match(calls.filter(isRead).at(-1).path, /after=a$/, "An older page never moves the cursor back")
+  answer = { messages: [{ ...messages[3], text: "Changed", reply_count: 2 }, { ...messages[1], id: "unknown" }, { ...messages[59], id: "new", text: "New" }], cursor: "c", thinking: false }
+  await window.eval("poll(version)")
+  const text = $("log").textContent
+  assert.match(text, /Changed/)
+  assert.match(text, /New/)
+  assert.equal($("log").querySelectorAll(".bubble").length, 61, "A changed message that is not loaded stays out")
+  answer = { reset: true, messages: [messages[0]], has_more: false, cursor: "d", thinking: false }
+  await window.eval("poll(version)")
+  assert.equal($("log").querySelectorAll(".bubble").length, 1)
+})
+
+test("a change to an older message is kept while the page that holds it is still on its way", async t => {
+  const page = await workspace(t), { $, window, calls, errors, db } = page
+  const log = layout(page), count = id => log.querySelector('[data-reply="' + id + '"]')?.textContent
+  for (let i = 1; i <= 120; i++) db.put("msg/engineer/" + String(i).padStart(16, "0"), { id: "m" + i, thread: "engineer", sender_type: "user",
+    sender: "You", text: "Line " + i, hop: 0, created_at: new Date(1.7e12 + i).toISOString() })
+  db.put("seq", 120)
+  // The server answers the older page at once, but the answer takes a while to arrive.
+  const request = window.fetch
+  let arrive
+  const slow = new Promise(resolve => { arrive = resolve })
+  window.fetch = async (path, init) => {
+    const res = await request(path, init)
+    if (path.endsWith("before=m71")) await slow
+    return res
+  }
+  const reply = parent_id => window.eval("api('threads/engineer/messages','POST',{text:'Reply',parent_id:'" + parent_id + "'})")
+  window.select("engineer")
+  await until(() => log.querySelectorAll(".bubble").length === 50, "newest page")
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  await until(() => calls.some(c => c.path.endsWith("before=m71")), "older page asked for")
+  await wait(20)
+  // One change is in the page on its way, the other in the page before that one. Both reach the page first.
+  await reply("m40")
+  await reply("m10")
+  await window.eval("poll(version)")
+  assert.equal(log.querySelectorAll(".bubble").length, 50, "Neither message is loaded yet")
+  arrive()
+  await until(() => log.querySelectorAll(".bubble").length === 100, "older page")
+  assert.match(count("m40"), /^1/, "The new count, not the one the page was sent with")
+  assert.equal(log.querySelectorAll("[data-reply]").length, 1)
+  // It was used once. From here on newer changes win.
+  assert.deepEqual(window.eval("[...opened.get('engineer').skipped.keys()].join()"), "m10")
+  await reply("m40")
+  await window.eval("poll(version)")
+  assert.match(count("m40"), /^2/)
+  log.scrollTop = 0
+  log.dispatchEvent(new window.Event("scroll"))
+  await until(() => log.querySelectorAll(".bubble").length === 120, "first page")
+  assert.match(count("m10"), /^1/)
+  assert.equal(window.eval("opened.get('engineer').skipped.size"), 0)
+  assert.deepEqual(errors, [])
 })
 
 test("a sent message shows at once and stays until the chat is read again", async t => {

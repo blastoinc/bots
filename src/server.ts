@@ -5,6 +5,7 @@ import { runtime, cookieValues } from "./runtime.ts"
 import { builtin, storage, type Settings } from "./adapters/storage.ts"
 import { objects } from "./adapters/object-storage.ts"
 import { email } from "./adapters/email.ts"
+import { compression } from "./adapters/compression.ts"
 import type { LicenseConfig } from "./licensing.ts"
 
 interface Incoming extends AsyncIterable<Uint8Array> {
@@ -57,6 +58,7 @@ export async function start(env: Settings) {
   }
   const app = new App(db, config, schedule, engine, database)
   const service = runtime(app, db, config, schedule, database)
+  const compress = await compression()
   await schedule(db.get<number>("native/alarm") ?? Date.now())
   const server = createServer(async (incoming: Incoming, outgoing: Outgoing) => {
     try {
@@ -79,7 +81,7 @@ export async function start(env: Settings) {
       const request = new Request(base.origin + incoming.url, {
         method: incoming.method, headers, body: length ? new Blob(chunks) : undefined,
       })
-      const response = await service.fetch(request)
+      const response = await compress(request, await service.fetch(request))
       outgoing.statusCode = response.status
       response.headers.forEach((value, key) => {
         if (key !== "set-cookie") outgoing.setHeader(key, value)

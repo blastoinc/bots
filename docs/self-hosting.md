@@ -59,6 +59,8 @@ minified server bundle.
   for process liveness. SIGTERM and SIGINT drain requests and alarm work.
   Native requests are buffered with a 36 MiB limit, enough for a 25 MB file
   sent as base64. Allow the same size in the reverse proxy.
+  Bots compresses its answers itself and leaves out those that hold a new session
+  or token. Keep compression off in the reverse proxy.
 - For a private local install set `BLASTO_LOCAL_MODE=true` and open
   http://127.0.0.1:8080. Only localhost, its subdomains, 127.0.0.1 and
   [::1] allow HTTP cookies and loopback CORS. Keep the listener private.

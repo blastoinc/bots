@@ -1,6 +1,7 @@
-// How long a browser may keep the shared Blasto UI files. Only they reach this rule: pages, API answers and
-// anything with account data stay no-store.
-import { Facts, flag, text } from "./facts.blasto";
+// How long a browser may keep the public files, and how the Node server compresses its answers. Pages, API answers
+// and anything with account data stay no-store.
+import { bool, Facts, flag, number, record, text } from "./facts.blasto";
+import { quality } from "./language.blasto";
 
 /// An address that names the current content never changes, so it stays for a year.
 /// A missing, old or invented version gets a short life and an ETag.
@@ -18,4 +19,41 @@ export function assetSeen(raw: string): boolean {
     } else {
         return false;
     }
+}
+
+// The encoding with the highest weight. Brotli wins a tie because its result is smaller.
+export function acceptedEncoding(header: string): string {
+    let br = -1.0;
+    let gzip = -1.0;
+    let any = 0.0;
+    for (const entry of header.split(",")) {
+        const parts: string[] = entry.split(";");
+        const name = (parts[0] ?? "").trim().toLowerCase();
+        const weight = quality(parts.slice(1, parts.length));
+        if (name === "br") br = weight;
+        if (name === "gzip") gzip = weight;
+        if (name === "*") any = weight;
+    }
+    if (br < 0.0) br = any;
+    if (gzip < 0.0) gzip = any;
+    if (br > 0.0 && br >= gzip) return "br";
+    return gzip > 0.0 ? "gzip" : "";
+}
+
+/// How the Node server compresses an answer. Public files are the same for everyone, so they are always compressed,
+/// once and with the most effort. The size of a compressed answer can give away a secret when someone else chooses
+/// the requests (BREACH). Another website can only send requests with the cookies of a person, and the browser marks
+/// them. So private answers are compressed only for the app itself or a client that sends its token in a header, and
+/// never when they start a session, answer a change, which can return a new key, or say no-transform.
+export function compression(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const open = flag(input, "public");
+    const kind = (text(input, "type").split(";")[0] ?? "").trim().toLowerCase();
+    const status = number(input, "status");
+    const possible = ["text/html", "text/css", "text/javascript", "application/json", "image/svg+xml"].includes(kind)
+        && text(input, "method") === "GET" && (status === 200.0 || status === 304.0) && !flag(input, "fixed") && !flag(input, "cookie");
+    const own = flag(input, "bearer") || ["same-origin", "none"].includes(text(input, "site"));
+    const encoding = possible && (open || own) ? acceptedEncoding(text(input, "accept")) : "";
+    const level = encoding === "gzip" ? (open ? "9" : "6") : (open ? "11" : "5");
+    return record(["vary", bool(possible), "encoding", JSON.stringify(encoding), "level", level, "least", "1024"]);
 }

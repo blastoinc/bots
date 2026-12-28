@@ -50,11 +50,13 @@ export function ssoRefusal(raw: string): string {
     return JSON.stringify(refusal);
 }
 
-// Core confirms a session at most every 15 seconds.
+// Core confirms a session at most every 15 seconds. From 10 seconds on, a request starts the next check early and does not wait for it.
 export function ssoSession(raw: string): string {
     const session: Facts = JSON.parse(raw);
     if (number(session, "until") <= number(session, "now") || flag(session, "revoked")) return "end";
-    return number(session, "now") - number(session, "checked_at") < 15000.0 ? "fresh" : "check";
+    const age = number(session, "now") - number(session, "checked_at");
+    if (age < 10000.0) return "fresh";
+    return age < 15000.0 ? "early" : "check";
 }
 
 // Five attempts in 15 minutes. The first number is the current time, followed by earlier attempts.

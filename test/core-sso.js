@@ -32,7 +32,7 @@ const noAccess = { ...member, app_role: "none", permissions: [] }
 const installer = { ...member, sub: "owner", username: "owner", core_role: "owner", app_role: "admin" }
 
 function client(settings = {}, base = origin) {
-  const map = new Map(), calls = [], jar = new Map()
+  const map = new Map(), calls = [], jar = new Map(), tasks = []
   const db = {
     get: key => structuredClone(map.get(key)),
     put: (key, value) => { map.set(key, structuredClone(value)) },
@@ -73,7 +73,7 @@ function client(settings = {}, base = origin) {
       method, body: body instanceof URLSearchParams ? body : JSON.stringify(body),
       headers: { ...(cookies && jar.size && { Cookie: [...jar].map(item => item.join("=")).join("; ") }), ...headers },
     })
-    const admitted = await gate(request, db, via, env)
+    const admitted = await gate(request, db, via, env, task => tasks.push(task))
     const response = admitted instanceof Response ? admitted : await app.fetch(admitted ?? request)
     if (cookies) for (const header of response.headers.getSetCookie()) {
       const [, name, value] = header.match(/^([^=]+)=([^;]*)/)
@@ -99,6 +99,8 @@ function client(settings = {}, base = origin) {
   }
   return {
     core, map, db, jar, send, start, silent, callback,
+    /** Waits for work that no request waited for. */
+    settled: () => Promise.all(tasks.splice(0)),
     async login(user = member) {
       core.user = user
       jar.delete("__Host-team")
@@ -224,6 +226,146 @@ test("requests that arrive together share one Core check, and a refusal ends the
   c.core.user = noAccess
   assert.deepEqual(await together(), [401, 401, 401])
   assert.deepEqual(c.sessions(), [])
+})
+
+test("an active session is confirmed from 10 seconds on without anyone waiting", async t => {
+  const c = client(), advance = clock(t)
+  await c.login()
+  const start = c.count("/introspect"), answer = c.core.fetch
+  let release
+  const hold = () => {
+    const held = new Promise(resolve => { release = resolve })
+    c.core.fetch = async request => { await held; return answer(request) }
+  }
+  advance(9900)
+  assert.equal(await c.state(), 200)
+  await c.settled()
+  assert.equal(c.count("/introspect"), start, "Nothing to ask before 10 seconds, and nobody asks without a request")
+  hold()
+  advance(200)
+  assert.deepEqual(await Promise.all([c.state(), c.state()]), [200, 200])
+  assert.equal(await c.state(), 200)
+  release()
+  await c.settled()
+  assert.equal(c.count("/introspect"), start + 1, "One question at a time")
+  // Active all the time, so no request ever waits for the held answers.
+  for (let i = 0; i < 3; i++) {
+    hold()
+    advance(12000)
+    assert.equal(await c.state(), 200)
+    release()
+    await c.settled()
+  }
+  assert.equal(c.count("/introspect"), start + 4)
+  advance(60000)
+  hold()
+  let done = false
+  const late = c.state().finally(() => { done = true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(done, false, "After a pause the first request waits")
+  release()
+  assert.equal(await late, 200)
+})
+
+test("15 seconds stay the limit while Core is slow or away", async t => {
+  const c = client(), advance = clock(t)
+  await c.login()
+  const answer = c.core.fetch
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  c.core.fetch = async request => { await held; return answer(request) }
+  advance(10001)
+  assert.equal(await c.state(), 200)
+  advance(5000)
+  let done = false
+  const late = c.state().finally(() => { done = true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(done, false)
+  release()
+  assert.equal(await late, 200)
+  await c.settled()
+  // The answer is as old as its question, which was asked 5 seconds ago.
+  c.core.fetch = answer
+  const asked = c.count("/introspect")
+  c.core.down = true
+  advance(5100)
+  assert.equal(await c.state(), 200)
+  await c.settled()
+  assert.equal(c.count("/introspect"), asked + 1)
+  advance(5000)
+  assert.equal(await c.state(), 503)
+  c.core.down = false
+  assert.equal(await c.state(), 200)
+})
+
+test("a refusal in the background counts at once, and a sign-out stays signed out", async t => {
+  const c = client(), advance = clock(t)
+  for (const user of [noAccess, { active: false }, { ...member, sub: "someone-else" }]) {
+    await c.login()
+    c.core.user = user
+    advance(10001)
+    assert.equal(await c.state(), 200)
+    await c.settled()
+    assert.deepEqual(c.sessions(), [])
+    assert.equal(await c.state(), 401)
+  }
+  await c.login()
+  const answer = c.core.fetch
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  c.core.fetch = async request => {
+    if (new URL(request.url).pathname === "/introspect") await held
+    return answer(request)
+  }
+  advance(10001)
+  const token = c.jar.get("__Host-team")
+  assert.equal(await c.state(), 200)
+  await c.send("/api/logout", post({}))
+  release()
+  await c.settled()
+  assert.deepEqual(c.sessions(), [])
+  assert.equal(await c.state({ Authorization: "Bearer " + token }), 401)
+})
+
+test("an answer ends every session of the Core session, and never replaces a later one", async t => {
+  const c = client(), advance = clock(t)
+  await c.login()
+  const [key] = c.sessions(), other = "sso_session:" + await digest("other")
+  const answer = c.core.fetch
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  c.core.fetch = async request => { const response = await answer(request); await held; return response }
+  advance(10001)
+  assert.equal(await c.state(), 200)
+  // Saved while the older answer was on its way.
+  const later = { ...c.map.get(key), role: "viewer", permissions: [], checked_at: Date.now() + 1 }
+  c.map.set(key, later)
+  release()
+  await c.settled()
+  assert.deepEqual(c.map.get(key), later)
+  c.core.fetch = answer
+  c.map.set(other, { ...later, checked_at: Date.now() })
+  c.core.user = noAccess
+  advance(10001)
+  assert.equal(await c.state(), 200)
+  await c.settled()
+  assert.deepEqual(c.sessions(), [], "A paired app with the same Core session is refused too")
+})
+
+test("a sign-in counts from the question to Core", async t => {
+  const c = client(), advance = clock(t), answer = c.core.fetch
+  c.core.fetch = async request => {
+    const response = await answer(request)
+    if (new URL(request.url).pathname === "/introspect") advance(7000)
+    return response
+  }
+  await c.login()
+  c.core.fetch = answer
+  const asked = c.count("/introspect")
+  c.core.down = true
+  advance(8001)
+  assert.equal(await c.state(), 503)
+  assert.equal(c.count("/introspect"), asked + 1)
 })
 
 test("each Core session is checked on its own", async t => {

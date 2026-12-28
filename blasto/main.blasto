@@ -304,6 +304,9 @@ test(dispatch("sso-callback", "{\"flags\":{\"silent\":true,\"has_code\":false},\
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":false,\"has_code\":false},\"texts\":{\"error\":\"login_required\"},\"numbers\":{},\"lists\":{}}") === "failed");
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":true,\"has_code\":false},\"texts\":{\"error\":\"access_denied\"},\"numbers\":{},\"lists\":{}}") === "denied");
 test(dispatch("sso-callback", "{\"flags\":{\"silent\":false,\"has_code\":true},\"texts\":{\"error\":\"\"},\"numbers\":{},\"lists\":{}}") === "continue");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":59999},\"lists\":{}}") === "fresh");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":64999},\"lists\":{}}") === "early");
+test(dispatch("sso-session", "{\"flags\":{\"revoked\":false},\"texts\":{},\"numbers\":{\"until\":90000,\"checked_at\":50000,\"now\":65000},\"lists\":{}}") === "check");
 test(dispatch("sso-cooldown", "[\"checked\"]") === "90");
 test(dispatch("sso-cooldown", "[\"signed_in\"]") === "0");
 test(dispatch("sso-cooldown", "[\"signed_out\"]") === "0");

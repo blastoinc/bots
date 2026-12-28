@@ -175,7 +175,7 @@ function targetsAnotherAccount(req: Request, path: string, db: SyncKvStorage) {
 
 /** Replaces the local owner account while CORE_SSO_URL is set. Returns the request to serve for other Core users. */
 async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env: SsoConfig, lang: Language,
-  read: (name: string) => string, denied: Denied, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
+  read: (name: string) => string, denied: Denied, defer?: (task: Promise<unknown>) => void, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const t = translator(lang)
   const { method } = req
@@ -207,7 +207,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
   // Paired apps keep the installation API key.
   const keyHash = db.get<string>("apiKey")
   const apiKey = !!keyHash && !!bearer && equal(await digest(bearer), keyHash)
-  const session = apiKey || !token ? null : await validateSession(db, token, env, http)
+  const session = apiKey || !token ? null : await validateSession(db, token, env, http, defer)
   const user = session && publicUser(session)
   if (get && path === ssoPath + "login") {
     if (apiKey || session) return new Response(null, { status: 302, headers: { ...noStore, Location: origin + "/" } })
@@ -294,7 +294,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   }
   if (env.CORE_SSO_URL) {
     try {
-      return await coreGate(req, db, http, env, lang, read, denied, identity)
+      return await coreGate(req, db, http, env, lang, read, denied, defer, identity)
     } catch (error) {
       if (!(error instanceof SsoError)) throw error
       if (get && (path === "/" || path === ssoPath + "login")) return signInPage(req, db, env, error)

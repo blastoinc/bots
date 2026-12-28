@@ -905,7 +905,8 @@ function layout({ $, window }) {
   const log = $("log")
   Object.defineProperty(log, "scrollHeight", { get: () => log.children.length * 100 })
   window.Element.prototype.getBoundingClientRect = function () {
-    return { top: this.parentNode === log ? [...log.children].indexOf(this) * 100 - log.scrollTop : 0 }
+    const top = this.parentNode === log ? [...log.children].indexOf(this) * 100 - log.scrollTop : 0
+    return { top, bottom: top + 100 }
   }
   return log
 }
@@ -984,6 +985,219 @@ test("a chat that started over is replaced, and short pages load older ones unti
   answer = { reset: true, messages: [messages[0]], has_more: false, cursor: "d", thinking: false }
   await window.eval("poll(version)")
   assert.equal($("log").querySelectorAll(".bubble").length, 1)
+})
+
+const line = (id, text = id, more) => ({ id, sender: "You", sender_type: "user", text, created_at: new Date(1.7e12 + Number(id.slice(1))).toISOString(), ...more })
+const spoken = (id, text, more) => line(id, text, { sender: "Ada", sender_type: "bot", ...more })
+const pointer = (page, element, pointerType = "mouse") => {
+  const event = new page.window.Event("pointerover", { bubbles: true })
+  event.pointerType = pointerType
+  element.dispatchEvent(event)
+}
+
+test("only new and changed messages are drawn again", async t => {
+  const human_question = { question: "Which one?", options: [{ value: "a", label: "A" }], input_type: "text" }
+  const chat = { messages: [line("m1"), spoken("m2", "**Done**"), line("m3"), spoken("m4", "Which one?", { human_question })], thinking: false }
+  const page = await workspace(t, { reply: c => isRead(c) ? Response.json(chat) : undefined })
+  const { $, window, errors } = page
+  await createBot(page, "Ada")
+  await until(() => $("log").children.length === 4, "chat")
+  const [one, two, three, four] = $("log").children
+  four.querySelector("[name=value]").value = "Half an answer"
+  chat.messages = [chat.messages[0], { ...chat.messages[1], reply_count: 2 }, ...chat.messages.slice(2), spoken("m5", "One more thing")]
+  await window.eval("poll(version)")
+  const now = [...$("log").children]
+  assert.equal(now.length, 5)
+  assert.deepEqual([now[0] === one, now[1] === two, now[2] === three, now[3] === four], [true, false, true, true])
+  assert.match(now[1].textContent, /2/)
+  assert.equal(four.querySelector("[name=value]").value, "Half an answer")
+  assert.equal(four.querySelectorAll("form").length, 1)
+  // An answer closes the question.
+  chat.messages = [...chat.messages, line("m6", "A")]
+  await window.eval("poll(version)")
+  assert.equal($("log").querySelector("form"), null)
+  assert.equal($("log").children[3], four)
+  chat.messages = []
+  await window.eval("poll(version)")
+  assert.equal($("log").querySelectorAll(".bubble").length, 0)
+  assert.ok($("log").querySelector(".empty"))
+  assert.deepEqual(errors, [])
+})
+
+test("a reader who scrolled up stays there, and every chat keeps its place, text and files", async t => {
+  for (const lang of ["en", "es"]) {
+    const chats = { chief: [], engineer: [] }
+    for (let i = 1; i <= 30; i++) for (const id in chats) chats[id].push(line("m" + i, id + " " + i))
+    const page = await workspace(t, { page: html(lang), reply: c => isRead(c) ? Response.json({ messages: chats[c.path.split("/")[3]], thinking: false }) : undefined })
+    const { $, window } = page, log = layout(page)
+    window.applyLanguage(lang)
+    window.select("chief")
+    await until(() => !$("send").disabled && log.children.length === 30, "chat")
+    assert.equal(log.scrollTop, 3000)
+    assert.equal($("toEnd").hidden, true)
+    log.scrollTop = 1040
+    log.dispatchEvent(new window.Event("scroll"))
+    assert.equal($("toEnd").hidden, false)
+    assert.equal($("toEnd").getAttribute("aria-label"), catalogs[lang].toNewest)
+    chats.chief = [...chats.chief, line("m31")]
+    await window.eval("poll(version)")
+    assert.deepEqual([log.children.length, log.scrollTop], [31, 1040])
+    $("draft").value = "For later"
+    window.eval("pending=[{file:new File(['x'],'note.txt')}];drawFiles()")
+    window.select("engineer")
+    await until(() => !$("send").disabled && log.children.length === 30, "other chat")
+    assert.deepEqual([$("draft").value, $("attachments").hidden, log.scrollTop, $("toEnd").hidden], ["", true, 3000, true])
+    // A new message at the end is followed.
+    chats.engineer = [...chats.engineer, line("m31")]
+    await window.eval("poll(version)")
+    assert.equal(log.scrollTop, 3100)
+    window.select("chief")
+    assert.deepEqual([$("draft").value, log.children.length, log.scrollTop], ["For later", 31, 1040])
+    assert.match($("attachments").textContent, /note\.txt/)
+    $("toEnd").click()
+    assert.equal(log.scrollTop, 3100)
+    // A failure from before goes above the text written since.
+    window.select("engineer")
+    window.giveBack("chief", "Sent first", [])
+    window.select("chief")
+    assert.equal($("draft").value, "Sent first\nFor later")
+  }
+})
+
+test("a chat starts loading when the pointer rests on it or a finger touches it", async t => {
+  const page = await workspace(t)
+  const { $, window, calls, db } = page
+  window.select("chief")
+  await until(() => !$("send").disabled, "ready")
+  for (const id of ["engineer", "chief"]) db.put("msg/" + id + "/0000000000000001", { id: "m1", thread: id, sender_type: "user", sender: "You", text: "Hello " + id, created_at: new Date().toISOString() })
+  db.put("seq", 1)
+  const button = id => $("nav").querySelector("[data-open=" + id + "]")
+  const reads = () => calls.filter(c => isRead(c) && c.path.includes("/engineer/")).map(c => c.path.split("?")[1])
+  // Passing over it is not enough.
+  pointer(page, button("engineer"))
+  pointer(page, button("chief"))
+  await wait(120)
+  assert.deepEqual(reads(), [])
+  pointer(page, button("engineer").querySelector(".t"))
+  await until(() => window.eval("opened.has('engineer')"), "loaded early")
+  assert.deepEqual(reads(), ["limit=50"])
+  assert.match($("topTitle").textContent, /Chief|Jefe/)
+  button("engineer").click()
+  assert.match($("log").textContent, /Hello engineer/, "The chat is there at once")
+  await until(() => !$("send").disabled, "current")
+  assert.match(reads()[1], /^after=/)
+  // A chat opened while it loads does not ask twice.
+  window.eval("opened.delete('chief')")
+  const before = calls.length
+  window.eval("prepare('chief')")
+  window.select("chief")
+  await until(() => !$("send").disabled, "ready again")
+  assert.equal(calls.slice(before).filter(isRead).length, 1)
+  window.eval("opened.delete('engineer')")
+  pointer(page, button("engineer"), "touch")
+  await until(() => window.eval("opened.has('engineer')"), "touched")
+})
+
+test("a chat shows outlines while it loads, and other views wait before they show progress", async t => {
+  for (const lang of ["en", "es"]) {
+    const gate = held()
+    const page = await workspace(t, { page: html(lang), reply: c => isRead(c) && c.path.includes("/engineer/") ? gate.answer : undefined })
+    const { $, window } = page
+    window.applyLanguage(lang)
+    window.select("engineer")
+    const outline = $("log").querySelector(".outline")
+    assert.equal(outline.getAttribute("aria-label"), catalogs[lang].loadingNow)
+    assert.equal(outline.getAttribute("role"), "status")
+    gate.open({ messages: [line("m1")], thinking: false })
+    await until(() => $("log").querySelector(".bubble"), "chat")
+    assert.equal($("log").querySelector(".outline"), null)
+    window.eval("showLoading($('live'))")
+    assert.ok($("live").firstChild.classList.contains("late"))
+  }
+})
+
+test("archive shows at once and goes back with a message after a failure", async t => {
+  let gate
+  const page = await workspace(t, { reply: c => /\/(un)?archive$/.test(c.path) ? gate.answer : undefined })
+  const { $, window, calls, toasts } = page
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  const id = window.eval("current.id"), row = () => $("nav").querySelector("[data-open='" + id + "']")
+  const choose = action => {
+    $("nav").querySelector("[data-chat-menu='" + id + "']").click()
+    $("chatMenu").querySelector("[data-chat-action=" + action + "]").click()
+  }
+  $("draft").value = "Not sent"
+  gate = held()
+  choose("archive")
+  await until(() => calls.some(c => c.path.endsWith("/archive")), "asked")
+  assert.equal(row(), null)
+  assert.notEqual(window.eval("current.id"), id)
+  assert.equal($("draft").value, "")
+  gate.open({ error: "Broken" }, 500)
+  await until(() => row(), "back in the list")
+  assert.equal(window.eval("current.id"), id)
+  assert.equal($("draft").value, "Not sent")
+  assert.ok(toasts().includes("Broken"))
+  gate = held()
+  choose("archive")
+  await wait(0)
+  assert.equal(row(), null)
+  gate.open({ ok: true })
+  await until(() => toasts().includes(en.archivedDone), "archived")
+  $("archivedToggle").click()
+  gate = held()
+  choose("unarchive")
+  await wait(0)
+  assert.equal(row(), null)
+  gate.open({ error: "Later" }, 503)
+  await until(() => row(), "archived again")
+})
+
+test("an approval closes its question at once, and a failure is shown where the action started", async t => {
+  let status = 200
+  const gate = [], approval = { id: "a1", status: "pending", preview: { summary: "Send the report" } }
+  const page = await workspace(t, { reply: c => {
+    if (c.path.includes("/trust/approvals/")) { const g = held(); gate.push(g); return g.answer }
+    if (isSend(c)) return Response.json(c.body.approval_id ? { id: "sent" } : { error: "Approval needed", code: "approval_required", approval }, { status: c.body.approval_id ? status : 409 })
+  } })
+  const { $, calls } = page
+  await createBot(page, "Ada")
+  await until(() => !$("send").disabled, "ready")
+  const ask = async button => {
+    $("draft").value = "Send it"
+    $("send").click()
+    await until(() => $("modal").open && $(button), "question")
+    assert.match($("modal").textContent, /Send the report/)
+    $(button).click()
+    assert.equal($("modal").open, false, "The answer counts at once")
+    return until(() => gate.shift(), "answer")
+  }
+  ;(await ask("trustApprove")).open({ approval: { ...approval, status: "approved" } })
+  await until(() => calls.some(c => isSend(c) && c.body.approval_id === "a1"), "sent")
+  await until(() => !$("send").disabled, "ready again")
+  ;(await ask("trustApprove")).open({ error: "Expired" }, 410)
+  await until(() => $("composer").textContent.includes("Expired"), "explained")
+  assert.equal($("draft").value, "Send it")
+  ;(await ask("trustDeny")).open({ approval: { ...approval, status: "denied" } })
+  await until(() => $("composer").textContent.includes(en.trust_cancelled), "cancelled")
+  assert.equal(calls.filter(c => isSend(c) && c.body.approval_id).length, 1)
+})
+
+test("loading the workspace again keeps saved chats of the same person only", async t => {
+  const page = await workspace(t), { window } = page
+  await createBot(page, "Ada")
+  await until(() => window.eval("opened.has(current.id)"), "saved")
+  window.eval("opened.set('gone',{messages:[]});unsent.set('chief',{draft:'Mine',files:[]})")
+  await window.eval("load()")
+  assert.equal(window.eval("opened.has(current.id)"), true)
+  assert.equal(window.eval("opened.has('gone')"), false)
+  assert.equal(window.eval("unsent.has('chief')"), true)
+  page.$("draft").value = "Mine too"
+  window.eval("state.user_id='someone-else'")
+  await window.eval("load()")
+  assert.equal(window.eval("unsent.size"), 0)
+  assert.equal(page.$("draft").value, "")
 })
 
 test("a sent message shows at once and stays until the chat is read again", async t => {

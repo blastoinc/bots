@@ -116,6 +116,15 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 #log>*{flex-shrink:0;margin-top:0;margin-bottom:0}
 #log>button{align-self:flex-start}
 #log[data-older]::before{content:attr(data-older);position:absolute;inset:4px 0 auto;color:var(--muted);font:400 12px/16px var(--blasto-font-body);text-align:center}
+/* The browser skips messages that are off the screen. The last ones keep their real size, so a chat opens exactly at its end. */
+@supports(overflow-anchor:auto){#log>:nth-last-child(n+12){content-visibility:auto;contain-intrinsic-block-size:auto 120px;overflow-clip-margin:12px}}
+.to-end{position:relative;height:0}
+.to-end button{position:absolute;z-index:1;bottom:10px;left:calc(50% - 22px);width:44px;min-height:44px;padding:0;border-radius:50%;box-shadow:var(--blasto-shadow-raised)}
+.outline{display:grid;gap:32px}
+.outline i{width:100%;height:96px;border-radius:12px;background:var(--bubble)}
+.outline i:nth-child(odd){justify-self:end;width:44%;height:44px;border-radius:18px}
+.late{animation:late .2s step-end backwards}
+@keyframes late{from{visibility:hidden}}
 .bubble{position:relative;white-space:pre-wrap;font-size:16px;line-height:1.5}
 .bubble.user{align-self:flex-end;width:fit-content;max-width:76%;padding:10px 16px;border-radius:18px;background:var(--bubble)}
 .bubble:not(.user){font:var(--reply);color:var(--soft)}
@@ -293,6 +302,7 @@ ${navSheet(t)}
 <h2 id="title" hidden></h2>
 <div id="live" hidden></div>
 <div id="log"></div>
+<div class="to-end"><button type="button" id="toEnd" hidden aria-label="${t("toNewest")}" title="${t("toNewest")}">${glyph("down")}</button></div>
 <div id="thinking" class="thinking" hidden><div class="step"><span class="spin" aria-hidden="true"></span><span id="thinkingLabel">${t("thinking")}</span></div></div>
 <form id="setupChat" hidden>
 <div id="setupRepo" hidden></div>
@@ -338,6 +348,7 @@ function applyLanguage(lang){
   $('menu').ariaLabel=t('menu')
   $('navSheet').ariaLabel=$('nav').ariaLabel=t('chats')
   $('newChatTop').ariaLabel=$('newChatTop').title=t('newChat')
+  $('toEnd').ariaLabel=$('toEnd').title=t('toNewest')
   $('sidebarToggle').ariaLabel=$('sidebarToggle').title=t('toggleSidebar')
   $('account').ariaLabel=$('accountLabel').textContent=t('settings')
   $('settingsLabel').textContent=t('settings')
@@ -356,7 +367,7 @@ const $=id=>document.getElementById(id)
 const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 // Technical detail stays reachable, but closed until someone asks for it.
 const tech=text=>text?'<details class="tech"><summary>'+t('details')+'</summary><small>'+esc(text)+'</small></details>':''
-let state,current,room,timer,version=0,last='',newest='',navQuery='',parkedFrom='',recents=[],showArchived=false,chatMenuId='',spaces=[]
+let state,current,room,timer,version=0,last='',navQuery='',recents=[],showArchived=false,chatMenuId='',spaces=[]
 // How often to read, from blasto/polling.blasto. Coming back to the tab reads at once.
 const paces=${recall("chat-polling", {})}
 const pace=busy=>document.hidden?paces.hidden:busy?paces.active:paces.idle
@@ -364,8 +375,8 @@ const pace=busy=>document.hidden?paces.hidden:busy?paces.active:paces.idle
 const pageSize=${JSON.parse(recall("message-page", { sized: false, before: false, after: false })).limit}
 let reading=0,again=false,wake=()=>{},wakePanel=()=>{}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){wake();wakePanel()}})
-// Chats opened before, in memory only, and messages that failed after the person moved to another chat.
-const opened=new Map(),unsent=new Map()
+// Chats opened before, the text and files not sent in each, and where the person was reading. In memory only.
+const opened=new Map(),unsent=new Map(),places=new Map()
 ${markdownScript}
 // Only bots write Markdown. What a person types stays exactly as typed.
 const messageBody=(text,fromBot)=>fromBot?renderMarkdown(text):'<div>'+esc(text)+'</div>'
@@ -457,7 +468,7 @@ function displayRole(bot){
 }
 ${themeScript}
 async function load(id=current?.id){
-  const shared=api('spaces').catch(()=>({spaces:[]}))
+  const shared=api('spaces').catch(()=>({spaces:[]})),before=state
   try { state=await api('state') }
   catch(error){
     applyLanguage(document.documentElement.lang)
@@ -465,7 +476,11 @@ async function load(id=current?.id){
     if(!wide.matches)BlastoUI.openNavSheet(sheet,$('menu'))
     throw error
   }
-  opened.clear()
+  preparing.clear()
+  if(before&&(before.user_id!==state.user_id||before.workspace_id!==state.workspace_id)){
+    for(const saved of [opened,unsent,places])saved.clear()
+    current=null
+  }
   helpCenter.identify(state)
   applyLanguage(state.settings.locale)
   appSwitch.identify(state)
@@ -476,6 +491,8 @@ async function load(id=current?.id){
   const first=state.bots.find(b=>!b.archived)?.id||state.rooms.find(r=>!r.archived)?.id
   ;({spaces}=await shared)
   if(spaces.length)drawNavList()
+  // Saved chats show while the current ones load. Those that are gone must not.
+  for(const saved of opened.keys())if(![...state.bots,...state.rooms,...spaces].some(x=>x.id===saved))opened.delete(saved)
   select(id||(!state.onboarding.complete?'setup':first))
 }
 // Use the account initial when the sign-in ID reads like a name.
@@ -526,15 +543,36 @@ function markConversationActive(id){
   if(current?.id===id){current.archived=false;current.archived_at=null}
   drawNavList()
 }
-async function changeConversation(id,action){
-  const path=action==='delete'?'conversations/'+id:'conversations/'+id+'/'+action
-  await api(path,action==='delete'?'DELETE':'POST',action==='delete'?undefined:{})
-  recents=recents.filter(x=>x!==id||action==='unarchive')
+function saveRecents(ids){
+  recents=ids
   try{localStorage.setItem(recentsKey(),JSON.stringify(recents))}catch{}
-  const stay=current?.id===id&&action==='unarchive'
-  const next=stay?id:current?.id===id?nextActiveChat(id):current?.id
+}
+async function deleteConversation(id){
+  await api('conversations/'+id,'DELETE')
+  opened.delete(id)
+  saveRecents(recents.filter(x=>x!==id))
+  const next=current?.id===id?nextActiveChat(id):current?.id
   await load(next||undefined)
   if(!next)newChat()
+}
+// Shows at once. After a failure the chat goes back to where it was.
+async function archiveConversation(id,archive){
+  const x=[...state.bots,...state.rooms].find(item=>item.id===id),{archived,archived_at}=x,listed=recents
+  x.archived=archive
+  x.archived_at=archive?new Date().toISOString():null
+  if(archive)saveRecents(recents.filter(item=>item!==id))
+  drawNavList()
+  const next=archive&&current?.id===id?nextActiveChat(id):null
+  if(next)select(next)
+  else if(next==='')newChat()
+  try{await api('conversations/'+id+'/'+(archive?'archive':'unarchive'),'POST',{})}
+  catch(error){
+    Object.assign(x,{archived,archived_at})
+    saveRecents(listed)
+    drawNavList()
+    if(next!==null&&(current?.id||'')===next)select(id)
+    throw error
+  }
 }
 function openChatMenu(button,id){
   const x=[...state.bots,...state.rooms].find(item=>item.id===id)
@@ -561,7 +599,7 @@ function openChatMenu(button,id){
     const action=item.dataset.chatAction
     if(action==='share'){closeChatMenu();shareChat(id);return}
     closeChatMenu()
-    await changeConversation(id,action)
+    await (action==='delete'?deleteConversation(id):archiveConversation(id,action==='archive'))
   },{toast:()=>t(item.dataset.chatAction==='delete'?'deleted':item.dataset.chatAction==='unarchive'?'restored':'archivedDone'),
     ask:item.dataset.chatAction==='delete'&&(async()=>{
       const yes=await askDelete(t('confirmDeleteConversation'),t('deleteConversation'))
@@ -657,12 +695,40 @@ function chooseChat(){
   $('pickNewGroup').onclick=()=>editRoom()
 }
 const navButton=id=>Array.from($('nav').querySelectorAll('[data-open]')).find(b=>b.dataset.open===id)
+const firstPage='?limit='+pageSize
+// A chat starts loading when the pointer rests on it or a finger touches it, so it is often there before the click ends.
+const preparing=new Map()
+let resting
+function prepare(id){
+  if(opened.has(id)||preparing.has(id))return
+  const reading=api('threads/'+id+'/messages'+firstPage)
+  preparing.set(id,reading)
+  reading.then(data=>{if(preparing.get(id)===reading&&!opened.has(id))keep(id,merged(null,data))}).catch(()=>{})
+    .finally(()=>{if(preparing.get(id)===reading)preparing.delete(id)})
+}
+$('nav').addEventListener('pointerover',e=>{
+  clearTimeout(resting)
+  const id=e.target.closest('[data-open]')?.dataset.open
+  if(id)resting=setTimeout(()=>prepare(id),e.pointerType==='touch'?0:80)
+})
+$('nav').addEventListener('pointerleave',()=>clearTimeout(resting))
+function keep(id,chat){
+  opened.delete(id)
+  opened.set(id,chat)
+  if(opened.size>20)opened.delete(opened.keys().next().value)
+}
+// Unsent text and the place in the conversation stay with the chat they belong to.
+function leaveChat(){
+  if(!current||current.id==='setup')return
+  if($('draft').value.trim()||pending.length)unsent.set(current.id,{draft:$('draft').value,files:pending})
+  const place=last&&readingPlace($('log'))
+  if(place)places.set(current.id,place)
+}
 function select(id){
   clearTimeout(timer)
   version++
-  last=newest=''
-  const previous=current?.id
-  const changed=previous!==id
+  leaveChat()
+  last=''
   current=[{id:"setup",name:t('setup')},...state.bots,...state.rooms,...spaces].find(x=>x.id===id)
   room=current?.members
   if(current&&id!=='setup')remember(id)
@@ -671,14 +737,7 @@ function select(id){
   clearErrors()
   $('panel').hidden=true
   $('composer').hidden=!current
-  if(changed){
-    if(!id)parkedFrom=previous||''
-    else if(previous||id!==parkedFrom){
-      $('draft').value=''
-      clearFiles()
-    }
-    if(id)parkedFrom=''
-  }
+  $('toEnd').hidden=true
   returnUnsent(id)
   usageSeen=''
   drawQueue($('queued'))
@@ -707,9 +766,12 @@ function select(id){
 }
 // A chat opened before shows its last messages while the current ones load.
 function openChat(id,v){
-  if(opened.has(id))drawChat(opened.get(id),v)
-  else showLoading($('log'))
+  if(opened.has(id))drawChat(opened.get(id))
+  else showOutline($('log'))
   poll(v)
+}
+function showOutline(log){
+  log.innerHTML='<div class="outline" role="status" aria-label="'+t('loadingNow')+'"><i></i><i></i><i></i><i></i></div>'
 }
 function clearErrors(){
   document.querySelectorAll('#composer .action-error,#setupChat .action-error').forEach(x=>x.remove())
@@ -929,7 +991,7 @@ function showThread(id){
   panel.hidden=false
   const root=panel.firstChild
   const [,log,busy,form]=root.children
-  showLoading(log)
+  showOutline(log)
   const text=form.querySelector('textarea'),waiting=form.firstChild
   const send=form.lastChild.querySelector('button')
   const other=null
@@ -962,7 +1024,7 @@ function showThread(id){
       const key=messages.at(-1)?.id||'empty'
       if(key===seen)return
       seen=key
-      log.innerHTML=[parent,...messages].map(m=>bubble(m,false)).join('')
+      drawMessages(log,[parent,...messages],m=>bubble(m,false))
       questionForms(log,messages,async answer=>{
         await api(path,'POST',{answer,parent_id:id,...turn(),send_mode:'queue'})
         await refresh()
@@ -1018,9 +1080,9 @@ async function poll(v){
   reading=v
   again=false
   const id=current.id,cursor=opened.get(id)?.cursor
-  const part=current.kind==='shared_space'?'':cursor?'?after='+encodeURIComponent(cursor):'?limit='+pageSize
+  const part=current.kind==='shared_space'?'':cursor?'?after='+encodeURIComponent(cursor):firstPage
   try{
-    const [data,unread]=await Promise.all([document.hidden&&last?null:api(thread()+part),api('state/unread')])
+    const [data,unread]=await Promise.all([document.hidden&&last?null:!cursor&&preparing.get(id)||api(thread()+part),api('state/unread')])
     if(v!==version||again)return
     connection()
     if(!data)return badges(unread)
@@ -1034,10 +1096,8 @@ async function poll(v){
     $('send').disabled=current.kind==='shared_space'&&!current.can_post
     sendButtons($('send'),null,!!thinking)
     drawQueue($('queued'),queued,thread(),'',()=>{if(current?.id===id)poll(version)})
-    opened.delete(id)
-    opened.set(id,chat)
-    if(opened.size>20)opened.delete(opened.keys().next().value)
-    drawChat(chat,v)
+    keep(id,chat)
+    drawChat(chat)
   }catch(error){
     if(v!==version)return
     // Someone who lost access must not keep reading a saved copy.
@@ -1079,15 +1139,9 @@ async function loadOlder(){
     setTimeout(loadOlder)
     const saved=opened.get(id)
     if(saved?.messages[0]?.id!==first)return
-    const shown=current?.id===id&&last===chatKey(saved.messages)
     saved.messages=[...page.messages,...saved.messages]
     saved.more=page.has_more
-    if(!shown)return
-    last=chatKey(saved.messages)
-    const top=log.firstElementChild,place=top.getBoundingClientRect().top
-    delete log.dataset.older
-    top.insertAdjacentHTML('beforebegin',page.messages.map(m=>bubble(m)).join(''))
-    log.scrollTop+=top.getBoundingClientRect().top-place
+    if(current?.id===id&&last)drawChat(saved)
   }catch(error){
     if(current?.id===id)connection(error)
   }finally{
@@ -1095,22 +1149,62 @@ async function loadOlder(){
     delete log.dataset.older
   }
 }
-$('log').addEventListener('scroll',loadOlder,{passive:true})
-function drawChat({messages},v){
-  const tail=messages.at(-1)?.id||'empty',key=chatKey(messages)
+const awayFromEnd=log=>log.scrollHeight-log.scrollTop-log.clientHeight>80
+$('log').addEventListener('scroll',()=>{
+  $('toEnd').hidden=!last||!awayFromEnd($('log'))
+  loadOlder()
+},{passive:true})
+$('toEnd').onclick=()=>{$('log').scrollTop=$('log').scrollHeight}
+// The first message on the screen and its distance from the top. Nothing when the reader is at the end.
+function readingPlace(log){
+  if(!awayFromEnd(log))return
+  const top=log.getBoundingClientRect().top
+  for(const [id,{node}] of log.drawn||[]){
+    const box=node.getBoundingClientRect()
+    if(node.parentNode===log&&box.bottom>top)return {id,offset:box.top-top}
+  }
+}
+function drawChat({messages}){
+  const key=chatKey(messages),log=$('log')
   if(last===key)return
   last=key
-  $('log').innerHTML=messages.map(m=>bubble(m)).join('')||
-    '<div class="empty"><h2>'+t('greeting')+'</h2></div>'
-  questionForms($('log'),messages,async answer=>{
+  const id=current.id,place=places.get(id)||readingPlace(log)
+  places.delete(id)
+  if(messages.length)drawMessages(log,messages,bubble)
+  else log.innerHTML='<div class="empty"><h2>'+t('greeting')+'</h2></div>'
+  questionForms(log,messages,async answer=>{
     if($('send').disabled)throw Error(t('threadBusy'))
     await api(thread(),'POST',{answer,...turn(),send_mode:'queue'})
-    if(v===version){markConversationActive(current.id);poll(v)}
+    if(current?.id===id){markConversationActive(id);poll(version)}
   })
-  // A new reply count alone should not move the reader.
-  if(tail!==newest)$('log').scrollTop=$('log').scrollHeight
-  newest=tail
+  // New messages come into view only when the reader is at the end. Otherwise what is on the screen stays there.
+  const node=place&&log.drawn?.get(place.id)?.node
+  if(node?.parentNode===log)log.scrollTop+=node.getBoundingClientRect().top-log.getBoundingClientRect().top-place.offset
+  else log.scrollTop=log.scrollHeight
+  $('toEnd').hidden=!awayFromEnd(log)
   loadOlder()
+}
+// Only new and changed messages are drawn. The others keep their selection, open details and answers being written.
+function drawMessages(log,messages,draw){
+  const before=log.drawn,drawn=log.drawn=new Map()
+  for(const m of messages){
+    let entry=before?.get(m.id)
+    if(entry?.m!==m||entry.node.parentNode!==log){
+      const html=draw(m)
+      if(entry?.html!==html||entry.node.parentNode!==log){
+        const box=document.createElement('template')
+        box.innerHTML=html
+        entry={html,node:box.content.firstChild}
+      }
+      entry.m=m
+    }
+    drawn.set(m.id,entry)
+  }
+  const nodes=new Set(Array.from(drawn.values(),entry=>entry.node))
+  for(const node of [...log.children])if(!nodes.has(node))node.remove()
+  let next=log.firstChild
+  for(const node of nodes)if(node===next)next=next.nextSibling
+  else log.insertBefore(node,next)
 }
 // Shows a message at once, in the queue while a bot replies. done keeps it until the next read and undo removes it.
 function showSent(log,queue,text,files=[],shared=false){
@@ -1140,16 +1234,20 @@ function showSent(log,queue,text,files=[],shared=false){
 const joined=(...texts)=>texts.filter(text=>text.trim()).join('\n')
 // Text typed since then stays below the message that comes back.
 function giveBack(id,draft,files){
-  if(current?.id!==id)return unsent.set(id,{draft,files})
-  $('draft').value=joined(draft,$('draft').value)
-  pending=[...files,...pending]
-  drawFiles()
+  if(current?.id===id){
+    $('draft').value=joined(draft,$('draft').value)
+    pending=[...files,...pending]
+    return drawFiles()
+  }
+  const later=unsent.get(id)
+  unsent.set(id,{draft:joined(draft,later?.draft||''),files:[...files,...later?.files||[]]})
 }
 function returnUnsent(id){
   const message=unsent.get(id)
-  if(!message)return
   unsent.delete(id)
-  giveBack(id,message.draft,message.files)
+  $('draft').value=message?.draft||''
+  pending=message?.files||[]
+  drawFiles()
 }
 $('draft').onkeydown=e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
@@ -1327,9 +1425,13 @@ function editRoom(x={}){
 
 const deviceZone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'
 function questionForms(log,messages,submit,offset=0){
-  for(let i=messages.findLastIndex(m=>m.sender_type==='user')+1;i<messages.length;i++){
+  const answered=messages.findLastIndex(m=>m.sender_type==='user')
+  for(let i=0;i<messages.length;i++){
     const q=messages[i].human_question
     if(!q)continue
+    const shown=log.children[i+offset].querySelector('form')
+    if(i<answered)shown?.remove()
+    if(shown||i<answered)continue
     const form=document.createElement('form')
     form.innerHTML=choices(q)+'<button class="primary">'+t('respondThread')+'</button>'
     onSubmit(form,'send',()=>submit(readChoice(form,q)),{toast:false,once:true})
@@ -1386,12 +1488,13 @@ const guardrails={
     return new Promise(resolve=>{
       workspace(t('trust_pending'),'<p>'+esc(a.preview?.summary||a.action||t('trust_approval_required'))+'</p>'+
         '<div class="row"><button type="button" id="trustDeny">'+t('trust_deny')+'</button><button type="button" class="primary" id="trustApprove">'+t('trust_approveRun')+'</button></div>')
-      const done=ok=>{ $('modal').close(); resolve(ok) }
-      $('trustDeny').onclick=async()=>{await api('trust/approvals/'+encodeURIComponent(a.id)+'/deny','POST',{surface:'web'});done(false)}
-      $('trustApprove').onclick=async()=>{
-        const result=await api('trust/approvals/'+encodeURIComponent(a.id)+'/approve','POST',{surface:'web'})
-        done(result.approval?.status==='approved')
+      // The question closes at once. If the answer does not arrive, the action that asked says why.
+      const answer=verb=>{
+        resolve(api('trust/approvals/'+encodeURIComponent(a.id)+'/'+verb,'POST',{surface:'web'}).then(({approval})=>approval?.status==='approved'))
+        $('modal').close()
       }
+      $('trustDeny').onclick=()=>answer('deny')
+      $('trustApprove').onclick=()=>answer('approve')
       $('modal').onclose=()=>resolve(false)
     })
   }
@@ -1400,20 +1503,17 @@ function openSpace(id){leaveForms(document,()=>showSpace(id))}
 function showSpace(id){
   clearTimeout(timer)
   const v=++version
-  const previous=current?.id
+  leaveChat()
   current=spaces.find(x=>x.id===id)||spaces[0]
   if(current)current.kind='shared_space'
   room=null
-  last=newest=''
+  last=''
+  $('toEnd').hidden=true
   $('composer').hidden=!current
   pageTitle(current?.name||t('sharedChats'))
   $('log').textContent=current?.description||''
   if(!current)return
   $('composer').hidden=!current.can_post
-  if(previous!==current.id){
-    $('draft').value=''
-    clearFiles()
-  }
   $('draft').placeholder=t('direct',{name:current.name})
   returnUnsent(id)
   $('send').disabled=true

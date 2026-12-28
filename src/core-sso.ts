@@ -26,6 +26,8 @@ interface Session extends CoreUser {
   core_sid: string
   until: number
   checked_at: number
+  /** The last answer of Core could not be evaluated. */
+  unsure?: true
 }
 type Data = Record<string, unknown>
 type Jwk = JsonWebKey & { kid?: string }
@@ -302,7 +304,7 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
   }
   const end = () => { db.delete(key); return null }
   const state = decide("sso-session", {
-    until: session.until, checked_at: session.checked_at, revoked: revoked(db, session.core_sid), now: Date.now(),
+    until: session.until, checked_at: session.checked_at, revoked: revoked(db, session.core_sid), unsure: !!session.unsure, now: Date.now(),
   })
   if (state === "end") return end()
   if (state === "fresh") return session
@@ -313,28 +315,25 @@ export async function validateSession(db: SyncKvStorage, token: string, env: Sso
     const outcome = ({ core_sid, sub, checked_at }: Session) => decide("sso-confirm", {
       revoked: revoked(db, core_sid), allowed: access, same_person: user?.sub === sub, asked_at, checked_at,
     })
-    // Another request may have signed out or saved a later answer in the meantime.
-    const current = db.get<Session>(key)
-    if (!current) return null
-    const result = outcome(current)
-    if (result === "keep") return current
-    if (result === "save") {
-      const next: Session = { ...current, ...user, checked_at: asked_at }
-      db.put(key, next)
-      return next
-    }
+    // Another request may have signed out or saved a later answer in the meantime. A refusal still counts for the other sessions.
+    const current = db.get<Session>(key), result = outcome(current ?? session)
     if (result === "refuse")
       for (const [other, value] of Array.from(db.list<Session>({ prefix: sessionPrefix })))
-        if (value.core_sid === current.core_sid && outcome(value) === "refuse") db.delete(other)
-    return end()
+        if (value.core_sid === session.core_sid && outcome(value) === "refuse") db.delete(other)
+    if (!current) return null
+    if (result === "keep") return current
+    if (result !== "save") return end()
+    const next: Session = { ...current, ...user, checked_at: asked_at, unsure: undefined }
+    db.put(key, next)
+    return next
   }
   if (state !== "early") return confirm()
   const early = confirm().catch(error => {
     // While Core is away the last confirmation stays as old as it is, so later requests wait for Core.
     if (error instanceof SsoError) return
-    // After any other failure nobody knows what the answer means, so the next request waits right away.
+    // After any other failure nobody knows what the answer means.
     const current = db.get<Session>(key)
-    if (current) db.put(key, { ...current, checked_at: 0 })
+    if (current) db.put(key, { ...current, unsure: true })
   })
   defer?.(early)
   return session

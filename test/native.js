@@ -5,6 +5,9 @@ import { generateKeyPairSync, sign } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
+import { get, request as send } from "node:http"
+import { buffer } from "node:stream/consumers"
+import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { once } from "node:events"
 register("../scripts/loader.mjs", import.meta.url)
 const { storage } = await import("../src/adapters/storage.ts")
@@ -181,6 +184,62 @@ test("native HTTP locks writes even on local installs without credentials", sqli
   const res = await fetch(url + "/api/setup", { method: "POST" })
   assert.equal(res.status, 402)
   assert.equal((await res.json()).code, "LICENSE_SUSPENDED")
+})
+
+test("the Node server compresses public files and its own answers, never what another website asked for", sqlite, async t => {
+  t.mock.method(globalThis, "fetch", async () => checkin())
+  const { pageFiles } = await import("../src/ui.ts")
+  const { server, stop } = await start({ ...env, PORT: "0", SQLITE_PATH: ":memory:", OBJECT_STORAGE_PATH: await directory(t), BLASTO_INVITE_CODES: "TEST" })
+  t.after(stop)
+  if (!server.listening) await once(server, "listening")
+  // Node's own client shows the answer as it was sent.
+  const ask = async (path, headers = {}, body) => {
+    const req = (body ? send : get)({ port: server.address().port, host: "127.0.0.1", path, agent: false,
+      headers: { "Accept-Encoding": "gzip, deflate, br", ...headers }, ...(body && { method: "POST" }) })
+    if (body) req.end(JSON.stringify(body))
+    const [res] = await once(req, "response")
+    return { status: res.statusCode, headers: res.headers, body: await buffer(res) }
+  }
+  const [script, , hash] = pageFiles()["/bots.js"], address = "/bots.js?v=" + hash
+  const brotli = await ask(address), again = await ask(address, { "Sec-Fetch-Site": "cross-site" })
+  assert.deepEqual([brotli.headers["content-encoding"], brotli.headers.vary, brotli.headers.etag], ["br", "Accept-Encoding", 'W/"' + hash + '"'])
+  assert.match(brotli.headers["cache-control"], /immutable/)
+  assert.equal(brotliDecompressSync(brotli.body).toString(), script)
+  assert.ok(brotli.body.length < script.length / 3)
+  assert.deepEqual(again.body, brotli.body)
+  const zipped = await ask(address, { "Accept-Encoding": "gzip" })
+  assert.equal(zipped.headers["content-encoding"], "gzip")
+  assert.equal(gunzipSync(zipped.body).toString(), script)
+  const plain = await ask(address, { "Accept-Encoding": "identity" })
+  assert.deepEqual([plain.headers["content-encoding"], plain.headers.vary, plain.headers.etag], [undefined, "Accept-Encoding", '"' + hash + '"'])
+  assert.equal(plain.body.toString(), script)
+  for (const { headers: { etag } } of [brotli, plain]) {
+    const seen = await ask(address, { "If-None-Match": etag })
+    assert.deepEqual([seen.status, seen.body.length, seen.headers.vary, seen.headers["content-encoding"]], [304, 0, "Accept-Encoding", undefined])
+  }
+  const font = await ask("/fonts/geist.woff2")
+  assert.deepEqual([font.status, font.headers["content-encoding"], font.headers.vary], [200, undefined, undefined])
+
+  const setup = await ask("/api/setup", {}, { username: "owner", password: "test password", invite_code: "TEST" })
+  assert.equal(setup.status, 200, String(setup.body))
+  assert.equal(setup.headers["content-encoding"], undefined, "An answer with a session is not compressed")
+  const cookie = setup.headers["set-cookie"].map(value => value.split(";")[0]).join("; ")
+  const own = await ask("/api/state", { Cookie: cookie, "Sec-Fetch-Site": "same-origin" })
+  assert.deepEqual([own.status, own.headers["content-encoding"], own.headers.vary], [200, "br", "Accept-Encoding"])
+  const state = JSON.parse(brotliDecompressSync(own.body))
+  assert.ok(state.bots.length)
+  const foreign = await ask("/api/state", { Cookie: cookie, "Sec-Fetch-Site": "cross-site" })
+  assert.deepEqual([foreign.status, foreign.headers["content-encoding"]], [200, undefined])
+  assert.deepEqual(JSON.parse(foreign.body).bots, state.bots)
+  // A live browser's token stands next to the address of its page.
+  const page = { Cookie: cookie, "Sec-Fetch-Site": "same-origin" }
+  const browser = await ask("/api/browser/sessions", page, { url: "https://one.test/" + "a".repeat(1000) })
+  assert.equal(browser.status, 200, String(browser.body))
+  const stream = await ask("/api/browser/sessions/" + JSON.parse(browser.body).session.id + "/stream", page)
+  assert.ok(JSON.parse(stream.body).view_token && stream.body.length > 1024)
+  assert.deepEqual([stream.headers["cache-control"], stream.headers["content-encoding"]], ["no-store, no-transform", undefined])
+  const tiny = await ask("/api/health", { "Sec-Fetch-Site": "same-origin" })
+  assert.deepEqual([tiny.headers["content-encoding"], JSON.parse(tiny.body)], [undefined, { ok: true }])
 })
 
 test("loopback preflight, localized lock and denial invalidate cached approval", async t => {

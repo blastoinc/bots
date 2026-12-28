@@ -22,7 +22,7 @@ import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attac
 import { viewportOk } from "./browser.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { chatStatus, conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView, messageChanges, messagePage } from "./conversations.blasto";
-import { assetCache, assetSeen } from "./delivery.blasto";
+import { assetCache, assetSeen, compression } from "./delivery.blasto";
 import { backoff, chatPolling, jobCheck, jobFollow, jobWait, lateNote, messageHold, turnRotate, workBusy } from "./polling.blasto";
 import { chatJob, chatNote, jobAnswer } from "./jobs.blasto";
 import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
@@ -153,6 +153,7 @@ function dispatch(op: string, input: string): string {
     if (op === "job-follow") return jobFollow(input);
     if (op === "asset-cache") return assetCache(input);
     if (op === "asset-seen") return assetSeen(input) ? "yes" : "no";
+    if (op === "compression") return compression(input);
     return "!unknown";
 }
 
@@ -330,3 +331,10 @@ test(dispatch("asset-cache", "{\"flags\":{\"current\":true},\"texts\":{},\"numbe
 test(dispatch("asset-cache", "{\"flags\":{\"current\":false},\"texts\":{},\"numbers\":{},\"lists\":{}}") === "public, max-age=300, stale-while-revalidate=86400");
 test(dispatch("asset-seen", "{\"flags\":{},\"texts\":{\"etag\":\"\\\"a\\\"\",\"seen\":\"\\\"x\\\", W/\\\"a\\\"\"},\"numbers\":{},\"lists\":{}}") === "yes");
 test(dispatch("asset-seen", "{\"flags\":{},\"texts\":{\"etag\":\"\\\"a\\\"\",\"seen\":\"\\\"ab\\\"\"},\"numbers\":{},\"lists\":{}}") === "no");
+test(dispatch("compression", "{\"flags\":{\"public\":true,\"bearer\":false,\"cookie\":false,\"fixed\":false},\"texts\":{\"method\":\"GET\",\"type\":\"text/css; charset=utf-8\",\"accept\":\"gzip, br\",\"site\":\"\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":true,\"encoding\":\"br\",\"level\":11,\"least\":1024}");
+test(dispatch("compression", "{\"flags\":{\"public\":false,\"bearer\":false,\"cookie\":false,\"fixed\":false},\"texts\":{\"method\":\"GET\",\"type\":\"application/json\",\"accept\":\"gzip, br;q=0.5\",\"site\":\"same-origin\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":true,\"encoding\":\"gzip\",\"level\":6,\"least\":1024}");
+test(dispatch("compression", "{\"flags\":{\"public\":false,\"bearer\":true,\"cookie\":false,\"fixed\":false},\"texts\":{\"method\":\"GET\",\"type\":\"application/json\",\"accept\":\"*\",\"site\":\"\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":true,\"encoding\":\"br\",\"level\":5,\"least\":1024}");
+test(dispatch("compression", "{\"flags\":{\"public\":false,\"bearer\":false,\"cookie\":false,\"fixed\":false},\"texts\":{\"method\":\"GET\",\"type\":\"application/json\",\"accept\":\"gzip, br\",\"site\":\"cross-site\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":true,\"encoding\":\"\",\"level\":5,\"least\":1024}");
+test(dispatch("compression", "{\"flags\":{\"public\":false,\"bearer\":false,\"cookie\":true,\"fixed\":false},\"texts\":{\"method\":\"GET\",\"type\":\"application/json\",\"accept\":\"gzip, br\",\"site\":\"same-origin\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":false,\"encoding\":\"\",\"level\":5,\"least\":1024}");
+test(dispatch("compression", "{\"flags\":{\"public\":false,\"bearer\":false,\"cookie\":false,\"fixed\":false},\"texts\":{\"method\":\"POST\",\"type\":\"application/json\",\"accept\":\"gzip, br\",\"site\":\"same-origin\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":false,\"encoding\":\"\",\"level\":5,\"least\":1024}");
+test(dispatch("compression", "{\"flags\":{\"public\":true,\"bearer\":false,\"cookie\":false,\"fixed\":false},\"texts\":{\"method\":\"GET\",\"type\":\"font/woff2\",\"accept\":\"gzip, br\",\"site\":\"\"},\"numbers\":{\"status\":200},\"lists\":{}}") === "{\"vary\":false,\"encoding\":\"\",\"level\":11,\"least\":1024}");

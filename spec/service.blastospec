@@ -233,6 +233,11 @@
       "severity": "must"
     },
     {
+      "id": "self-hosted-compression",
+      "rule": "The Node server compresses HTML, CSS, JavaScript, JSON and SVG answers of at least 1 KB with Brotli or gzip, as Accept-Encoding asks. blasto/delivery.blasto decides this. Public files are compressed once per content hash. Private answers are compressed only when the app itself or a client with an Authorization header asked, because another website could otherwise learn a secret from the size of answers it triggers (BREACH). Answers to changes, answers that set a cookie, answers marked no-transform and files that are already compressed are sent as they are. The stream of a live browser holds a token next to the address of a page, so it is marked no-transform. Compressed answers carry Vary: Accept-Encoding and a weak ETag. On Cloudflare the network compresses, so the Worker never does.",
+      "severity": "must"
+    },
+    {
       "id": "chat-history-preserved",
       "rule": "Steering and queueing only add to a conversation. Never delete, truncate, overwrite, clear or hide earlier messages in storage, API responses or a client. When a user steers, keep the text the bot already wrote as a bot message with interrupted true, or add a short system note when there is none, then add the new message with steered true. A stopped turn never posts afterwards. A queued message joins the history when it is sent. Queued messages go out one at a time, oldest first, each after the current reply ends, also when that reply failed. A schedule asked for while a bot is replying follows the same mode and is created when its turn starts. blasto/steering.blasto decides the mode, the queue limit of 20 per conversation or reply thread, when a schedule is created and the next step. Clients never copy those rules.",
       "severity": "must"

@@ -1267,7 +1267,7 @@ class Workspace {
   private async versioned(req: Request, resource?: string, botId?: string, id = "", sub?: string) {
     const team = this.savedTeam()
     const s = this.settings(team?.settings)
-    const reply = (value: object) => json({ ok: true, api_version: API_VERSION, ...value })
+    const reply = (value: object, headers?: HeadersInit) => json({ ok: true, api_version: API_VERSION, ...value }, { headers })
     try {
       const core = coreClient(s)
       const { browsers } = this
@@ -1310,7 +1310,8 @@ class Workspace {
             core && !id.startsWith("local-") && await discover(s)
               ? { ...actionContext(req, d), risk_tier: "high_risk", approval_id: d.approval_id } : undefined))
         case "GET stream":
-          return reply(await browsers.stream(core, id))
+          // Holds a token next to the page's own address, so it must not be compressed on the way.
+          return reply(await browsers.stream(core, id), { "Cache-Control": "no-store, no-transform" })
       }
       throw notFound()
     } catch (e) {

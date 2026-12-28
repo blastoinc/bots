@@ -22,6 +22,7 @@ const permit = { method: "POST", path: "/api/chat", personal_key: false, write: 
 const page = { sized: false, before: false, after: false, waits: false }
 const outgoing = { busy: false, late: false, mode: "", queued: 0 }
 const holding = { thinking: true, changed: false, left: 1000, waiting: 0 }
+const answer = { public: false, method: "GET", status: 200, type: "application/json", fixed: false, cookie: false, bearer: false, accept: "gzip, br", site: "same-origin" }
 const followed = { source: "job", http: 0, status: "running", revision: true, changed: true }
 const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
@@ -262,6 +263,17 @@ const rules = {
     ...[401, 404].map(http => [{ ...followed, source: "http", http, revision: false, changed: false }, { follow: false, ended: false }])],
   "asset-seen": [[{ etag: '"a"', seen: '"x", W/"a"' }, "yes"], [{ etag: '"a"', seen: "*" }, "yes"],
     [{ etag: '"a"', seen: '"ab"' }, "no"], [{ etag: '"a"', seen: "" }, "no"]],
+  "compression": [
+    ...[["gzip, deflate, br", "br"], ["gzip", "gzip"], ["GZIP;q=0.8, br;q=0.2", "gzip"], ["br;q=0, gzip", "gzip"], ["br;q=0,gzip;q=0", ""], ["*", "br"],
+      ["*;q=0", ""], ["br;q=0, *", "gzip"], ["deflate, zstd", ""], ["", ""]].map(([accept, encoding]) => [{ ...answer, accept }, { encoding, vary: true }]),
+    [answer, { encoding: "br", level: 5, least: 1024 }], [{ ...answer, accept: "gzip" }, { level: 6 }],
+    [{ ...answer, public: true, site: "" }, { encoding: "br", level: 11 }], [{ ...answer, public: true, site: "cross-site", accept: "gzip" }, { encoding: "gzip", level: 9 }],
+    // Another website cannot choose the requests of an answer that is compressed.
+    ...["cross-site", "same-site", ""].map(site => [{ ...answer, site }, { encoding: "", vary: true }]),
+    [{ ...answer, site: "none" }, { encoding: "br" }], [{ ...answer, site: "", bearer: true }, { encoding: "br" }],
+    ...[{ method: "POST" }, { cookie: true }, { fixed: true }, { status: 206 }, { type: "font/woff2" }, { type: "image/png" }, { type: "application/zip" }, { type: "" }]
+      .map(part => [{ ...answer, ...part }, { encoding: "", vary: false }]),
+    [{ ...answer, type: "Text/HTML;charset=utf-8" }, { encoding: "br" }], [{ ...answer, status: 304, public: true }, { encoding: "br", vary: true }]],
   "asset-cache": [[{ current: true }, "public, max-age=31536000, immutable"],
     [{ current: false }, "public, max-age=300, stale-while-revalidate=86400"]],
   "job-check": [

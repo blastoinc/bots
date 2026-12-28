@@ -213,7 +213,7 @@ Session `control`, `action` and `stream` routes also work under `/bots/:id`. The
 
 Browser and worker routes proxy the same paths on core. Without a core browser route, sessions are **simulated**: they track URL, history, control and actions in memory with a placeholder frame, load no pages, and disappear when the Durable Object restarts.
 
-Run `npx tsc --noEmit` and `npm test`. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
+Run `npx tsc --noEmit` and `npm test`. `node scripts/page-weight.mjs` shows how much data the chat page loads and fails above the limits in that file. Tests use Node 20.6+ or 22, the TypeScript compiler in memory, and mocked storage and HTTP.
 
 ## Durable storage, snapshots, and fleet health
 

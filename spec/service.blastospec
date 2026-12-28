@@ -238,6 +238,11 @@
       "severity": "must"
     },
     {
+      "id": "page-weight-and-timings",
+      "rule": "scripts/page-weight.mjs fails in CI when the compressed size of what the chat page loads, or of the page alone, passes the limit written there. Times are only for the browser's own developer tools and are never sent, stored or logged. The page measures blasto first screen, blasto chat opened and blasto first word without any chat, name or text. App answers for signed-in callers carry Server-Timing in whole milliseconds: bots is the time in the installation and worker, on Cloudflare, the same request seen from the Worker. Answers of the sign-in gate and public files never carry it, so nobody can learn from it how long a credential check took.",
+      "severity": "must"
+    },
+    {
       "id": "chat-history-preserved",
       "rule": "Steering and queueing only add to a conversation. Never delete, truncate, overwrite, clear or hide earlier messages in storage, API responses or a client. When a user steers, keep the text the bot already wrote as a bot message with interrupted true, or add a short system note when there is none, then add the new message with steered true. A stopped turn never posts afterwards. A queued message joins the history when it is sent. Queued messages go out one at a time, oldest first, each after the current reply ends, also when that reply failed. A schedule asked for while a bot is replying follows the same mode and is created when its turn starts. blasto/steering.blasto decides the mode, the queue limit of 20 per conversation or reply thread, when a schedule is created and the next step. Clients never copy those rules.",
       "severity": "must"

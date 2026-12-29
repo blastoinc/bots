@@ -103,7 +103,7 @@ test("missing discovery sends the plain task body and disables simulation", asyn
   await api(thread, { text: "send" })
   await tick()
   assert.deepEqual(Object.keys(calls[0].body).sort(), ["auto_model_selection", "bot_id", "difficulty", "kind", "prompt", "title", "work_type"])
-  assert.equal(calls[0].body.kind, "code")
+  assert.equal(calls[0].body.kind, "research")
   assert.equal(calls[0].body.work_type, "chat")
 })
 

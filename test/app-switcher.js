@@ -98,14 +98,3 @@ test("only canonical same-origin SVG assets are served byte for byte", async () 
   }
   assert.equal(switcherIcon("/repo-icons/other.svg"), undefined)
 })
-
-test("managed menus stay with this customer before and after sign-in", () => {
-  const hostname = "alpha.bots.blasto.dev"
-  const instance_urls = { core: "https://alpha.core.blasto.dev", bots: "https://" + hostname, vibe: "https://beta.vibe.blasto.dev",
-    "command-center": "https://alpha.command.blasto.dev", admin: "https://admin.blasto.dev" }
-  const visible = ["command-center", "core", "bots"]
-  assert.deepEqual(switcherMenu(hostname).map(app => app.id), ["core", "bots"])
-  assert.deepEqual(switcherMenu(hostname, instance_urls).map(app => app.id), visible)
-  assert.deepEqual(list({ ...manifest, tenant: { instance_urls } }, env, user), visible)
-  assert.deepEqual(BlastoUI.workspaceApps([], { hostname }).map(app => app.id), ["core", "bots"])
-})

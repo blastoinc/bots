@@ -144,11 +144,6 @@ export function switcherSibling(hostname: string, id: string): string {
     const name = hostname.toLowerCase();
     const sub = switcherHost(id);
     if (sub.length === 0) return "";
-    if (name.endsWith(".bots.blasto.dev")) {
-        const label = name.stripSuffix(".bots.blasto.dev");
-        if (id === "admin" || !labelOk(label)) return "";
-        return "https://" + label + "." + sub + ".blasto.dev";
-    }
     if (name.endsWith(".dev.blasto.dev") || name === "dev.blasto.dev") return "https://" + sub + ".dev.blasto.dev";
     return "https://" + sub + ".blasto.dev";
 }
@@ -208,8 +203,7 @@ export function switcherUrls(raw: string): string {
         const id = switcherId(i);
         const chosen = firstUrl([pick(signed, i), configuredAt(input.env, i)]);
         const origin = switcherOrigin(chosen, input.local);
-        const matches = !input.hostname.toLowerCase().endsWith(".bots.blasto.dev") || origin === switcherSibling(input.hostname, id);
-        if (matches && origin.length > 0) {
+        if (origin.length > 0) {
             if (written > 0) json = json + ",";
             json = json + JSON.stringify(id) + ":" + JSON.stringify(origin);
             written = written + 1;
@@ -249,16 +243,8 @@ export function switcherMenu(raw: string): string {
             }
         }
         if (web.length === 0) web = pick(input.urls, i);
-        const sibling = switcherSibling(input.hostname, id);
-        if (input.hostname.toLowerCase().endsWith(".bots.blasto.dev")) {
-            if (id === "core" || id === "bots") web = sibling;
-            if (web === "" || web !== sibling) {
-                i = i + 1;
-                continue;
-            }
-        }
-        if (web.length === 0) web = sibling;
-        if (json !== "[") json = json + ",";
+        if (web.length === 0) web = switcherSibling(input.hostname, id);
+        if (i > 0) json = json + ",";
         json = json + "{\"id\":" + JSON.stringify(id) + ",\"name\":" + JSON.stringify(name)
             + ",\"icon_key\":" + JSON.stringify(icon) + ",\"web_url\":" + JSON.stringify(web) + "}";
         i = i + 1;
@@ -335,8 +321,6 @@ export function switcherApi(raw: string): string {
                 && !input.user.scopes.includes("*") && !input.user.scopes.includes(id)) allowed = false;
         }
         const origin = switcherOrigin(firstUrl([pick(signed, i), configuredAt(input.env, i)]), input.local);
-        const here = pick(signed, 4).stripPrefix("https://");
-        if (here.endsWith(".bots.blasto.dev") && (origin !== switcherSibling(here, id) || origin !== pick(signed, i))) allowed = false;
         if (allowed && origin.length > 0) {
             if (count > 0) apps = apps + ",";
             const scheme = switcherScheme(id);

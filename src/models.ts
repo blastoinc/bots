@@ -38,6 +38,8 @@ interface CatalogProvider extends Modes {
   connected: boolean
   online: boolean
   status: "online" | "offline"
+  // Core did not say whether a worker offers this provider, as in the settings of an older Core.
+  unreported?: boolean
   default_model: string | null
   models: ModelEntry[]
 }
@@ -186,6 +188,7 @@ export function coreCatalog(result: any, fallback?: CoreCatalog): CoreCatalog | 
     }
     providers.push({
       provider, type, connected, online: active, status: active ? "online" : "offline",
+      ...(![p.connected, p.online].some(value => typeof value === "boolean") && !["online", "offline"].includes(p.status) && { unreported: true }),
       default_model, ...defaults, models: [...byName.values()],
     })
   }

@@ -39,7 +39,7 @@ import { Browsers, parseAction, parseController, parseSession } from "./browser.
 import { fleet } from "./workers.ts"
 import { autoIcon, bubbleColors, hash, type Icon, makeIcon } from "./icons.ts"
 import {
-  botModel, coreCatalog, describe, LiveCatalog, migrateModel, modelAliases, modelChoices, modelName,
+  botModel, type CoreCatalog, coreCatalog, describe, LiveCatalog, migrateModel, modelAliases, modelChoices, modelName,
   providerName, savedSpeedMode, SPEED_MODES, speedMode, usable, voiceCatalog, voiceModelName,
 } from "./models.ts"
 import { deliver, httpsUrl, notification, type Registration, sameTarget, selector, subscription } from "./push.ts"
@@ -113,6 +113,10 @@ interface Turn extends Received {
   seen?: string
   // Set when the deadline passed and the chat said so. The job is still checked.
   late?: boolean
+  // What the job asks for, and whether the chat already said that no connected worker offers it.
+  provider?: string
+  model?: string
+  told?: boolean
   dispatching?: boolean
   pending?: PendingJob
 }
@@ -130,9 +134,21 @@ interface JobCheck {
   action: "read" | "wait" | "gone" | "fail" | "expire"
   late: boolean
   note: "" | "replyRunning" | "replyQueued" | "replySlow"
+  line: boolean
   seen: string
   failures: number
   delay: number
+}
+
+/** The note for a job in line that no connected worker can take, or an empty text. */
+function workerNote(live: CoreCatalog | undefined, turn: Turn) {
+  const providers = live?.providers ?? []
+  return decide("worker-note", {
+    provider: turn.provider ?? "", model: turn.model ?? "",
+    providers: providers.map(p => p.provider),
+    states: providers.map(p => p.unreported ? "unknown" : p.status),
+    offers: providers.map(p => p.models.find(m => m.model === turn.model)?.status ?? ""),
+  }) as "" | "replyModelOffline" | "replyNoWorker"
 }
 
 interface Work extends TurnOptions {
@@ -2025,6 +2041,8 @@ class Workspace {
           turn.redact = submission.redact
           turn.job = job
           turn.core = connectionOf(s)
+          turn.provider = body.provider
+          turn.model = body.model
           turn.deadline = Date.now() + s.poll_timeout_s * 1000
           wait = Math.min(wait, s.poll_timeout_s * 1000)
         }
@@ -2036,13 +2054,16 @@ class Workspace {
           source: moved ? "moved" : !failure ? "job" : typeof status === "number" ? "http" : "network",
           http: typeof status === "number" ? status : 0,
           status: typeof result.status === "string" ? result.status.slice(0, 64) : "", seen: turn.seen ?? "",
-          failures: turn.failures ?? 0, remaining: turn.deadline! - Date.now(), late: !!turn.late,
+          failures: turn.failures ?? 0, remaining: turn.deadline! - Date.now(), late: !!turn.late, told: !!turn.told,
         })
         if (next.action === "fail") throw failure
         if (result.status === "needs_human" || result.human_question) notice = "human_needed"
         if (next.action === "wait") {
-          if (next.note) this.add(thread, en[next.note], "system", "System", turn.hop, undefined, scope)
-          Object.assign(turn, { seen: next.seen, failures: next.failures, late: next.late })
+          const offline = next.line && workerNote(await this.catalog.read(s), turn)
+          if (!active()) return steered
+          const note = offline || next.note
+          if (note) this.add(thread, en[note], "system", "System", turn.hop, undefined, scope)
+          Object.assign(turn, { seen: next.seen, failures: next.failures, late: next.late, told: !!turn.told || !!offline })
           wait = next.delay
         } else if (next.action !== "read") {
           if (next.action === "expire") notice = "worker_health"

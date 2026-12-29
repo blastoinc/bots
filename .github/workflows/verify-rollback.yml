@@ -1,0 +1,47 @@
+name: Verify rollback
+on:
+  push:
+    branches: [codex/revert-cloud-verify]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      MYSQL_TEST_URL: mysql://root:test@127.0.0.1:3306/mysql
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify Blasto source and Wasm checksums
+        run: node scripts/build-blasto.mjs --check
+      - run: npx tsc --noEmit
+      - name: Unit tests including i18n parity, locale-aware dates, D1 and MySQL
+        run: npm test
+      - name: Switcher and app shell DOM unit tests
+        run: |
+          npm install --prefix test/web --no-save --ignore-scripts --no-package-lock jsdom@26.1.0
+          node --test test/web/app-switcher.mjs test/web/shell.mjs
+      - name: Page weight (compressed size of what the chat page loads)
+        run: node scripts/page-weight.mjs
+      - name: Compiled-only packages (Worker dry run, nothing is deployed)
+        run: node scripts/verify-compiled.mjs
+      - name: D1 and Hyperdrive bindings in the Workers runtime
+        run: node --test test/worker/run.mjs
+      - name: Docker image with MySQL
+        run: |
+          docker build -t bots-test .
+          docker run --rm --network host -v "$PWD:/repo:ro" -e MYSQL_TEST_URL -e SERVER_MODULE=/app/server.mjs \
+            bots-test node --test /repo/test/mysql-server.mjs

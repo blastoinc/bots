@@ -507,8 +507,10 @@ test("browser script parses and only looks up elements that exist", () => {
 })
 
 test("web chat picks model and speed, defaulting to automatic", () => {
-  assert.match(html, /id="modelPick"/)
-  assert.match(html, /id="speedPick"/)
+  assert.match(html, /id="pickOpen"[^>]*aria-haspopup="dialog"/)
+  assert.match(html, /<dialog id="pickDialog"/)
+  assert.match(html, /id="modelList" role="radiogroup"/)
+  assert.match(html, /id="speedList" role="radiogroup"/)
   const script = html.split("<script>").at(-1).split("</script>")[0]
   const start = script.indexOf("const pickKey=")
   const code = script.slice(start, script.indexOf("function renderPicker"))

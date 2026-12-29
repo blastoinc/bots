@@ -141,12 +141,13 @@ interface JobCheck {
 }
 
 /** The note for a job in line that no connected worker can take, or an empty text. */
-function workerNote(live: CoreCatalog | undefined, { provider, model }: Turn) {
+function workerNote(live: CoreCatalog | undefined, turn: Turn) {
   const providers = live?.providers ?? []
-  const rows = providers.filter(p => provider ? p.provider === provider : !model || p.models.some(m => m.model === model))
   return decide("worker-note", {
-    others: providers.some(p => p.online),
-    offers: rows.map(p => p.online && p.models.find(m => m.model === model)?.online !== false ? "online" : "offline"),
+    provider: turn.provider ?? "", model: turn.model ?? "",
+    providers: providers.map(p => p.provider),
+    states: providers.map(p => p.unreported ? "unknown" : p.status),
+    offers: providers.map(p => p.models.find(m => m.model === turn.model)?.status ?? ""),
   }) as "" | "replyModelOffline" | "replyNoWorker"
 }
 

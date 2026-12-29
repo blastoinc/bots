@@ -232,9 +232,10 @@ test(backoff(9000.0) === 30000.0);
 test(lateNote("running") === "replyRunning");
 test(lateNote("queued") === "replyQueued");
 test(lateNote("") === "replySlow");
-test(workerNote("{\"flags\":{\"others\":true},\"texts\":{},\"numbers\":{},\"lists\":{\"offers\":[\"offline\"]}}") === "replyModelOffline");
-test(workerNote("{\"flags\":{\"others\":false},\"texts\":{},\"numbers\":{},\"lists\":{\"offers\":[\"offline\",\"online\"]}}") === "");
-test(workerNote("{\"flags\":{\"others\":false},\"texts\":{},\"numbers\":{},\"lists\":{\"offers\":[\"offline\"]}}") === "replyNoWorker");
+test(workerNote("{\"flags\":{},\"texts\":{\"provider\":\"codex\",\"model\":\"m\"},\"numbers\":{},\"lists\":{\"providers\":[\"claude\",\"codex\"],\"states\":[\"online\",\"offline\"],\"offers\":[\"\",\"offline\"]}}") === "replyModelOffline");
+test(workerNote("{\"flags\":{},\"texts\":{\"provider\":\"\",\"model\":\"m\"},\"numbers\":{},\"lists\":{\"providers\":[\"claude\",\"codex\"],\"states\":[\"offline\",\"offline\"],\"offers\":[\"\",\"offline\"]}}") === "replyNoWorker");
+test(workerNote("{\"flags\":{},\"texts\":{\"provider\":\"\",\"model\":\"\"},\"numbers\":{},\"lists\":{\"providers\":[\"claude\",\"codex\"],\"states\":[\"online\",\"offline\"],\"offers\":[\"\",\"\"]}}") === "");
+test(workerNote("{\"flags\":{},\"texts\":{\"provider\":\"codex\",\"model\":\"m\"},\"numbers\":{},\"lists\":{\"providers\":[\"codex\"],\"states\":[\"unknown\"],\"offers\":[\"offline\"]}}") === "");
 
 test(replyBudget(1) === 0);
 test(replyBudget(8191) === 4095);

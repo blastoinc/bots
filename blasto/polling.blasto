@@ -1,5 +1,5 @@
 // What one status check of a Core job means, and when to check again.
-import { Facts, bool, flag, listSize, listed, number, quoted, record, text } from "./facts.blasto";
+import { Facts, bool, flag, itemAt, listSize, number, quoted, record, text } from "./facts.blasto";
 
 // read: the job has a result. wait: it is still in line or running. retry: this check failed, the job may be fine.
 // gone: the job was removed or cancelled. fail: Core refused the check.
@@ -32,12 +32,26 @@ export function lateNote(status: string): string {
     return status === "waiting" || status === "queued" ? "replyQueued" : "replySlow";
 }
 
-// A job in line cannot start while no connected worker offers what it asks for. offers holds "online" or "offline" for
-// each provider that could run it. Nothing is said when Core reported none. others: another provider is online.
+// A job in line cannot start while no connected worker offers what it asks for. Each provider in the catalog of Core
+// has a state, "online", "offline" or "unknown", and offers the model as "online" or "offline", or not at all ("").
+// Nothing is said when Core did not report which providers have a worker, or lists none that fits.
 export function workerNote(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    if (listSize(input, "offers") === 0 || listed(input, "offers", "online")) return "";
-    return flag(input, "others") ? "replyModelOffline" : "replyNoWorker";
+    const provider = text(input, "provider");
+    const model = text(input, "model");
+    let fits = false;
+    let online = false;
+    for (let i: u32 = 0; i < listSize(input, "providers"); i++) {
+        const state = itemAt(input, "states", i);
+        const offer = itemAt(input, "offers", i);
+        if (state === "unknown") return "";
+        if (state === "online") online = true;
+        const chosen = provider !== "" ? itemAt(input, "providers", i) === provider : model === "" || offer !== "";
+        if (chosen && state === "online" && offer !== "offline") return "";
+        if (chosen) fits = true;
+    }
+    if (!fits) return "";
+    return online ? "replyModelOffline" : "replyNoWorker";
 }
 
 // The deadline never ends a job that Core may still finish. It adds one note, then checks slow down

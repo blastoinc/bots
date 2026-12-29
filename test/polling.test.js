@@ -180,6 +180,15 @@ test("a chat says at once, and once, that no connected worker can use the chosen
   assert.deepEqual(await texts(), ["Hi", en.replyModelOffline, "Worth the wait"])
 })
 
+test("a chat says nothing about workers when Core only sends its settings", async t => {
+  const providers = { claude: { type: "claude", model: "claude-opus-5-6" } }
+  const { core, pass, texts, start } = setup(t, { models: () => ({ config: { providers } }) })
+  core.job = job("waiting")
+  await start()
+  await pass(60_000)
+  assert.deepEqual(await texts(), ["Hi"], "A worker may only be busy")
+})
+
 test("a chat says when no worker is ready at all, and nothing while a worker is only busy", async t => {
   let online = ["claude"]
   const { core, pass, texts, start } = setup(t, { models: () => fleet(...online) })

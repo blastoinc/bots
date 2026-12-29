@@ -24,6 +24,7 @@ const outgoing = { busy: false, late: false, mode: "", queued: 0 }
 const holding = { thinking: true, changed: false, left: 1000, waiting: 0 }
 const answer = { public: false, method: "GET", status: 200, type: "application/json", fixed: false, cookie: false, bearer: false, accept: "gzip, br", site: "same-origin" }
 const followed = { source: "job", http: 0, status: "running", revision: true, changed: true }
+const fleet = { provider: "", model: "", providers: ["claude", "codex"], states: ["online", "offline"], offers: ["", "offline"] }
 const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false, told: false }
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
@@ -315,8 +316,13 @@ const rules = {
     [{ ...poll, source: "network", remaining: -86400000, late: true }, { action: "expire" }],
     [{ ...poll, status: "completed", remaining: -90000000, late: true }, { action: "read" }],
   ],
-  "worker-note": [[{ others: true, offers: [] }, ""], [{ others: true, offers: ["offline", "online"] }, ""],
-    [{ others: true, offers: ["offline"] }, "replyModelOffline"], [{ others: false, offers: ["offline", "offline"] }, "replyNoWorker"]],
+  "worker-note": [
+    // A named provider, any provider that lists the model, or any provider at all for Automatic.
+    [{ ...fleet, provider: "codex", model: "m" }, "replyModelOffline"], [{ ...fleet, provider: "claude", model: "m" }, ""],
+    [{ ...fleet, model: "m" }, "replyModelOffline"], [fleet, ""], [{ ...fleet, provider: "gemini" }, ""], [{ ...fleet, model: "other", offers: ["", ""] }, ""],
+    [{ ...fleet, states: ["offline", "offline"] }, "replyNoWorker"], [{ ...fleet, model: "m", states: ["online", "online"], offers: ["", "online"] }, ""],
+    [{ ...fleet, provider: "claude", model: "m", offers: ["offline", ""] }, "replyModelOffline"],
+    [{ ...fleet, provider: "codex", states: ["online", "unknown"] }, ""], [{ ...fleet, providers: [], states: [], offers: [] }, ""]],
   "next-step": [[{ turns: 1, queued: 1 }, "turn"], [{ turns: 0, queued: 1 }, "queued"], [{ turns: 0, queued: 0 }, "done"]],
   "chat-job": [[{ voice: false, bot_id: "chief" }, { kind: "code", work_type: "chat", bot_id: "chief" }],
     [{ voice: true, bot_id: "engineer" }, { kind: "code", work_type: "voice", bot_id: "engineer" }]],

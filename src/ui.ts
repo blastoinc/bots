@@ -165,7 +165,15 @@ section{flex:1;min-width:0;display:flex;flex-direction:column}
 @supports not (field-sizing:content){#composer textarea{height:70px}}
 #composer textarea::placeholder,#setupChat input::placeholder{color:var(--muted);opacity:1}
 .tools{display:flex;align-items:center;gap:4px;padding:4px 8px 8px}
-.tools select{width:auto;max-width:34vw;min-height:36px;padding:4px 8px;font-size:13px;border-radius:999px;color:var(--muted)}
+.pick-button{flex:none;gap:6px;min-width:44px;min-height:44px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--muted);font-size:13px;font-weight:500}
+.pick-button:hover{background:var(--blasto-surface-hover);color:var(--ink)}
+.pick-button>span{max-width:9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-option{display:grid;justify-content:start;justify-items:start;gap:2px;width:100%;margin-top:8px;padding:10px 12px;border-radius:12px;background:none;text-align:left}
+.model-option small{color:var(--muted);font-size:13px;font-weight:400}
+.model-option[aria-checked=true],#speedList [aria-checked=true]{border-color:var(--accent);background:var(--blasto-accent-soft)}
+#speedBox{margin:12px 0 0;padding:0;border:0}
+#speedList{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#speedList button{min-height:36px;padding:0 12px;border-radius:999px;background:none;font-weight:500}
 #send{margin-left:auto}
 #attach{padding:0;border:0;background:none;color:var(--muted)}
 #attach:hover{background:var(--blasto-surface-hover);border-radius:10px}
@@ -326,7 +334,7 @@ ${navSheet(t)}
 <textarea rows="1" id="draft" aria-label="${t("message")}" placeholder="${t("message")}"></textarea>
 <div class="tools"><input type="file" id="fileInput" multiple hidden accept="${accept}">
 <button type="button" class="icon-btn" id="attach" aria-label="${t("attachFiles")}" title="${t("attachFiles")}">${glyph("plus")}</button>
-<select id="modelPick" aria-label="${t("model")}"></select><select id="speedPick" aria-label="${t("speedMode")}"></select>
+<button type="button" class="pick-button" id="pickOpen" aria-haspopup="dialog" aria-label="${t("modelSettings")}" title="${t("modelSettings")}">${glyph("tune")}<span id="pickName" hidden></span></button>
 <button id="send" class="primary" aria-label="${t("send")}" title="${t("send")}">${glyph("up")}</button></div>
 </form>
 </section>
@@ -334,6 +342,13 @@ ${navSheet(t)}
 </main>
 ${helpDialog}
 <dialog id="modal"></dialog>
+<dialog id="pickDialog" aria-labelledby="pickTitle"><form method="dialog">
+<h2 id="pickTitle">${t("modelChoose")}</h2>
+<p>${t("modelChooseHelp")}</p>
+<div id="modelList" role="radiogroup" aria-label="${t("model")}"></div>
+<fieldset id="speedBox"><legend>${t("speedMode")}</legend><div id="speedList" role="radiogroup" aria-label="${t("speedMode")}"></div></fieldset>
+<div class="actions"><button class="primary">${t("pickDone")}</button></div>
+</form></dialog>
 <dialog id="aiKeysDialog" class="wide" aria-label="${t("aiKeys")}"></dialog>
 ${kitScript}
 <script>
@@ -956,19 +971,29 @@ const turn=()=>{
   const {model,speed}=picked()
   return {timezone:deviceZone(),...(model&&model!=='auto'&&{model}),...(speed&&{speed_mode:speed})}
 }
+let pick={model:'auto',speed:''}
 function renderPicker(){
   const speedLabels={standard:t('modeStandard'),fast:t('modeFast'),speed:t('modeSpeed')}
   const saved=picked(),models=(state.models||[]).filter(m=>m.model==='auto'||m.allowed!==false)
-  const model=models.some(m=>m.model===saved.model)?saved.model:'auto'
-  $('modelPick').innerHTML=models.map(m=>'<option value="'+esc(m.model)+'"'+(m.model===model?' selected':'')+'>'+
-    esc(m.model==='auto'?t('auto'):m.name||m.model)+'</option>').join('')
   const speeds=['',...(state.speed_modes||['standard','fast','speed'])]
-  $('speedPick').innerHTML=speeds.map(x=>'<option value="'+x+'"'+(x===(saved.speed||'')?' selected':'')+'>'+
-    (x?speedLabels[x]:t('inheritSpeed'))+'</option>').join('')
+  pick={model:models.some(m=>m.model===saved.model)?saved.model:'auto',speed:speeds.includes(saved.speed)?saved.speed:''}
+  const name=pick.model==='auto'?'':models.find(m=>m.model===pick.model)?.name||pick.model
+  $('pickName').hidden=!name
+  $('pickName').textContent=name
+  $('pickOpen').title=t('modelSettings')+': '+(name||t('auto'))+(pick.speed?' · '+speedLabels[pick.speed]:'')
+  $('modelList').innerHTML=models.map(m=>'<button type="button" class="model-option" role="radio" data-model="'+esc(m.model)+
+    '" aria-checked="'+(m.model===pick.model)+'"><b>'+esc(m.model==='auto'?t('auto'):m.name||m.model)+'</b>'+
+    (m.model==='auto'?'<small>'+esc(t('modelAutoHelp'))+'</small>':'')+'</button>').join('')
+  $('speedList').innerHTML=speeds.map(x=>'<button type="button" role="radio" data-speed="'+x+'" aria-checked="'+(x===pick.speed)+'">'+
+    esc(x?speedLabels[x]:t('inheritSpeed'))+'</button>').join('')
 }
-for(const id of ['modelPick','speedPick'])$(id).onchange=()=>{
-  try{localStorage.setItem(pickKey(),JSON.stringify({model:$('modelPick').value,speed:$('speedPick').value}))}catch{}
+function savePick(next){
+  try{localStorage.setItem(pickKey(),JSON.stringify({...pick,...next}))}catch{}
+  renderPicker()
 }
+$('modelList').onclick=e=>{const b=e.target.closest('[data-model]');if(b)savePick({model:b.dataset.model})}
+$('speedList').onclick=e=>{const b=e.target.closest('[data-speed]');if(b)savePick({speed:b.dataset.speed})}
+$('pickOpen').onclick=()=>{renderPicker();$('pickDialog').showModal()}
 // Shows only what the page knows: words that arrive, files on the message, a handoff or a long wait.
 function working(el,thinking,messages,writing){
   if(!thinking){el.hidden=true;return}

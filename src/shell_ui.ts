@@ -30,6 +30,7 @@ const glyphs = {
   close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
   more: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>',
   settings: '<path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.5"/><circle cx="8.5" cy="16.5" r="2.5"/>',
+  tune: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/>',
   signOut: '<path d="M10 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h3M15 8l4 4-4 4M19 12H10"/>',
 }
 export const glyph = (name: keyof typeof glyphs) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${glyphs[name]}</svg>`

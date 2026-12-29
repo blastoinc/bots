@@ -112,7 +112,7 @@ test("plain turns keep the earlier job body and prompt format", () => {
   const { bots } = starters()
   const body = payload(bots[0], bots, [message("hello")])
   assert.deepEqual(Object.keys(body).filter(key => body[key] !== undefined).sort(), ["auto_model_selection", "bot_id", "difficulty", "kind", "prompt", "title", "work_type"])
-  assert.equal(body.kind, "code")
+  assert.equal(body.kind, "research")
   assert.equal(body.work_type, "chat")
   assert.match(body.prompt, /\{"type":"user","from":"You","text":"hello"\}/)
   const small = payload({ ...bots[0], files: [{ id: "f", name: "a.md", content: "short" }] }, bots, [message("hello")])

@@ -119,7 +119,7 @@
     },
     {
       "id": "chat-job-kind",
-      "rule": "A bot chat turn submits kind code, work_type chat, and the bot id. A voice turn uses work_type voice. Core accepts code, research and plan. Research asks the worker to write report.md, so ordinary chat such as 2+2 never uses research. Older Core versions that ignore work_type still receive a kind they accept. Scheduled tasks keep their own kind.",
+      "rule": "A bot chat turn submits kind research, work_type chat, and the bot id. A voice turn uses work_type voice. Core accepts code, research and plan, and returns the model reply as the job report only for research. With a bot id Core never asks the worker for report.md, so ordinary chat such as 2+2 gets a plain answer. Older Core versions that ignore work_type still receive a kind they accept. Scheduled tasks keep their own kind.",
       "severity": "must"
     },
     {

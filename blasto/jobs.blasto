@@ -2,11 +2,12 @@
 import { Facts, flag, quoted, record, text } from "./facts.blasto";
 import { mentions } from "./text.blasto";
 
-// Core accepts code, research or plan. Research writes report.md, so chat uses code.
+// Core accepts code, research or plan. Only research returns the reply as the job report.
+// With a bot ID, Core never asks for report.md.
 export function chatJob(raw: string): string {
     const input: Facts = JSON.parse(raw);
     return record([
-        "kind", quoted("code"),
+        "kind", quoted("research"),
         "work_type", quoted(flag(input, "voice") ? "voice" : "chat"),
         "bot_id", quoted(text(input, "bot_id"))
     ]);

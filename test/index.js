@@ -262,7 +262,7 @@ test("research payload includes identity, files, history, teammates and routing"
   bot.routing = { difficulty: "high", model: "M1", provider: "p" }
   bot.files.push({ name: "context.md", content: "detail" })
   const body = payload(bot, bots, [{ text: "hello" }])
-  assert.equal(body.kind, "code")
+  assert.equal(body.kind, "research")
   assert.equal(body.work_type, "chat")
   assert.equal(body.bot_id, bot.id)
   assert.deepEqual([body.difficulty, body.provider, body.model], ["high", "p", "M1"])

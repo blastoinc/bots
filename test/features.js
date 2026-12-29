@@ -165,7 +165,7 @@ test("chat model overrides reach Blasto Core while auto lets Core choose", async
   await api(path, "POST", { text: "Hi" })
   await finish()
   assert.deepEqual(Object.keys(tasks[0]).sort(), ["auto_model_selection", "bot_id", "difficulty", "kind", "prompt", "title", "work_type"])
-  assert.equal(tasks[0].kind, "code")
+  assert.equal(tasks[0].kind, "research")
   assert.equal(tasks[0].work_type, "chat")
   assert.equal(tasks[0].bot_id, "engineer")
   assert.deepEqual((await api(path)).messages.at(-1).meta, describe("auto"))

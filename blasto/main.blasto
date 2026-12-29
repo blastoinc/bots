@@ -23,7 +23,7 @@ import { viewportOk } from "./browser.blasto";
 import { helpConversation, helpOptions } from "./help.blasto";
 import { chatStatus, conversationAccess, conversationInclude, conversationRecord, conversationRoute, conversationView, messageChanges, messagePage } from "./conversations.blasto";
 import { assetCache, assetSeen, compression } from "./delivery.blasto";
-import { backoff, chatPolling, jobCheck, jobFollow, jobWait, lateNote, messageHold, turnRotate, workBusy } from "./polling.blasto";
+import { backoff, chatPolling, jobCheck, jobFollow, jobWait, lateNote, messageHold, turnRotate, workBusy, workerNote } from "./polling.blasto";
 import { chatJob, chatNote, jobAnswer } from "./jobs.blasto";
 import { nextStep, queueAction, scheduleSend, sendAction, sendMode, stoppedReply } from "./steering.blasto";
 
@@ -143,6 +143,7 @@ function dispatch(op: string, input: string): string {
     if (op === "stopped-reply") return stoppedReply(input);
     if (op === "next-step") return nextStep(input);
     if (op === "job-check") return jobCheck(input);
+    if (op === "worker-note") return workerNote(input);
     if (op === "work-busy") return workBusy(input);
     if (op === "turn-rotate") return turnRotate(input);
     if (op === "chat-job") return chatJob(input);
@@ -231,6 +232,9 @@ test(backoff(9000.0) === 30000.0);
 test(lateNote("running") === "replyRunning");
 test(lateNote("queued") === "replyQueued");
 test(lateNote("") === "replySlow");
+test(workerNote("{\"flags\":{\"others\":true},\"texts\":{},\"numbers\":{},\"lists\":{\"offers\":[\"offline\"]}}") === "replyModelOffline");
+test(workerNote("{\"flags\":{\"others\":false},\"texts\":{},\"numbers\":{},\"lists\":{\"offers\":[\"offline\",\"online\"]}}") === "");
+test(workerNote("{\"flags\":{\"others\":false},\"texts\":{},\"numbers\":{},\"lists\":{\"offers\":[\"offline\"]}}") === "replyNoWorker");
 
 test(replyBudget(1) === 0);
 test(replyBudget(8191) === 4095);

@@ -7,7 +7,7 @@ const { en, es, catalogs } = await import("../src/i18n/messages.ts").then(m => (
 
 const env = { CORE_URL: "https://control.test", CORE_API_TOKEN: "test-core-token-7f42" }
 const chief = "threads/chief/messages", group = "threads/general/messages"
-const notes = ["replyRunning", "replyQueued", "replySlow", "replyExpired", "jobGone"]
+const notes = ["replyRunning", "replyModelOffline", "replyNoWorker", "replyQueued", "replySlow", "replyExpired", "jobGone"]
 const timeout = () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError") }
 const aborted = () => { throw new DOMException("This operation was aborted", "AbortError") }
 const offline = () => { throw new TypeError("fetch failed") }
@@ -15,7 +15,7 @@ const http = (status, body = null) => () => Response.json(body, { status })
 const job = (status, more) => () => Response.json({ status, ...more })
 
 /** A workspace with a fake Core. core.job answers every status check until a test replaces it. */
-function setup(t, { bindings = env, redact } = {}) {
+function setup(t, { bindings = env, redact, models } = {}) {
   let now = Date.UTC(2026, 11, 25), alarm
   t.mock.method(Date, "now", () => now)
   const map = new Map(), core = { job: job("running") }, checks = [], stops = [], prompts = []
@@ -33,6 +33,7 @@ function setup(t, { bindings = env, redact } = {}) {
     if (pathname === "/api/capabilities") return Response.json(redact ? { api_version: "2026-12-22", capabilities: {
       trust_guardrails: { api_version: "v1", base: "/api/trust", secret_redaction: true } } } : { capabilities: {} })
     if (pathname === "/api/trust/redact") return redact(JSON.parse(init.body).value)
+    if (models && pathname === "/api/ai/models") return Response.json(models())
     if (pathname === "/api/tasks/submit") {
       prompts.push(JSON.parse(init.body).prompt)
       return Response.json({ task_ids: ["job" + prompts.length] })
@@ -157,6 +158,39 @@ for (const [status, note] of [["running", "replyRunning"], ["waiting", "replyQue
     assert.equal((await api(chief)).thinking, false)
     assert.equal(prompts.length, 1)
   })
+
+// Core's catalog with one model per provider. online names the providers a connected worker offers.
+const fleet = (...online) => ({ auto_model_selection: true, providers: [["claude", "claude-opus-5-6"], ["codex", "gpt-6.3-astra"]].map(([provider, model]) => {
+  const live = { connected: online.includes(provider), online: online.includes(provider), status: online.includes(provider) ? "online" : "offline" }
+  return { provider, type: provider, default_model: model, ...live, models: [{ model, tiers: [], family: provider, allowed: true, ...live }] }
+}) })
+
+test("a chat says at once, and once, that no connected worker can use the chosen model", async t => {
+  const { api, core, map, pass, texts } = setup(t, { models: () => fleet("claude") })
+  core.job = job("waiting")
+  await api(chief, "POST", { text: "Hi", model: "gpt-6.3-astra", provider: "codex" })
+  await pass(5000)
+  assert.deepEqual(await texts(), ["Hi", en.replyModelOffline])
+  assert.deepEqual(await texts(chief, "es"), ["Hi", es.replyModelOffline])
+  await pass(3_600_000)
+  assert.deepEqual(await texts(), ["Hi", en.replyModelOffline], "The deadline does not repeat it")
+  assert.equal(map.get("work/chief").turns[0].job, "job1", "The job keeps its place in line")
+  core.job = job("completed", { report: "Worth the wait" })
+  await pass(60_000)
+  assert.deepEqual(await texts(), ["Hi", en.replyModelOffline, "Worth the wait"])
+})
+
+test("a chat says when no worker is ready at all, and nothing while a worker is only busy", async t => {
+  let online = ["claude"]
+  const { core, pass, texts, start } = setup(t, { models: () => fleet(...online) })
+  core.job = job("waiting")
+  await start()
+  await pass(60_000)
+  assert.deepEqual(await texts(), ["Hi"], "A busy worker gets to it")
+  online = []
+  await pass(60_000)
+  assert.deepEqual(await texts(), ["Hi", en.replyNoWorker])
+})
 
 test("an outage across the deadline is not reported as a broken connection", async t => {
   const { core, pass, texts, start } = setup(t)

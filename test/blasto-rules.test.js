@@ -24,7 +24,7 @@ const outgoing = { busy: false, late: false, mode: "", queued: 0 }
 const holding = { thinking: true, changed: false, left: 1000, waiting: 0 }
 const answer = { public: false, method: "GET", status: 200, type: "application/json", fixed: false, cookie: false, bearer: false, accept: "gzip, br", site: "same-origin" }
 const followed = { source: "job", http: 0, status: "running", revision: true, changed: true }
-const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false }
+const poll = { source: "job", http: 0, status: "running", seen: "", failures: 0, remaining: 60000, late: false, told: false }
 const refusal = (http, more) => ({ ...poll, source: "http", status: "", http, ...more })
 const turn = { model: "", provider: "", smart: "", bot_model: "gpt-4o", bot_provider: "openai", bot_smart: "" }
 const pick = { provider: "", model: "", voice: "", smart: "true", catalog_smart: true, providers: ["gemini", "main"],
@@ -305,11 +305,18 @@ const rules = {
     [{ ...poll, source: "network", seen: "waiting", remaining: -1 }, { action: "wait", late: true, note: "replyQueued" }],
     [refusal(503, { remaining: -1 }), { action: "wait", late: true, note: "replySlow" }],
     [{ ...poll, remaining: -600000, late: true }, { action: "wait", note: "", delay: 30000 }],
+    // Only a job in line can lack a worker. Once the chat said so, the deadline adds nothing until the job runs.
+    ...["waiting", "queued"].flatMap(status => [[{ ...poll, status }, { line: true }], [{ ...poll, status, told: true }, { line: false }],
+      [{ ...poll, status, told: true, remaining: 0 }, { late: true, note: "", line: false }]]),
+    [{ ...poll, told: true, remaining: 0 }, { note: "replyRunning", line: false }],
+    [{ ...poll, source: "network", seen: "waiting" }, { line: false }], [{ ...poll, status: "completed" }, { line: false }],
     [{ ...poll, remaining: -86399999, late: true }, { action: "wait", delay: 60000 }],
     [{ ...poll, remaining: -86400000, late: true }, { action: "expire", note: "" }],
     [{ ...poll, source: "network", remaining: -86400000, late: true }, { action: "expire" }],
     [{ ...poll, status: "completed", remaining: -90000000, late: true }, { action: "read" }],
   ],
+  "worker-note": [[{ others: true, offers: [] }, ""], [{ others: true, offers: ["offline", "online"] }, ""],
+    [{ others: true, offers: ["offline"] }, "replyModelOffline"], [{ others: false, offers: ["offline", "offline"] }, "replyNoWorker"]],
   "next-step": [[{ turns: 1, queued: 1 }, "turn"], [{ turns: 0, queued: 1 }, "queued"], [{ turns: 0, queued: 0 }, "done"]],
   "chat-job": [[{ voice: false, bot_id: "chief" }, { kind: "code", work_type: "chat", bot_id: "chief" }],
     [{ voice: true, bot_id: "engineer" }, { kind: "code", work_type: "voice", bot_id: "engineer" }]],

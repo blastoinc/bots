@@ -1,5 +1,5 @@
 // What one status check of a Core job means, and when to check again.
-import { Facts, bool, flag, number, quoted, record, text } from "./facts.blasto";
+import { Facts, bool, flag, listSize, listed, number, quoted, record, text } from "./facts.blasto";
 
 // read: the job has a result. wait: it is still in line or running. retry: this check failed, the job may be fine.
 // gone: the job was removed or cancelled. fail: Core refused the check.
@@ -32,8 +32,17 @@ export function lateNote(status: string): string {
     return status === "waiting" || status === "queued" ? "replyQueued" : "replySlow";
 }
 
+// A job in line cannot start while no connected worker offers what it asks for. offers holds "online" or "offline" for
+// each provider that could run it. Nothing is said when Core reported none. others: another provider is online.
+export function workerNote(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (listSize(input, "offers") === 0 || listed(input, "offers", "online")) return "";
+    return flag(input, "others") ? "replyModelOffline" : "replyNoWorker";
+}
+
 // The deadline never ends a job that Core may still finish. It adds one note, then checks slow down
 // from 5 to 60 seconds for up to 24 hours. A job on another Core connection cannot be checked.
+// line: the job is in line and the chat has not said yet that no worker can take it (told), so ask worker-note.
 export function jobCheck(raw: string): string {
     const input: Facts = JSON.parse(raw);
     const found = text(input, "source") === "moved" ? "expire" : checked(input);
@@ -45,10 +54,13 @@ export function jobCheck(raw: string): string {
     if (late) delay = Math.max(delay, Math.min(60000.0, Math.max(5000.0, Math.floor(-remaining / 20.0))));
     else delay = Math.min(delay, remaining);
     const status = found === "wait" ? text(input, "status") : text(input, "seen");
+    const inLine = status === "waiting" || status === "queued";
+    const told = flag(input, "told");
     return record([
         "action", quoted(open ? (remaining <= -86400000.0 ? "expire" : "wait") : found),
         "late", bool(open && late),
-        "note", quoted(open && late && !flag(input, "late") ? lateNote(status) : ""),
+        "note", quoted(open && late && !flag(input, "late") && !(told && inLine) ? lateNote(status) : ""),
+        "line", bool(found === "wait" && inLine && !told),
         "seen", quoted(status),
         "failures", JSON.stringify(failures),
         "delay", JSON.stringify(delay)

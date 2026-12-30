@@ -101,6 +101,7 @@ Bots can delegate with a standalone `@Engineer: Review this` line or a fenced `m
 - **Speed mode** can be Standard, Fast or Speed. A message overrides the bot preference, followed by your workspace preference and then Core's default. Changing only the speed leaves automatic routing in place.
 - **Voice mode** uses the browser for speech recognition and playback, and sends the transcript to Blasto Core with the chosen `voice_model`. No audio is streamed to that model. Browsers without speech recognition fall back to typing.
 - **Queue or Steer** a message while a bot is replying. Queue sends it when the reply ends, in the order you wrote it. Steer stops the reply and sends it now. Text the bot already wrote stays in the chat, marked Stopped. Choose the default in Settings, or use the second button for one message. You can remove a queued message or steer with it. A `/schedule` message follows the same choice, and its schedule is created when the message is sent.
+- **Schedules** belong to one bot and can run as often as every 5 minutes. Ask in the chat, such as "check my email every 5 minutes for a month", or open Chat actions, then **Edit bot**. There you can add, edit, pause, resume, run or delete a schedule and see its history. A schedule can repeat every few minutes or hours, daily, on chosen weekdays or monthly, and can end on a date or after a number of runs. Blasto Core runs them, so the app can be closed. Everything beyond daily and single-day weekly schedules needs a Core that advertises `flexible_schedules`.
 - **Reply in thread** opens a side conversation. Bots see only the parent message and its replies.
 - **Pin** bots and groups to keep them at the top of the sidebar.
 - **Unread badges** count bot messages per bot, group and reply thread. Viewing a conversation marks it as read. The page title and, where supported, the app icon show the total.
@@ -344,7 +345,7 @@ Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name 
 
 ### Appearance and shared UI
 
-The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Help, Settings and Sign out. Settings holds appearance (System, Light or Dark), language, AI provider keys and your account. License status is shown there. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Help, Settings and Sign out. Settings holds appearance (System, Light or Dark), language, AI provider keys and your account. License status is shown there. Trust, setup and recovery open in Blasto Core or Blasto Admin. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
 
 The web app keeps chat, sharing inside a chat, and those settings. APIs for older clients stay in place.
 

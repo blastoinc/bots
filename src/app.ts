@@ -2,7 +2,7 @@ import { BlastoRuntimeError, blastoFailure, decide, invoke, recall, rule } from 
 import { actionContext, discover, invokeConnector, previewJob, redactJob, submitJob, trustFailure, trustFeatures,
   trustResponse, trustRoute, type ActionContext, type PendingJob } from "./trust.ts"
 import {
-  chatSchedule, describeTrigger, destination, pollResults, scheduleError, scheduleProblem, scheduleRoute, schedules, type SchedulePoll,
+  chatSchedule, describeSchedule, destination, pollResults, scheduleError, scheduleProblem, scheduleRoute, schedules, type SchedulePoll,
 } from "./schedules.ts"
 import { help } from "./help.ts"
 import { aiKeyRoute, aiKeys, canManageGlobalAiKeys } from "./ai-keys.ts"
@@ -49,7 +49,7 @@ import { labels, type Database } from "./database.ts"
 export { API_VERSION }
 const capabilities = {
   invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
-  schedules: true, schedules_api_version: "v1",
+  schedules: true, schedules_api_version: "v1", flexible_schedules: true,
   in_app_docs: true,
   help_assistant: true,
   attachments: true,
@@ -127,7 +127,10 @@ const pollKey = (id: string) => "work/schedules/" + id
 interface ScheduleRequest {
   prompt: string
   trigger: Raw
+  ends_at?: string
+  max_runs?: number
   language: Language
+  timezone?: string
 }
 
 interface JobCheck {
@@ -930,18 +933,18 @@ class Workspace {
       })
   }
 
-  private async createSchedule(team: Team, thread: string, bot: string, { prompt, trigger }: ScheduleRequest,
+  private async createSchedule(team: Team, thread: string, bot: string, { prompt, trigger, ends_at, max_runs }: ScheduleRequest,
                                { parent, model, provider, speed_mode }: TurnOptions, surface?: string,
                                markDispatch?: () => void, active?: () => boolean) {
     return this.schedules(team).create(bot, {
-      trigger, conversation_id: parent ? thread + "/" + parent.id : thread,
+      trigger, ...(ends_at && { ends_at }), ...(max_runs && { max_runs }), conversation_id: parent ? thread + "/" + parent.id : thread,
       task: { prompt, ...(model !== "auto" && { model }), ...(provider && { provider }), ...(speed_mode && { speed_mode }) },
     }, surface, markDispatch, active)
   }
 
-  private confirmSchedule(thread: string, { id, name, trigger }: Schedule, language: Language, parent?: string) {
-    const text = translator(language)("scheduleCreated", { name, when: describeTrigger(trigger, language) })
-    this.add(thread, text, "system", "System", 0, undefined, { parent_id: parent, schedule_id: id })
+  private confirmSchedule(thread: string, schedule: Schedule, { language, timezone }: ScheduleRequest, parent?: string) {
+    const text = translator(language)("scheduleCreated", { name: schedule.name, when: describeSchedule(schedule, language, timezone) })
+    this.add(thread, text, "system", "System", 0, undefined, { parent_id: parent, schedule_id: schedule.id })
   }
 
   // Only look for results of jobs already submitted by Core. Never compute a trigger or dispatch here.
@@ -1760,11 +1763,11 @@ class Workspace {
         if (d.answer === undefined && targets.length === 1 && !attachments.length) {
           try {
             const request = chatSchedule(text, d.timezone)
-            schedule = request && { ...request, language: lang }
+            schedule = request && { ...request, language: lang, timezone: d.timezone }
             if (schedule && decide("schedule-send", { action }) === "create") {
               const created = await this.createSchedule(team, id, targets[0].id, schedule, options, guard.surface)
               const msg = this.add(id, text, "user", "You", 0, undefined, { parent_id: parent?.id })
-              this.confirmSchedule(id, created!, lang, parent?.id)
+              this.confirmSchedule(id, created!, schedule, parent?.id)
               if (this.archiveFields(id).archived) this.setArchived(id, false)
               return json(msg)
             }
@@ -2006,7 +2009,7 @@ class Workspace {
           .catch(e => { throw scheduleProblem(e) })
         if (!schedule || !active()) return steered
         turns.shift()
-        this.confirmSchedule(thread, schedule, work.schedule.language, parent?.id)
+        this.confirmSchedule(thread, schedule, work.schedule, parent?.id)
       } else if (!turn.job) {
         let body = turn.pending?.body
         if (!body) {

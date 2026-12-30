@@ -1,7 +1,7 @@
-import { ApiError, scheduleClient, type Raw, type Schedule, type ScheduledJob } from "./core-client.ts"
+import { ApiError, scheduleClient, type CoreCapabilities, type Raw, type Schedule, type ScheduledJob } from "./core-client.ts"
 import { CoreError, type Settings } from "./core-connection.ts"
 import { en, translator, type Key } from "./i18n/messages.ts"
-import { formatTime } from "./i18n/datetime.ts"
+import { formatDateTime, formatTime } from "./i18n/datetime.ts"
 import { localeFor } from "./i18n/locale-format.ts"
 import type { Language } from "./i18n/languages.ts"
 import type { Context } from "./sharing.ts"
@@ -11,17 +11,38 @@ import { routeTurn, withDefaults, type Bot, type Room } from "./team.ts"
 import { SPEED_MODES } from "./models.ts"
 import { decide, recall, rule } from "./blasto-runtime.ts"
 
+export { chatSchedule } from "./schedule-chat.ts"
+
 export const scheduleRoute = /^\/api\/(?:bots\/([\w-]+)\/)?schedules(?:\/([\w-]+)(?:\/(pause|resume|run|runs))?)?$/
 
 export function describeTrigger(trigger: Raw, lang: Language) {
   const t = translator(lang)
-  if (trigger.kind === "daily") return t("scheduleAt", { time: formatTime(trigger.time, lang), zone: trigger.timezone || "UTC" })
+  const at = { time: trigger.time && formatTime(trigger.time, lang), zone: trigger.timezone || "UTC" }
+  if (trigger.kind === "daily") return t("scheduleAt", at)
+  if (trigger.kind === "monthly") return t("scheduleMonthly", { ...at, day: trigger.day })
+  if (trigger.kind === "weekly") {
+    // January 2, 2000 was a Sunday.
+    const name = new Intl.DateTimeFormat(localeFor(lang), { weekday: "long", timeZone: "UTC" })
+    const days = [...(trigger.weekdays ?? [trigger.weekday])].map((day: number) => name.format(Date.UTC(2000, 0, 2 + day)))
+    return t("scheduleWeekly", { ...at, days: new Intl.ListFormat(localeFor(lang)).format(days) })
+  }
   if (trigger.kind === "event") return t("scheduleEvent") + " · " + trigger.event_type
   const seconds = trigger.every_seconds ?? trigger.every_minutes * 60
   const { key, count } = JSON.parse(recall("schedule-interval", [Number(seconds) || 0])) as { key: Key; count: number }
   return t(key, { count: new Intl.NumberFormat(localeFor(lang)).format(count) })
 }
 
+/** The timing and the end, for a chat message in the zone of the person who asked. */
+export function describeSchedule({ trigger, ends_at, max_runs }: Schedule, lang: Language, timeZone = "UTC") {
+  const t = translator(lang)
+  return [describeTrigger(trigger, lang),
+    ends_at && t("scheduleEnds", { time: formatDateTime(ends_at, lang, { dateStyle: "medium", timeStyle: "short", timeZone }) }),
+    max_runs && t("scheduleRuns", { count: new Intl.NumberFormat(localeFor(lang)).format(max_runs) })].filter(Boolean).join(" · ")
+}
+
+function refuse(status: number, key: Key): never {
+  throw new ApiError(status, key, en[key])
+}
 function invalid(): never {
   throw new ApiError(400, "invalid_request", en.scheduleInvalid)
 }
@@ -32,7 +53,7 @@ function missing(): never {
 function failure(e: unknown) {
   const source = e instanceof ApiError ? "api" : e instanceof CoreError ? "core" : e instanceof SyntaxError ? "syntax" : ""
   return rule<{ status: number; key: Key }>("schedule-failure",
-    { source, status: e instanceof ApiError || e instanceof CoreError ? e.status : 0 })
+    { source, status: e instanceof ApiError || e instanceof CoreError ? e.status : 0, code: e instanceof ApiError ? e.code : "" })
 }
 
 // The same failure as a chat message, for a schedule that waited its turn.
@@ -58,10 +79,24 @@ export function destination(id: string, bot: Bot, rooms: Room[]) {
 
 function input(data: Raw, bot: Bot, context: Context, current?: Schedule) {
   const body: Raw = {}
+  let flexible = false
   if ("name" in data) body.name = data.name
   if (!current || "trigger" in data) {
-    if (!object(data.trigger) || !["interval", "daily", "event"].includes(data.trigger.kind)) invalid()
-    body.trigger = data.trigger
+    if (!object(data.trigger)) invalid()
+    const { error, trigger, flexible: extra } = rule<{ error?: Key, trigger: Raw, flexible: boolean }>("schedule-trigger", timing(data.trigger))
+    if (error) refuse(400, error)
+    body.trigger = trigger
+    flexible = extra
+  }
+  const ends = ["ends_at", "max_runs"].filter(k => k in data)
+  if (ends.length) {
+    const { ends_at, max_runs } = data
+    const error = decide("schedule-end", { given: ends.filter(k => data[k] !== null), now: Date.now(),
+      ...(typeof ends_at === "string" && Date.parse(ends_at) && { ends: Date.parse(ends_at) }),
+      ...(typeof max_runs === "number" && { max_runs }) }) as Key | ""
+    if (error) refuse(400, error)
+    for (const k of ends) body[k] = data[k]
+    flexible ||= ends.some(k => data[k] !== null)
   }
   if (!current || "task" in data || "prompt" in data) {
     const task = typeof data.task === "string" ? { prompt: data.task } : data.task ?? { prompt: data.prompt }
@@ -83,7 +118,15 @@ function input(data: Raw, bot: Bot, context: Context, current?: Schedule) {
   const conversation = "conversation_id" in data ? data.conversation_id : current?.source.conversation_id
   if (conversation != null && (typeof conversation !== "string" || !conversation)) invalid()
   body.source = { kind: "bots", bot_id: bot.id, workspace_id: context.workspace, conversation_id: conversation ?? undefined }
-  return body
+  return { body, flexible }
+}
+
+// The rules get each value under its own type. "given" shows them a value of the wrong type.
+function timing(trigger: Raw) {
+  const { weekdays, ...rest } = trigger
+  const plain = Object.entries(rest).filter(([, value]) => ["string", "number"].includes(typeof value))
+  return { ...Object.fromEntries(plain), given: Object.keys(trigger).filter(k => trigger[k] != null),
+    weekdays: Array.isArray(weekdays) ? weekdays.map(String) : [] }
 }
 
 export function schedules(settings: Settings, context: Context, bots: Bot[], valid: (id: string, bot: Bot) => boolean,
@@ -93,14 +136,19 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
     owned(s, context, botId ?? s.source.bot_id) && (!settings.core_project || s.project === settings.core_project)
   function body(data: Raw, bot: Bot, current?: Schedule) {
     const value = input(data, withDefaults(bot, settings), context, current)
-    if (value.source.conversation_id && !valid(value.source.conversation_id, bot)) invalid()
+    if (value.body.source.conversation_id && !valid(value.body.source.conversation_id, bot)) invalid()
     return value
+  }
+  // An older Core would keep the schedule without its end, so it would never stop.
+  const supported = (client: { remote: CoreCapabilities }, flexible: boolean) => {
+    if (flexible && client.remote.capabilities.flexible_schedules !== true) refuse(409, "scheduleUpdateCore")
   }
   // markDispatch runs right before Core gets the request. Returns nothing when the turn was stopped before Core answered.
   async function create(botId: string, data: Raw, surface?: string, markDispatch?: () => void, active = () => true) {
     const bot = mine(botId) ?? missing()
-    const value = body(data, bot)
+    const { body: value, flexible } = body(data, bot)
     const client = await scheduleClient(settings, context.user, surface)
+    supported(client, flexible)
     markDispatch?.()
     const { schedule } = await client.create(value)
     if (!matches(schedule, botId)) missing()
@@ -143,9 +191,12 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
       await track(schedule, true)
       return { deleted: result.deleted, id }
     }
+    const refusal = decide("schedule-action", { ended: !!schedule.ended_at, action: action ?? "" }) as Key | ""
+    if (method === "POST" && refusal) refuse(409, refusal)
     const changes = method === "PATCH" && !action ? body(data, mine(schedule.source.bot_id)!, schedule) : undefined
+    if (changes) supported(client, changes.flexible)
     const result = changes
-      ? await client.patch(id, changes)
+      ? await client.patch(id, changes.body)
       : method === "POST" && (action === "pause" || action === "resume" || action === "run")
         ? await client.action(id, action) : missing()
     if (!matches(result.schedule, schedule.source.bot_id) || result.schedule.id !== id) missing()
@@ -153,27 +204,6 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
     return { schedule: result.schedule, run: result.run }
   }
   return { create, route }
-}
-
-// Limit implicit scheduling to a cadence at the beginning or end of a direct instruction.
-export function chatSchedule(text: string, timezone = "UTC") {
-  const explicit = /^\/schedule\b/i.test(text)
-  const line = text.replace(/^\/schedule\b\s*/i, "")
-  const discussion = /^(?:i|we|it|they|don't|don’t|do not|never|no|stop|cancel|why|how|what|explain|yo|cancelar|explica)\b/i
-  if (!explicit && (/[?¿]/.test(line) || discussion.test(line))) return
-  const interval = /\b(?:every|cada)\s+(\d+)\s*(min(?:ute|uto)?s?|hours?|horas?|h)\b/i.exec(line)
-  const daily = /\b(?:every day at|daily at|cada d[ií]a a las|todos los d[ií]as a las)\s+(\d{1,2})(?::(\d\d))?(?:\s*([ap])\.?m\.?)?\b/i.exec(line)
-  const match = interval ?? daily
-  if (match) {
-    const before = line.slice(0, match.index).trim()
-    const after = line.slice(match.index + match[0].length).replace(/^[\s,.:!-]+/, "")
-    const { kind, prompt, ...cadence } = rule<{ kind: string; prompt: "before" | "after" }>("schedule-chat", {
-      before: !!before, after: !!after, count: interval?.[1] ?? "", unit: interval?.[2] ?? "",
-      hour: daily?.[1] ?? "", minute: daily?.[2] ?? "", period: daily?.[3] ?? "",
-    })
-    if (kind) return { prompt: prompt === "before" ? before : after, trigger: { kind, ...cadence, ...(kind === "daily" && { timezone }) } }
-  }
-  if (explicit) invalid()
 }
 
 export interface SchedulePoll {

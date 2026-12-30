@@ -226,6 +226,11 @@ export interface Schedule {
   status: "active" | "paused"
   last_run: ScheduleRun | null
   next_run_at: string | null
+  // From a Core with flexible_schedules.
+  ends_at?: string | null
+  max_runs?: number | null
+  run_count?: number
+  ended_at?: string | null
 }
 export interface ScheduledJob extends Result {
   owner_user_id?: string

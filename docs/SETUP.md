@@ -48,7 +48,7 @@ The commands in this section deploy from a checkout. Step 4 applies to every ins
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
 3. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
-4. **Create the owner with your setup code.** `npm run deploy:cloudflare` sets `BLASTO_SETUP_CODE` on the first deployment and prints it. After `npx wrangler deploy`, make up a long random code yourself and save it with `npx wrangler secret put BLASTO_SETUP_CODE`. Until a code is set, nobody can create the owner. See [Create the owner](../README.md#create-the-owner). Choose a unique password of at least eight characters. Enter a recovery email now or add it later from the owner recovery flow.
+4. **Create the owner with your setup code.** `npm run deploy:cloudflare` sets `BLASTO_SETUP_CODE` if the Worker has none and prints it. After `npx wrangler deploy`, make up a long random code yourself and save it with `npx wrangler secret put BLASTO_SETUP_CODE`. Until a code is set, nobody can create the owner. See [Create the owner](../README.md#create-the-owner). Choose a unique password of at least eight characters. Enter a recovery email now or add it later from the owner recovery flow.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
 
 ### What the installer sets
@@ -64,7 +64,7 @@ An installer or script must supply these values itself and never ask the user fo
 | Optional Turnstile | `TURNSTILE_SITE_KEY` and secret `TURNSTILE_SECRET_KEY` | The same names |
 | Domain | A custom domain route on the Worker | `PUBLIC_URL` and a TLS proxy |
 
-On Cloudflare, `npm run deploy:cloudflare -- --database hyperdrive` runs without prompts when `DATABASE_URL`, `CORE_URL` and `CORE_API_TOKEN` are in its environment. Use `--database d1` without `DATABASE_URL` for D1. Pass `--database` on every later run too, so that the choice stays fixed. It uses `BLASTO_SETUP_CODE` from its environment, or makes one up and prints it. The command does not set the domain.
+On Cloudflare, `npm run deploy:cloudflare -- --database hyperdrive` runs without prompts when `DATABASE_URL`, `CORE_URL` and `CORE_API_TOKEN` are in its environment. Use `--database d1` without `DATABASE_URL` for D1. Pass `--database` on every later run too, so that the choice stays fixed. It uses `BLASTO_SETUP_CODE` from its environment, or makes one up and prints it if the Worker has none. It never replaces an existing code with one that it made up. The command does not set the domain.
 
 For optional object storage, provision a private R2, S3 or GCS bucket or an Azure Blob container in the service handling large artifacts. Give that service access only to its tenant's objects, configure its supported storage adapter and test a write and read with a disposable file. Use an R2 binding for a compatible Worker or the service's secret store for external provider credentials. This repository stores text files in SQLite. It has no external storage adapter, so adding a bucket alone leaves the database unchanged.
 
@@ -162,7 +162,7 @@ Open the developer tools of the browser while you are signed in. The times stay 
 
 ## Troubleshooting
 
-- **503 `SETUP_CODE_NOT_CONFIGURED`** - The installation has no setup code yet. Choose one, save it as `BLASTO_SETUP_CODE` and restart or deploy.
+- **503 `SETUP_CODE_NOT_CONFIGURED`** - The installation has no setup code yet. Choose one, save it as `BLASTO_SETUP_CODE` and restart or deploy. On Cloudflare, `npm run deploy:cloudflare` sets one and prints it.
 - **403 `SETUP_CODE_INVALID`** - The code differs from `BLASTO_SETUP_CODE`. Capital letters matter. After five wrong codes wait 15 minutes.
 - **503 `DATABASE_UNAVAILABLE`** - A new installation cannot reach its database. Check the binding, the MySQL user's permissions and that Hyperdrive points to MySQL. It retries about every 30 seconds.
 - **Changes waiting to be saved** - Read `GET /api/storage/status` for the count and the last error. Changes stay in the Durable Object until the database accepts them.

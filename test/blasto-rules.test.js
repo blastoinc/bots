@@ -38,6 +38,11 @@ const job = { same_schedule: true, same_run: true, same_owner: true, same_bot: t
 const code = { required: true, configured: true, blocked: false, matches: true }
 const push = { kind: "web", endpoint: true, https: true, p256dh: true, auth: true, token: false, platform: "", device: true }
 
+const license = {
+  ok: true, api_version: "1", mode: "free", valid: true, status: "active", plan: "community", is_comped: false, is_trial: false,
+  trial_days_remaining: null, expires_at: null, entitlements: { products: ["*"] }, grace_until: null,
+}
+
 // Each operation lists inputs with their exact answer. Objects match on the fields given here.
 const rules = {
   "model-migrate": [[{ value: "GPT-4o " }, "gpt-6.2-sol"], [{ value: "openai/gpt-4o-mini" }, "openai/gpt-6-luna"],
@@ -129,6 +134,13 @@ const rules = {
     [{ ...code, configured: false }, "missing"], [{ ...code, configured: false, required: false }, "allow"]],
   "setup-refusal": [[["missing"], { status: 503, error: "SETUP_CODE_NOT_CONFIGURED" }], [["limited"], { status: 429, error: "RATE_LIMITED" }],
     [["invalid"], { status: 403, error: "SETUP_CODE_INVALID" }]],
+  "waitlist-answer": [...["/api/waitlist", "/api/v1/waitlist"].flatMap(path => [
+      [["POST", path], { status: 410, error: "WAITLIST_CLOSED", message: "waitlistClosed" }], [["OPTIONS", path], { status: 204, error: undefined }],
+      ...["GET", "HEAD", "PUT", "DELETE"].map(method => [[method, path], null])]),
+    ...["/api/waitlist/", "/api/waitlist/approve", "/api/v1/waitlists", ""].map(path => [["POST", path], null])],
+  "license-answer": [...[["GET", "status"], ["POST", "activate"], ["POST", "redeem"]].map(([method, name]) => [[method, "/api/license/" + name], license]),
+    ...[["POST", "/status"], ["GET", "/activate"], ["GET", "/redeem"], ["OPTIONS", "/status"], ["GET", "/status/"], ["GET", ""]]
+      .map(([method, name]) => [[method, "/api/license" + name], null])],
   "waitlist-page": [[{ total: 45, paginate: true, has_offset: false, page: 2, limit: 0, offset: 0 }, { offset: 20 }]],
   "turnstile-mode": [[{ site: true, secret: true, required: false }, "on"], [{ site: false, secret: false, required: true }, "closed"], [{ site: false, secret: false, required: false }, "off"]],
   "turnstile-result": [[{ success: true, hostname: "a", action: "x", expected_hostname: "a", expected_action: "x" }, "yes"],
@@ -355,4 +367,9 @@ test("remembered answers match fresh ones and stay bounded", () => {
   for (let i = 0; i < 1100; i++) recall("viewport", [200 + i, 300])
   assert.equal(recall("viewport", [200, 300]), decide("viewport", [200, 300]))
   assert.equal(recall("theme", ["x".repeat(600)]), "")
+})
+
+test("the license and waitlist answers refuse when the method or path is missing", () => {
+  for (const op of ["license-answer", "waitlist-answer"])
+    for (const input of [[], ["POST"], ["POST", null]]) assert.throws(() => rule(op, input), BlastoRuntimeError, op)
 })

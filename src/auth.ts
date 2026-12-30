@@ -296,8 +296,9 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   const post = method === "POST"
   const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
   const challenge = async (action: string) => bearer ? undefined : requireTurnstile(req, env, http, action, t)
-  if ((post || method === "OPTIONS") && (path === "/api/v1/waitlist" || path === "/api/waitlist"))
-    return waitlistClosed(method, lang)
+  // Reads are the most frequent requests and no public answer applies to them.
+  const closed = get ? undefined : waitlistClosed(method, path, lang)
+  if (closed) return closed
   if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   if (post && path === "/api/login") {

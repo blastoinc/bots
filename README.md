@@ -28,7 +28,7 @@ Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run
 npm run deploy:cloudflare
 ```
 
-**Open the printed Blasto Bots URL and enter the printed setup code to create the owner.** Nobody can claim the installation without that code. See [Create the owner](#create-the-owner). Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
+**Open the printed Blasto Bots URL and enter the printed setup code to create the owner.** Nobody can claim the installation without that code. A later run keeps the code and prints none. It adds one only if the installation has none, and an installation that already has an owner does not need it. See [Create the owner](#create-the-owner). Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
 The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to supply the Blasto Core URL and token. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 
@@ -328,7 +328,7 @@ Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2
 The first person who creates the owner account controls the installation. On an installation that others can reach, that takes a code only you know:
 
 1. Choose a long random code, such as the output of `openssl rand -hex 16`.
-2. Save it as `BLASTO_SETUP_CODE`. On Cloudflare use `npx wrangler secret put BLASTO_SETUP_CODE`. For Docker and Node put it in `.env` and restart. `npm run deploy:cloudflare` does this for you and prints the code.
+2. Save it as `BLASTO_SETUP_CODE`. On Cloudflare use `npx wrangler secret put BLASTO_SETUP_CODE`. For Docker and Node put it in `.env` and restart. `npm run deploy:cloudflare` does this for you when no code is set, and prints the code.
 3. Open Blasto Bots, enter the code and choose a username and password.
 
 The code has no use after that. Existing owners sign in and recover passwords as usual. No code is needed on your own computer with `BLASTO_LOCAL_MODE=true`, or when [Blasto Core](docs/SETUP.md#sign-in-with-blasto-core) manages the accounts.

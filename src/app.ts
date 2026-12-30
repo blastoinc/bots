@@ -73,11 +73,6 @@ const capabilities = {
     object_storage: ["r2", "s3", "azure_blob", "gcs", "local"],
   },
 }
-// Blasto is free. Older apps read this answer and must never see a plan that they treat as limited.
-const licenseStatus = {
-  ok: true, api_version: "1", mode: "free", valid: true, status: "active", plan: "community", is_comped: false, is_trial: false,
-  trial_days_remaining: null, expires_at: null, entitlements: { products: ["*"] }, grace_until: null,
-}
 const discovery = (env: Config) => ({
   ...capabilities,
   setup_code_required: setupCodeRequired({ claimed: false, local: env.BLASTO_LOCAL_MODE === "true", managed: !!env.CORE_SSO_URL }),
@@ -1405,10 +1400,12 @@ class Workspace {
       const match = pathname.match(
         /^\/api\/(ai|storage|vibe|state|settings|bots|rooms|threads|conversations|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
-      // Apps that are not updated still ask. The request body, which may hold an old key, is never read.
-      if (/^(GET \/api\/license\/status|POST \/api\/license\/(activate|redeem))$/.test(method + " " + pathname))
-        return json(licenseStatus, { headers: { "Cache-Control": "no-store" } })
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
+      if (family === "license") {
+        // Apps that are not updated still ask. The request body, which may hold an old key, is never read.
+        const answer = rule<object | null>("license-answer", [method, pathname.slice(0, 64)])
+        return answer ? json(answer, { headers: { "Cache-Control": "no-store" } }) : missing()
+      }
       if (family === "attachments") return await this.attachments(req, url) ?? missing()
       if (!match) {
         const s = this.settings(this.savedTeam()?.settings)

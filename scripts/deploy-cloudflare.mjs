@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { backendAction, coreSecrets, databaseAnswer, databaseQuestion, databaseResource, deployedUrl, generateToken,
-  hasBinding, options, plan, printable, setupCode } from "./deploy-helpers.mjs"
+  hasBinding, options, plan, printable, setupCode, setupCodeNotice } from "./deploy-helpers.mjs"
 
 function run(cmd, args, cwd, input = "", allowFailure = false) {
   const { CORE_API_TOKEN, CORE_URL, FOREMAN_API_TOKEN, FOREMAN_URL, DATABASE_URL, BLASTO_SETUP_CODE, ...env } = process.env
@@ -107,7 +107,7 @@ async function main() {
       writeFileSync(file, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }))
     }
     const args = ["deploy", "--minify", ...(provider ? ["--var", "DATABASE_PROVIDER:" + provider] : [])]
-    const code = setupCode(names, action !== "preserve", process.env.BLASTO_SETUP_CODE?.trim())
+    const code = setupCode(names, process.env.BLASTO_SETUP_CODE?.trim())
     const values = { ...(action !== "preserve" && { CORE_URL: url, CORE_API_TOKEN: token }), ...(code && { BLASTO_SETUP_CODE: code }) }
     if (Object.keys(values).length) {
       const path = join(temp, "secrets.json")
@@ -118,7 +118,7 @@ async function main() {
     console.log("Deploying Blasto Bots…")
     const team = deployedUrl(wrangler(".", ...args))
     console.log("Blasto Bots:", team)
-    if (code) console.log("Setup code:", code, "- enter it there to create the owner. It works once.")
+    if (code) console.log(setupCodeNotice(code))
     console.log("Blasto Core:", url)
     console.log("Keep the Blasto Core admin token safe.", file || "")
   } finally { rmSync(temp, { recursive: true, force: true }) }

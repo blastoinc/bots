@@ -1,7 +1,7 @@
 import { rule } from "./blasto-runtime.ts"
 import { send, type EmailConfig } from "./email.ts"
 import type { Language } from "./i18n/languages.ts"
-import { translator } from "./i18n/messages.ts"
+import { translator, type Key } from "./i18n/messages.ts"
 
 const waitlistPrefix = "waitlist/"
 const maxBulk = 100
@@ -100,9 +100,12 @@ export async function approveWaitlistBulk(
   return { approved, skipped, failed, emails_sent, email_errors }
 }
 
-/** Answers the public waitlist routes. Blasto needs no request for access, so nothing in the request is read or stored. */
-export function waitlistClosed(method: string, locale: Language) {
-  if (method === "OPTIONS") return new Response(null, { status: 204, headers: cors })
-  return Response.json({ ok: false, api_version: "1", error: "WAITLIST_CLOSED", message: translator(locale)("waitlistClosed"), locale },
-    { status: 410, headers: { "Cache-Control": "no-store", ...cors } })
+/** Answers the public waitlist routes, and nothing else. Blasto needs no request for access, so the body is never read or stored. */
+export function waitlistClosed(method: string, path: string, locale: Language) {
+  const answer = rule<{ status: number, error?: string, message?: Key } | null>("waitlist-answer", [method, path.slice(0, 64)])
+  if (!answer) return
+  const { status, error, message } = answer
+  if (!message) return new Response(null, { status, headers: cors })
+  return Response.json({ ok: false, api_version: "1", error, message: translator(locale)(message), locale },
+    { status, headers: { "Cache-Control": "no-store", ...cors } })
 }

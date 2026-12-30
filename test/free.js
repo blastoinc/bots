@@ -28,7 +28,7 @@ test("license routes answer the same constant and never read a submitted key", a
     const res = await app.fetch(req)
     assert.equal(res.status, 200, path)
     assert.equal(res.headers.get("cache-control"), "no-store")
-    assert.deepEqual(await res.json(), active)
+    assert.equal(await res.text(), JSON.stringify(active))
     assert.equal(req.bodyUsed, false)
   }
   assert.equal((await app.fetch(new Request("https://bots.test/api/license/other"))).status, 404)

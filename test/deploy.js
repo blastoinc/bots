@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { options, backendAction, coreSecrets, databaseAnswer, databaseQuestion, databaseResource, deployedUrl, generateToken,
-  hasBinding, plan, printable } from "../scripts/deploy-helpers.mjs"
+  hasBinding, plan, printable, setupCode } from "../scripts/deploy-helpers.mjs"
 
 test("bootstrap dry-run plans, flags and existing wiring", () => {
   const config = options(["--dry-run", "--foreman-path", "../agent"])
@@ -38,6 +38,14 @@ test("bootstrap extracts workers.dev URLs and generates independent tokens", () 
   assert.throws(() => deployedUrl("https://developers.cloudflare.com"))
   assert.match(generateToken(), /^[a-f0-9]{64}$/)
   assert.notEqual(generateToken(), generateToken())
+})
+test("bootstrap sets a setup code on the first deployment and keeps an existing one", () => {
+  assert.match(setupCode([], true), /^[a-f0-9]{32}$/)
+  assert.notEqual(setupCode([], true), setupCode([], true))
+  assert.equal(setupCode(["BLASTO_SETUP_CODE"], true), "")
+  assert.equal(setupCode([], false), "", "An installation that is already connected keeps its owner")
+  for (const first of [true, false]) assert.equal(setupCode(["BLASTO_SETUP_CODE"], first, "chosen"), "chosen")
+  assert.match(plan(options([])).join(" "), /setup code/)
 })
 test("bootstrap offers Hyperdrive with MySQL first and keeps D1 and existing bindings", () => {
   assert.match(databaseQuestion, /1\. Hyperdrive with MySQL \(recommended[^]*2\. D1/)

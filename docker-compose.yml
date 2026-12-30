@@ -1,6 +1,6 @@
 services:
   bots:
-    image: ${BOTS_IMAGE:-blastoinc/bots:latest}
+    image: ${BOTS_IMAGE:-ghcr.io/blastoinc/bots:latest}
     build: .
     env_file: .env
     environment:

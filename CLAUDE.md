@@ -32,27 +32,32 @@ Follow [spec/schedules.blasto.json](spec/schedules.blasto.json). Blasto Core own
 - Build every prompt through `src/context-budget.ts`: chat, voice, handoffs, dry runs and `GET /api/threads/:id/context`. Never copy that logic into `src/ui.ts` or another client. Clients only show `context_usage`.
 - Keep `attachments`, `attachment_ids` and `context_usage` additive, and sync changes with bots-mobile and bots-desktop.
 
-## Native runtime and billing
+## Native runtime
 
-Keep Worker and Node requests and alarms behind the shared authorization in
-`src/runtime.ts`. Local HTTP requires explicit loopback mode. Preserve signed
-manifest verification, suspended customer data and v1 workspace licensing.
-Keep native imports out of the Worker graph and guard SQLite tests by feature
-availability. See [Self-hosting](docs/self-hosting.md) for deployment details.
+Keep Worker and Node requests and alarms behind the shared `src/runtime.ts`.
+Local HTTP requires explicit loopback mode. Keep native imports out of the
+Worker graph and guard SQLite tests by feature availability. See
+[Self-hosting](docs/self-hosting.md) for deployment details.
+
+## Free and private
+
+Blasto Bots is free. Never add license keys, plans, trials, check-ins, analytics or update checks, and never contact a Blasto server or default an address to one. `GET /api/license/status`, `POST /api/license/activate` and `POST /api/license/redeem` return one constant for older apps and never read the request. Ignore license and Admin settings left from earlier versions, and leave their stored records alone. Rate limits, model budgets and context limits stay.
+
+Publish the Docker image to `ghcr.io/blastoinc/bots` only with the manual `release-image.yml` workflow. Send people to GitHub for downloads, new versions and [feature requests](https://github.com/blastoinc/bugs). Say "free" in copy and name no license.
 
 ## Compiled-only distribution
 
-Ship customers only bundled, minified output: the Worker bundle and the Docker image's `server.mjs`. Never include raw source, TypeScript or source maps. Keep `minify: true` and `upload_source_maps: false` in `wrangler.jsonc`, deploy with `--minify`, and copy only `server.mjs` from the build stage into the Docker runtime stage. CI enforces this with `scripts/verify-compiled.mjs`. Never weaken or skip that check.
+Ship only bundled, minified output: the Worker bundle and the Docker image's `server.mjs`. Never include raw source, TypeScript or source maps. Keep `minify: true` and `upload_source_maps: false` in `wrangler.jsonc`, deploy with `--minify`, and copy only `server.mjs` from the build stage into the Docker runtime stage. CI enforces this with `scripts/verify-compiled.mjs`. Never weaken or skip that check.
 
 ## Trust & Guardrails
 
 Follow Blasto Core `spec/trust-guardrails.blasto.blastospec` v1. Check each workspace capability independently. Keep leases server-side, scoped to one bot, task and action. Never forward principal overrides. Use Core routes directly for Core operations and require an allowed commit before downstream effects. Preserve the exact request for an approved retry. Never retry an ambiguous dispatch. Keep previews redacted, and localize errors by code in both catalogs.
 
-## Invite-only signup
+## Creating the owner
 
-Keep BlastoSpec v5 discovery flags `invite_only_signup` and `waitlist_enabled` synchronized with the Worker. Redeem invites through Blasto Admin only for initial owner creation. Preserve existing login and recovery flows. Limit public signup CORS to the two waitlist routes. Use `BLASTO_INVITE_CODES` only in offline tests. After a successful public waitlist submission, store the request for the installation owner. Owner waitlist list, single approval and bulk approval stay authenticated, send approval email through the existing EMAIL helper, and treat missing email configuration as a skipped non-fatal delivery.
+Creating the first owner needs `BLASTO_SETUP_CODE`, except on loopback in local mode. Core sign-in has no local owner. Never weaken this: without a configured code, refuse with 503 `SETUP_CODE_NOT_CONFIGURED`. Compare the code in constant time, limit wrong attempts, and never log it or pass it into Blasto. Keep `invite_code` and `inviteCode` as aliases of `setup_code`. The rules are in `blasto/signup.blasto`.
 
-Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual.
+Keep the discovery flags `invite_only_signup`, `waitlist`, `waitlist_enabled` and `invite_codes` false, since the only account is the owner. Public waitlist requests return 410 `WAITLIST_CLOSED` and read nothing. The owner can still list and approve entries stored by earlier versions. Approval emails use the existing EMAIL helper and treat missing email configuration as a skipped, non-fatal delivery.
 
 ## Core sign-in
 

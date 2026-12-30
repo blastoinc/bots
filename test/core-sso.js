@@ -126,7 +126,7 @@ const post = body => ({ method: "POST", body })
 test("Core sign-in uses PKCE, state and nonce and starts a local session", async () => {
   const c = client()
   const status = await (await c.send("/api/auth/session")).json()
-  assert.deepEqual(status, { authenticated: false, setup_required: false, sso_enabled: true, sso_login_url: "/api/auth/sso/login" })
+  assert.deepEqual(status, { authenticated: false, setup_required: false, setup_code_required: false, sso_enabled: true, sso_login_url: "/api/auth/sso/login" })
   const { response, url, query } = await c.start()
   assert.equal(url.origin + url.pathname, issuer + "/authorize")
   assert.match(response.headers.get("set-cookie"),
@@ -591,9 +591,9 @@ test("the sign-in page is localized and standalone installations are unchanged",
   for (const lang of ["en", "es"]) new Function(ssoPage(lang).split("<script>").at(-1).split("</script>")[0])
 
   const local = client({ CORE_SSO_URL: "" })
-  assert.equal(await (await local.send("/")).text(), loginPage(true, false, "en"))
+  assert.equal(await (await local.send("/")).text(), loginPage(true, false, "en", "", en.setupCodeMissing, {}, "", true))
   assert.deepEqual(await (await local.send("/api/auth/session")).json(),
-    { authenticated: false, setup_required: true, sso_enabled: false, sso_login_url: null })
+    { authenticated: false, setup_required: true, setup_code_required: true, sso_enabled: false, sso_login_url: null })
   assert.equal((await local.send("/api/auth/sso/login")).status, 401)
   assert.equal(local.core.calls.length, 0)
 })

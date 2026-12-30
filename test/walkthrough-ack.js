@@ -8,7 +8,7 @@ const { acknowledgeWalkthrough } = await import("../src/core-connection.ts")
 
 const env = { CORE_URL: "https://core.test", CORE_API_TOKEN: "workspace-token" }
 const owner = { username: "owner", password: "password1" }
-const invited = { ...owner, invite_code: "TEST" }
+const claim = { ...owner, setup_code: "TEST" }
 
 function setup(config = env) {
   const map = new Map()
@@ -118,14 +118,14 @@ test("a missing walkthrough route or network error never breaks state or login",
   const app = new App(db, env, async () => {})
   async function request(path, method = "GET", data, headers = {}) {
     const req = new Request("https://bots.test" + path, { method, headers, body: JSON.stringify(data) })
-    return await gate(req, db, async () => { throw Error("Unexpected fetch") }, { BLASTO_INVITE_CODES: "TEST", ...env })
+    return await gate(req, db, async () => { throw Error("Unexpected fetch") }, { BLASTO_SETUP_CODE: "TEST", ...env })
       ?? await app.fetch(req)
   }
   t.mock.method(globalThis, "fetch", async (url) => {
     if (url.pathname === "/api/setup/walkthrough/progress") return new Response(null, { status: 404 })
     return Response.json({})
   })
-  const created = await request("/api/setup", "POST", invited)
+  const created = await request("/api/setup", "POST", claim)
   assert.equal(created.status, 200)
   const cookie = created.headers.getSetCookie().at(-1).split(";")[0]
   assert.equal((await request("/api/state", "GET", undefined, { Cookie: cookie })).status, 200)

@@ -1,5 +1,5 @@
-// Email addresses, invite codes, waitlist pages and what an Admin response allows.
-import { Facts, bool, flag, number, record, text } from "./facts.blasto";
+// Email addresses, who may claim a new instance, and pages of stored waitlist entries.
+import { Facts, bool, flag, number, quoted, record } from "./facts.blasto";
 import { wordy, yesNo } from "./text.blasto";
 
 export function addressOk(email: string): boolean {
@@ -16,10 +16,32 @@ export function emailAddress(raw: string): string {
     return addressOk(email) ? email : "";
 }
 
-export function inviteAccepted(raw: string): string {
+// Only the operator may create the first owner. A local instance is reachable from its own computer only, and
+// Blasto Core manages the accounts of the instances that use it. Everywhere else the setup code is required.
+export function codeRequired(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return yesNo(!flag(input, "claimed") && !flag(input, "local") && !flag(input, "managed"));
+}
+
+// An instance without a setup code stays closed.
+export function setupCode(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!flag(input, "required")) return "allow";
+    if (!flag(input, "configured")) return "missing";
+    if (flag(input, "blocked")) return "limited";
+    return flag(input, "matches") ? "allow" : "invalid";
+}
+
+export function setupRefusal(raw: string): string {
     const input: string[] = JSON.parse(raw);
-    const code = input[0] ?? "";
-    return yesNo(code.length > 0 && input.slice(1, input.length).includes(code));
+    const outcome = input[0] ?? "";
+    if (outcome === "missing") return refusal("503", "SETUP_CODE_NOT_CONFIGURED", "setupCodeMissing");
+    if (outcome === "limited") return refusal("429", "RATE_LIMITED", "retryLater");
+    return refusal("403", "SETUP_CODE_INVALID", "setupCodeInvalid");
+}
+
+export function refusal(status: string, error: string, message: string): string {
+    return record(["status", status, "error", quoted(error), "message", quoted(message)]);
 }
 
 export function whole(input: Facts, key: string): i64 {
@@ -41,17 +63,4 @@ export function waitlistPage(raw: string): string {
         "has_next", bool(flag(input, "paginate") && offset + size < whole(input, "total")),
         "has_prev", bool(flag(input, "paginate") && offset > 0 && whole(input, "total") > 0)
     ]);
-}
-
-// Only an explicit success authorizes setup. Everything unexpected is a failure.
-export function adminResponse(raw: string): string {
-    const input: Facts = JSON.parse(raw);
-    const redeem = text(input, "path") === "invites/redeem";
-    if (redeem && (number(input, "status") === 401.0 || number(input, "status") === 503.0)) return "unavailable";
-    if (number(input, "status") >= 400.0 && text(input, "ok") === "false" && flag(input, "has_error")) return "refused";
-    if (number(input, "status") === 200.0 && text(input, "ok") === "true") {
-        if (redeem && flag(input, "redeemed")) return "redeemed";
-        if (text(input, "path") === "waitlist" && flag(input, "has_request") && text(input, "request_status") === "pending") return "recorded";
-    }
-    return "failed";
 }

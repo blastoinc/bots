@@ -1,6 +1,8 @@
 # [Blasto](https://blasto.dev) Bots
 
-For Node, Docker, local HTTP and required license provisioning, see [Self-hosting](docs/self-hosting.md).
+Blasto Bots is free. It needs no license key and no Blasto account, and it never contacts a Blasto server. Model providers, Cloudflare or a MySQL host may still charge you for what you use there.
+
+For Node, Docker and local HTTP, see [Self-hosting](docs/self-hosting.md).
 
 Not technical? See [Install without technical knowledge](docs/SETUP.md#install-without-technical-knowledge). You need to know at most your domain, and you never paste keys. The rest of this page is for administrators and developers.
 
@@ -18,7 +20,7 @@ When a bot asks a question, use its reply controls or send a normal chat message
 
 ## Deploy to Cloudflare
 
-This section is for Blasto maintainers working from a checkout. Customers install the compiled packages with the [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) or the [licensed Docker image](docs/self-hosting.md#run-one-instance).
+This section works from a checkout. To install without one, use the [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) or the [Docker image](docs/self-hosting.md#run-one-instance).
 
 Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run:
 
@@ -26,7 +28,7 @@ Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run
 npm run deploy:cloudflare
 ```
 
-**Open the printed Blasto Bots URL immediately and finish Setup.** The first visitor who submits a valid username and password becomes the only owner. Until then, anyone who can reach the Worker can claim it, including after an upgrade from the old token gate. Restrict access during rollout if needed. Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
+**Open the printed Blasto Bots URL and enter the printed setup code to create the owner.** Nobody can claim the installation without that code. See [Create the owner](#create-the-owner). Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
 The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to supply the Blasto Core URL and token. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 
@@ -60,7 +62,7 @@ For optional concierge phrasing, uncomment `"ai": { "binding": "AI" },` in `wran
 
 With `CORE_SSO_URL` set, people sign in with Blasto Core and their Core role decides what they can do. A valid session opens the app. If Core can confirm the person silently, Bots loads without the sign-in card. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core). The rest of this section describes the local owner account.
 
-Cloudflare Turnstile is optional. Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to disable it. Set both to protect browser login, setup, waitlist and recovery forms. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core).
+Cloudflare Turnstile is optional. Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to disable it. Set both to protect browser login, setup and recovery forms. See [Sign in with Blasto Core](docs/SETUP.md#sign-in-with-blasto-core).
 
 Open **Security** in the sidebar. All sign-in methods grant full owner access.
 
@@ -77,11 +79,11 @@ Protected API requests without valid credentials return JSON with HTTP 401. Brow
 
 ## Local development
 
-The Worker and native server share one Blasto module for their business rules, including routing, sign-in, licensing, guardrails, sharing, models, schedules, setup and uploads. The TypeScript in `src/` handles requests, storage and provider calls. The checked-in `generated/blasto/program.wasm` lets Wrangler, Docker and Node tests run without Rust.
+The Worker and native server share one Blasto module for their business rules, including routing, sign-in, the setup code, guardrails, sharing, models, schedules, setup and uploads. The TypeScript in `src/` handles requests, storage and provider calls. The checked-in `generated/blasto/program.wasm` lets Wrangler, Docker and Node tests run without Rust.
 
 To change `blasto/`, use Node 22, Blasto 0.8.0 and Rust with the `wasm32-wasip1` target. Set `BLASTO_BIN` to your compiler path if needed. Run `npm run test:blasto` for native and WASI tests, then `npm run build:blasto` to rebuild the release module. Run `npm run typecheck` and `npm test` before committing the module with its sources.
 
-For Blasto maintainers. Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm install -g wrangler@4` if needed.
+Use Node 22 and Wrangler 4 on your PATH. Install the CLI separately with `npm install -g wrangler@4` if needed.
 
 ```sh
 npm ci
@@ -90,7 +92,7 @@ cp .dev.vars.example .dev.vars
 npm run dev
 ```
 
-Open the localhost URL, register the owner and follow **#setup**. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
+Keep `BLASTO_LOCAL_MODE="true"` from the example, so localhost needs no setup code. Open the localhost URL, register the owner and follow **#setup**. Reopen Settings to test the saved connection. You can also save with no URL to explore offline. Chief of Staff, Engineer, and #general appear from the first load and are saved on the first successful POST or PUT. GETs never write, and deleted starters stay deleted.
 
 Open a DM and use **Bot inspector** to edit the bot, its icon and its files. In a group (a `room` in the API), mention one or more members by name, e.g. `@Chief of Staff, @Engineer`. Otherwise all members take turns. Enter sends and Shift+Enter adds a line break.
 
@@ -133,7 +135,7 @@ Blasto Bots fits each prompt to the model. It reserves room for the reply, keeps
 
 ## Configuration and deployment
 
-For a manual deployment from a checkout, maintainers run `npx wrangler deploy` and complete Setup immediately. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
+For a manual deployment from a checkout, run `npx wrangler deploy` and `npx wrangler secret put BLASTO_SETUP_CODE`, then complete Setup with that code. Optionally set Worker secrets with `npx wrangler secret put NAME` for each backend variable in `.dev.vars.example`. For local development use the same names in `.dev.vars`. Environment values take precedence over saved settings. Set the URL alongside an environment token to pin its destination. Changing a saved URL clears the saved token unless you supply a new one.
 
 Each turn sends the bot's instructions, relevant memories and file sections, teammate directory and recent messages to `POST /api/tasks/submit` as a research task. See [Files and context](#files-and-context) for what is included. The bot's `difficulty` is a request field. Without a pinned model or provider, `auto_model_selection: true` asks Blasto Core to choose a model, unless smart routing is off. The job then names the only provider that can run it. With several, it names none, so Blasto Core chooses and tries the next provider when one fails, for example because it is not signed in on the worker. A model sent with the message or saved in Settings is sent as `model` with its `provider` when known. Voice turns add `mode: "voice"` and `voice_model`. Older Blasto Core versions ignore fields they do not support.
 
@@ -154,17 +156,6 @@ Durable Object alarms poll `GET /api/jobs/<id>` until a completed or review repo
 Clients register with `/api/push/register`. To send notifications, set `PUSH_WEBHOOK_URL` (and optionally `PUSH_WEBHOOK_TOKEN`, sent as a bearer token) as Worker secrets, or save an https `push_webhook_url` through `PUT /api/settings`. The environment URL takes precedence, and the token is only sent to it.
 
 For each bot message, the Worker posts `{notification, registrations}` to that relay. `notification` has `title`, `body`, `thread`, `parent_id`, `message_id` and `badge` (total unread). `registrations` includes the device tokens and Web Push keys, so only use a relay you trust. The relay holds the APNs, FCM and VAPID credentials and sends the notifications. Without a webhook or registrations nothing is sent, and webhook failures never block messages. The web UI does not subscribe to Web Push itself.
-
-## Blasto licensing
-
-Every installation requires a signed Blasto Bots manifest and online approval. Configure the [installation secrets](docs/self-hosting.md) before opening Setup. Suspension pauses queued work and returns HTTP 402 until renewal. The following v1 workspace settings remain available inside an authorized installation.
-
-- Set `BLASTO_ADMIN_URL` to your trusted Blasto Admin base URL for online checks and code redemption. Settings shows license status. Manage keys and redemption in Blasto Admin. The workspace stores the activated key in its Durable Object.
-- Alternatively, set the Worker secret `BLASTO_LICENSE_KEY` to manage the key through deployment. In the installation owner's default workspace, this overrides any stored key and disables activation and redemption. Other workspaces manage their own keys and verification caches.
-- For offline verification only, omit the Admin URL and set `BLASTO_LICENSE_SIGNING_SECRET` as a Worker secret. Use this only on trusted deployments because the shared HMAC secret can also issue keys.
-- `BLASTO_LICENSE_GRACE_HOURS` defaults to 168. During an Admin outage, a previously approved key remains valid up to this many hours after verification, capped at license expiry. Set it to 0 to disable grace. A denial clears the cached approval.
-
-The existing authentication gate protects `GET /api/license/status`, `POST /api/license/activate` with JSON `{"license_key":"…"}`, and `POST /api/license/redeem` with JSON `{"code":"…","email":"…"}`. Successful requests return public license status.
 
 ## Help & Docs
 
@@ -305,7 +296,7 @@ The installer chooses Hyperdrive with MySQL once. The Bots page does not offer a
 | D1 | `d1` | `DB` | Nothing else |
 | Built-in storage | `durable_object` | None | Nothing else |
 
-The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) chooses Hyperdrive with MySQL and does the rest, so users never handle a database address or key. Maintainers can do it by hand from a checkout. Create the database, add its binding to `wrangler.jsonc` and deploy with one command:
+The [Blasto stack installer](docs/SETUP.md#install-without-technical-knowledge) chooses Hyperdrive with MySQL and does the rest, so users never handle a database address or key. You can also do it by hand from a checkout. Create the database, add its binding to `wrangler.jsonc` and deploy with one command:
 
 ```sh
 DATABASE_URL='mysql://user:password@host:3306/bots' npm run deploy:cloudflare -- --database hyperdrive
@@ -332,19 +323,29 @@ The Bots page does not offer a database or object storage choice. Database choic
 
 Use the commented binding examples in `wrangler.jsonc` for D1, Hyperdrive and R2. Keep credentials in Worker secrets. Read `GET /api/storage/status` for the active backend and `database_status` (`active`, `recommended`, `choices`, `available`, `pinned`, `pending_writes` and `error`).
 
-## Invite-only owner setup
+## Create the owner
 
-Enter your invite code when creating the first owner or [request waitlist access](https://blasto.dev/#waitlist). Existing owners sign in and recover passwords as usual.
+The first person who creates the owner account controls the installation. On an installation that others can reach, that takes a code only you know:
 
-Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
+1. Choose a long random code, such as the output of `openssl rand -hex 16`.
+2. Save it as `BLASTO_SETUP_CODE`. On Cloudflare use `npx wrangler secret put BLASTO_SETUP_CODE`. For Docker and Node put it in `.env` and restart. `npm run deploy:cloudflare` does this for you and prints the code.
+3. Open Blasto Bots, enter the code and choose a username and password.
 
-`POST /api/setup` accepts `invite_code` or `inviteCode` with the owner credentials. Bots redeems the code through Blasto Admin before saving the owner. Each successful redemption consumes one use, so avoid automatic retries. Set `ADMIN_API_URL` or `BLASTO_ADMIN_URL` to override the default origin `https://admin.blasto.dev`. The offline override accepts a comma-separated list of reusable codes.
+The code has no use after that. Existing owners sign in and recover passwords as usual. No code is needed on your own computer with `BLASTO_LOCAL_MODE=true`, or when [Blasto Core](docs/SETUP.md#sign-in-with-blasto-core) manages the accounts.
 
-Public `POST /api/v1/waitlist` and `POST /api/waitlist` accept JSON with a name and email. Optional fields are `company`, `use_case`, `language` and `source`. A pending request does not grant access. After a successful submission, Bots stores the request for the installation owner. Open Waitlist in the sidebar to review pages of requests, approve one person or approve the selected pending rows. Approval emails the applicant a sign-in link when Cloudflare Email Sending is configured. If email is not configured, approval still succeeds and the response reports the email as skipped.
+`POST /api/setup` accepts `setup_code` with the owner credentials, and the older names `invite_code` and `inviteCode`. Without a configured code it returns `503 SETUP_CODE_NOT_CONFIGURED`. A missing or wrong code returns `403 SETUP_CODE_INVALID`. After five wrong codes from one address within 15 minutes it returns `429 RATE_LIMITED`. `GET /api/auth/session` reports `setup_code_required`.
+
+There is no waitlist. `POST /api/v1/waitlist` and `POST /api/waitlist` return `410 WAITLIST_CLOSED` and read nothing. Requests stored by earlier versions stay. The owner can list them with `GET /api/waitlist` and approve them with `POST /api/waitlist/{id}/approve` or `POST /api/waitlist/approve`.
+
+Earlier versions needed a license. Settings that start with `BLASTO_LICENSE_`, `LICENSE_` or `ADMIN_`, and `BLASTO_ADMIN_URL`, are ignored now and can be removed. For older apps, `GET /api/license/status`, `POST /api/license/activate` and `POST /api/license/redeem` always report an active installation.
+
+## Updates and feedback
+
+New versions appear in the [releases](https://github.com/blastoinc/bots/releases) and at [blasto.dev/updates](https://blasto.dev/updates/). Blasto Bots does not check for them. See [Update](docs/self-hosting.md#update) for how to install one. Report problems and request features at [blastoinc/bugs](https://github.com/blastoinc/bugs).
 
 ### Appearance and shared UI
 
-The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Help, Settings and Sign out. Settings holds appearance (System, Light or Dark), language, AI provider keys and your account. License status is shown there. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
+The default view is Chat. The left sidebar lists bots and recent chats, with New chat and search. Below 1024px it becomes a drawer. Select your name at the bottom for Help, Settings and Sign out. Settings holds appearance (System, Light or Dark), language, AI provider keys and your account. Trust, schedules and setup open in Blasto Core. Colors for Warm Light and Focused Dark live in `src/theme_ui.ts`. With Blasto Core connected, `GET` and `PUT /api/profile/theme` keep the choice in the Core profile. Otherwise it stays on the device.
 
 The web app keeps chat, sharing inside a chat, and those settings. APIs for older clients stay in place.
 
@@ -354,6 +355,6 @@ Colors, buttons, notices, questions such as "Delete this conversation?", the top
 
 ### Cross-app switcher
 
-Select the 9-dot Switch Blasto app button at the far left of the top bar to open Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto Bots or Blasto Admin. Below 1024px the menu button takes its place and opens a slide-out menu with the same six apps. Signed-in and signed-out pages share this top bar, and the list stays complete when sign-in, the network or the API response is missing. Press Cmd/Ctrl+K to search those apps. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu.
+Select the 9-dot Switch Blasto app button at the far left of the top bar to open Command Center, Blasto Core, Blasto Vibe, Blasto Pulse or Blasto Bots. Only apps with an address appear, and the button is hidden when there is no other app. Below 1024px the menu button takes its place and opens a slide-out menu with the same apps. Signed-in and signed-out pages share this top bar, and the list stays complete when sign-in, the network or the API response is missing. Press Cmd/Ctrl+K to search those apps. Use the arrow keys and Enter to switch. Cmd/Ctrl+Enter opens a new tab. Escape dismisses the menu.
 
-Authenticated `GET /api/app-switcher` uses the verified installation manifest and Core product scopes. Signed `tenant.instance_urls` or `instance_urls` entries keyed by app ID take precedence over `COMMAND_CENTER_PUBLIC_URL`, `CORE_PUBLIC_URL`, `VIBE_PUBLIC_URL`, `PULSE_PUBLIC_URL`, `BOTS_PUBLIC_URL` and `ADMIN_PUBLIC_URL`. The first five also accept `COMMAND_CENTER_URL`, `CORE_URL` (then `CORE_SSO_URL`), `VIBE_URL`, `PULSE_URL` and `PUBLIC_URL`, respectively. Configure public HTTPS origins without paths, credentials, queries or fragments. Local HTTP requires `BLASTO_LOCAL_MODE=true` and localhost or 127.0.0.1. When those URLs are unset, Blasto resolves sibling origins from the page hostname: `*.dev.blasto.dev` uses the matching `*.dev.blasto.dev` origins, `*.blasto.dev` uses `*.blasto.dev`, and localhost or any other host uses the production `*.blasto.dev` origins. The page embeds that list for the browser, which completes it with `BlastoUI.getDefaultApps`. Admin in the API payload still requires an explicit destination and Core operator access. Core sign-in reuses the browser session without passing credentials in links.
+Authenticated `GET /api/app-switcher` lists the configured apps, limited to the products that Core allows for the signed-in person. Set `COMMAND_CENTER_PUBLIC_URL`, `CORE_PUBLIC_URL`, `VIBE_PUBLIC_URL`, `PULSE_PUBLIC_URL` and `BOTS_PUBLIC_URL`. They also accept `COMMAND_CENTER_URL`, `CORE_URL` (then `CORE_SSO_URL`), `VIBE_URL`, `PULSE_URL` and `PUBLIC_URL`, respectively. Configure public HTTPS origins without paths, credentials, queries or fragments. Local HTTP requires `BLASTO_LOCAL_MODE=true` and localhost or 127.0.0.1. An app without an address is left out. Only pages on `blasto.dev` hosts find the other apps by themselves, on the matching host. Core sign-in reuses the browser session without passing credentials in links.

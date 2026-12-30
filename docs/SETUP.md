@@ -6,9 +6,9 @@ Start with one workspace and a test conversation. You can explore the interface 
 
 The Blasto stack installer ([`blastoinc/stack-installer`](https://github.com/blastoinc/stack-installer)) handles the technical setup, in a graphical app or on the command line. You need to know at most your domain. You never paste keys, tokens or a database address.
 
-The installer keeps your data in Hyperdrive with MySQL. You do not choose a database. Afterwards, open your Bots address, enter your invite code and create the owner account. Setup does not ask about the database. It does ask which AI provider and model your bots should use, but never for that provider's key. Blasto Core uses its default routing.
+The installer keeps your data in Hyperdrive with MySQL. You do not choose a database. Afterwards, open your Bots address and sign in with your Blasto Core account. Setup does not ask about the database. It does ask which AI provider and model your bots should use, but never for that provider's key. Blasto Core uses its default routing.
 
-The installer is still in development. Until it is available, ask the person who manages your hosting to run the licensed Docker image as described in [Self-hosting](self-hosting.md#run-one-instance). See also [what the installer sets](#what-the-installer-sets).
+The installer is still in development. Until it is available, ask the person who manages your hosting to run the free Docker image as described in [Self-hosting](self-hosting.md#run-one-instance). See also [what the installer sets](#what-the-installer-sets).
 
 ## 1. Understand what runs where
 
@@ -30,7 +30,7 @@ Blasto Vibe is a companion service. Configure its connection to the intended Cor
 
 ## 2. Try a local workspace
 
-This section is for Blasto maintainers. Customers use the [Blasto stack installer](#install-without-technical-knowledge) or the [licensed Docker image](self-hosting.md#run-one-instance) and need no checkout.
+This section works from a checkout. The [Blasto stack installer](#install-without-technical-knowledge) and the [Docker image](self-hosting.md#run-one-instance) need none.
 
 Install Node 22 and Wrangler 4. From the root of the `blastoinc/bots` checkout run
 
@@ -39,16 +39,16 @@ npm ci
 cp .dev.vars.example .dev.vars
 ```
 
-Before starting Wrangler, remove the two placeholder backend variables from the copy or replace both with your own URL and token. For local email testing set `DEV_OUTBOX="true"` in that file. Keep it private. Run `npx wrangler dev`. Open the printed localhost URL and create the owner. The architecture walkthrough lives in Blasto Core or the installer. Local data stays separate from production.
+Before starting Wrangler, remove the two placeholder backend variables from the copy or replace both with your own URL and token. Keep `BLASTO_LOCAL_MODE="true"`, which lets you create the owner on localhost without a setup code. For local email testing set `DEV_OUTBOX="true"` in that file. Keep it private. Run `npx wrangler dev`. Open the printed localhost URL and create the owner. The architecture walkthrough lives in Blasto Core or the installer. Local data stays separate from production.
 
 ## 3. Deploy the Worker and database
 
-The commands in this section are for Blasto maintainers who deploy from a checkout. Customers use the compiled packages. Step 4 applies to every installation.
+The commands in this section deploy from a checkout. Step 4 applies to every installation.
 
 1. Run `npx wrangler login` and `npx wrangler whoami`. Check the target account.
 2. Keep the existing Worker name, `BOTS` binding, `BotsDO` class and SQLite migration in `wrangler.jsonc` when upgrading. Wrangler applies the migration on first deployment.
-3. Restrict access to the deployment during registration. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
-4. **Claim the owner immediately.** The first successful setup request needs a valid Blasto Admin invite code. Request one at [the waitlist](https://blasto.dev/#waitlist). Choose a unique password of at least eight characters. Enter a recovery email now or add it later from the owner recovery flow.
+3. Run `npm run deploy:cloudflare -- --database hyperdrive` with `DATABASE_URL` set to your MySQL URL, or use `--database d1`. Both create the binding if it is missing. To keep built-in storage run `npx wrangler deploy`. For a custom host, add your domain under the Worker's domains and routes. Protect every enabled hostname.
+4. **Create the owner with your setup code.** `npm run deploy:cloudflare` sets `BLASTO_SETUP_CODE` on the first deployment and prints it. After `npx wrangler deploy`, make up a long random code yourself and save it with `npx wrangler secret put BLASTO_SETUP_CODE`. Until a code is set, nobody can create the owner. See [Create the owner](../README.md#create-the-owner). Choose a unique password of at least eight characters. Enter a recovery email now or add it later from the owner recovery flow.
 5. Use a separate Worker and Durable Object namespace for each independent tenant. A project, room or bot does not isolate users. Every accepted credential has full owner privileges. Keep the same tenant resources across upgrades.
 
 ### What the installer sets
@@ -60,14 +60,11 @@ An installer or script must supply these values itself and never ask the user fo
 | Database choice | `DATABASE_PROVIDER` set to `hyperdrive` (recommended) or `d1` | `STORAGE_BACKEND=mysql` |
 | Database connection | Binding `HYPERDRIVE` or `DB` | `DATABASE_URL` |
 | Blasto Core | Secrets `CORE_URL` and `CORE_API_TOKEN` | The same names |
-| Owner invites | Secret `BLASTO_INVITE_SERVICE_SECRET` | The same name |
+| Setup code for the first owner | Secret `BLASTO_SETUP_CODE` | The same name |
 | Optional Turnstile | `TURNSTILE_SITE_KEY` and secret `TURNSTILE_SECRET_KEY` | The same names |
-| License | Secrets `BLASTO_LICENSE_KEY` and `LICENSE_ED25519_PUBLIC_KEY` | The same names |
 | Domain | A custom domain route on the Worker | `PUBLIC_URL` and a TLS proxy |
 
-On Cloudflare, `npm run deploy:cloudflare -- --database hyperdrive` runs without prompts when `DATABASE_URL`, `CORE_URL` and `CORE_API_TOKEN` are in its environment. Use `--database d1` without `DATABASE_URL` for D1. Pass `--database` on every later run too, so that the choice stays fixed. The command does not set the domain, invite or license values.
-
-Set `BLASTO_INVITE_SERVICE_SECRET` as a Worker secret with the same value in Blasto Bots and Blasto Admin. Only send it server-side as `X-Blasto-Service-Secret` on invite redemption. Omit browser `Origin` and `Sec-Fetch-Mode` headers and keep redirects manual. Missing or rejected credentials and Admin 503 responses block setup with `503 INVITE_SERVICE_UNAVAILABLE`. Existing logins remain available. On `429 RATE_LIMITED`, wait the number of seconds in `Retry-After` before retrying. Setting `BLASTO_INVITE_CODES` bypasses redemption and logs one warning per isolate. Use it only for offline tests or CI.
+On Cloudflare, `npm run deploy:cloudflare -- --database hyperdrive` runs without prompts when `DATABASE_URL`, `CORE_URL` and `CORE_API_TOKEN` are in its environment. Use `--database d1` without `DATABASE_URL` for D1. Pass `--database` on every later run too, so that the choice stays fixed. It uses `BLASTO_SETUP_CODE` from its environment, or makes one up and prints it. The command does not set the domain.
 
 For optional object storage, provision a private R2, S3 or GCS bucket or an Azure Blob container in the service handling large artifacts. Give that service access only to its tenant's objects, configure its supported storage adapter and test a write and read with a disposable file. Use an R2 binding for a compatible Worker or the service's secret store for external provider credentials. This repository stores text files in SQLite. It has no external storage adapter, so adding a bucket alone leaves the database unchanged.
 
@@ -77,7 +74,7 @@ Open **#setup**. Setup uses the connected database. If the deployment already se
 
 Choose a project repository or skip it. Select a provider and model, set provider credentials on the task worker, then finish setup. Blasto Core uses its default routing. The architecture walkthrough lives in Blasto Core or the installer. After the workspace loads or saves a Core connection, Bots posts `{"client":"bots"}` to Core `/api/setup/walkthrough/progress` once so Core can mark the Blasto Bots and Blasto Vibe walkthrough step complete. A missing route or network error does not block startup or sign-in. Send a short DM to confirm a real model can answer.
 
-For maintainers, the deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
+The deployment helper accepts `--core-url` and `--core-token` for an existing connection or `--core-path` for a local checkout. The original `--foreman-*` flags still work. Set `VIBE_URL` for Blasto Vibe. Check the same project in each service before sharing data.
 
 ## 5. Enable Cloudflare Email Sending
 
@@ -96,7 +93,15 @@ Without the binding, the latest 50 messages live in memory in the current isolat
 
 ## 6. Pair Flutter clients and secure access
 
-In a compatible **bots-mobile** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or a pairing key from Blasto Admin if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-mobile**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
+In a compatible **bots-mobile** build, enter the HTTPS workspace base URL such as `https://bots.blasto.dev`. Use the supported sign-in flow or an API key if the client supports bearer authentication. Keep it in device secure storage. Confirm the expected bots and rooms appear. For **vibe-mobile**, use the Vibe URL and its own credentials. Check the intended project there. Never copy a Core admin token into a client.
+
+To create the API key, sign in to Blasto Bots in a browser as the installation owner. Open the browser's developer tools, choose **Console** and run:
+
+```js
+(await (await fetch("/api/security/apiKey", { method: "POST" })).json()).key
+```
+
+Copy the key now. Blasto Bots stores only its hash and cannot show it again. Running this again replaces the key and disconnects every device that uses the old one. To revoke it without a new one, use `method: "DELETE"` instead.
 
 Mark mobile pairing in the Blasto Core setup checklist after checking the device. Older clients need no changes. This confirmation is manual because the Worker has no device registry. Open Settings in Bots to reach that Core setup link.
 
@@ -122,10 +127,10 @@ Then configure Blasto Bots:
 - **Access.** Core owners act as the installation owner and see its existing workspace. Everyone else with a Blasto Bots role has a separate workspace. A viewer can read and use Help. Changes need the permission `bots:chat`, `bots:manage` or `bots:admin`.
 - **Already signed in.** A valid Blasto Bots session opens the app. If Core already has a session, Bots asks Core once with a silent check and loads the app when that succeeds. If that check finds no Core session, Bots shows **Sign in with Blasto Core** and waits 90 seconds before it checks again. The wait starts only after the check finishes and ends as soon as someone signs in. After **Sign out**, Bots does not check again until the next sign-in.
 - **Timing.** A changed role or ended session takes effect within 15 seconds. Requests that arrive together share one check. While someone uses Blasto Bots, the next check runs in the background from 10 seconds on, so nobody waits for it. After a pause the first request waits for Core. Sign-out in Core reaches Blasto Bots immediately, and **Sign out** here ends the Core session too. If Core is unavailable, requests return 503 and sessions resume when it is back.
-- **Local credentials.** Owner password, GitHub and Cloudflare Access sign-in are off. The API key for paired apps keeps full installation access, whatever the Core role of the person using it. Revoke it in Blasto Admin if you do not need it.
+- **Local credentials.** Owner password, GitHub and Cloudflare Access sign-in are off. The API key for paired apps keeps full installation access, whatever the Core role of the person using it. [Revoke it](#6-pair-flutter-clients-and-secure-access) if you do not need it.
 - **Older apps.** `POST /api/login` accepts a Core username and password. Accounts that need two-factor authentication must sign in from a browser.
-- **Turnstile.** Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to require a valid token on login, setup, waitlist, password recovery and email verification. Partial configuration, or `TURNSTILE_REQUIRED=true` without both keys, fails closed. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY`. Native apps keep using system-browser Core PKCE sign-in.
-- **Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. If there was never one, the first visitor with a valid invite code creates it.
+- **Turnstile.** Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to require a valid token on login, setup, password recovery and email verification. Partial configuration, or `TURNSTILE_REQUIRED=true` without both keys, fails closed. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY`. Native apps keep using system-browser Core PKCE sign-in.
+- **Going back.** Remove `CORE_SSO_URL` and deploy to use the local owner account again. If there was never one, the person with the setup code creates it.
 
 ## API quick reference
 
@@ -133,7 +138,7 @@ Use JSON with the same origin for browser writes. Unless marked public, these op
 
 | Method and path | Body or result |
 | --- | --- |
-| GET /api/auth/session | Public sign-in status, `sso_enabled` and `sso_login_url` |
+| GET /api/auth/session | Public sign-in status, `setup_required`, `setup_code_required`, `sso_enabled` and `sso_login_url` |
 | GET /api/auth/sso/login | Public, redirects to Blasto Core |
 | POST /api/auth/sso/backchannel-logout | Signed `logout_token` from Blasto Core |
 | GET /api/setup/walkthrough | Six steps, `api_version`, `capabilities`, email check and progress |
@@ -157,6 +162,8 @@ Open the developer tools of the browser while you are signed in. The times stay 
 
 ## Troubleshooting
 
+- **503 `SETUP_CODE_NOT_CONFIGURED`** - The installation has no setup code yet. Choose one, save it as `BLASTO_SETUP_CODE` and restart or deploy.
+- **403 `SETUP_CODE_INVALID`** - The code differs from `BLASTO_SETUP_CODE`. Capital letters matter. After five wrong codes wait 15 minutes.
 - **503 `DATABASE_UNAVAILABLE`** - A new installation cannot reach its database. Check the binding, the MySQL user's permissions and that Hyperdrive points to MySQL. It retries about every 30 seconds.
 - **Changes waiting to be saved** - Read `GET /api/storage/status` for the count and the last error. Changes stay in the Durable Object until the database accepts them.
 - **Missing code** - Check the binding, sender domain, spam folder and saved address. Only the newest code of each type works. Codes expire after 30 minutes. Wait for the rate limit to clear before requesting another.

@@ -6,7 +6,7 @@ register("../scripts/loader.mjs", import.meta.url)
 const { App } = await import("../src/app.ts")
 const { gate } = await import("../src/auth.ts")
 const { outbox } = await import("../src/email.ts")
-const { listWaitlist, rememberWaitlist } = await import("../src/signup.ts")
+const { listWaitlist } = await import("../src/waitlist.ts")
 
 function memory() {
   const map = new Map()
@@ -22,10 +22,18 @@ function memory() {
   }
 }
 
+// An entry as versions with a waitlist stored it.
+let tick = 0
+function store(db, { id, name, email, language = "en" }) {
+  const at = new Date(Date.UTC(2026, 0, 1) + ++tick * 1000).toISOString()
+  db.put("waitlist/" + id, { id, name, email, company: "", use_case: "", language, source: "bots", status: "pending", created_at: at, updated_at: at })
+  db.put("waitlist-email/" + email, id)
+}
+
 function seed(db, count, status = "pending") {
   for (let i = 1; i <= count; i++) {
     const id = "req" + String(i).padStart(2, "0")
-    rememberWaitlist(db, { id, name: "Person " + i, email: "person" + i + "@example.com", language: i === 2 ? "es" : "en" })
+    store(db, { id, name: "Person " + i, email: "person" + i + "@example.com", language: i === 2 ? "es" : "en" })
     if (status !== "pending") {
       const row = db.get("waitlist/" + id)
       db.put("waitlist/" + id, { ...row, status })
@@ -75,9 +83,9 @@ test("waitlist list paginates and stays compatible without page params", async (
 test("single approval emails the applicant and reports skipped or error delivery", async () => {
   const sent = []
   const db = memory()
-  rememberWaitlist(db, { id: "a1", name: "Ana", email: "ana@example.com", language: "en" })
-  rememberWaitlist(db, { id: "b2", name: "Beto", email: "beto@example.com", language: "es" })
-  rememberWaitlist(db, { id: "c3", name: "Cora", email: "cora@example.com" })
+  store(db, { id: "a1", name: "Ana", email: "ana@example.com", language: "en" })
+  store(db, { id: "b2", name: "Beto", email: "beto@example.com", language: "es" })
+  store(db, { id: "c3", name: "Cora", email: "cora@example.com" })
   const skipped = await app({}, db).api("waitlist/a1/approve", "POST", {})
   assert.equal(skipped.status, 200)
   assert.equal(skipped.body.request.status, "approved")
@@ -106,9 +114,9 @@ test("single approval emails the applicant and reports skipped or error delivery
 test("bulk approval summarizes approved, skipped, failed and email results", async () => {
   const sent = []
   const db = memory()
-  rememberWaitlist(db, { id: "p1", name: "Pat", email: "pat@example.com" })
-  rememberWaitlist(db, { id: "p2", name: "Quin", email: "quin@example.com" })
-  rememberWaitlist(db, { id: "p3", name: "Rio", email: "rio@example.com" })
+  store(db, { id: "p1", name: "Pat", email: "pat@example.com" })
+  store(db, { id: "p2", name: "Quin", email: "quin@example.com" })
+  store(db, { id: "p3", name: "Rio", email: "rio@example.com" })
   const ready = app({ EMAIL: { async send(mail) { sent.push(mail) } } }, db)
   await ready.api("waitlist/p3/approve", "POST", {})
   sent.length = 0
@@ -123,40 +131,46 @@ test("bulk approval summarizes approved, skipped, failed and email results", asy
   assert.equal((await ready.api("waitlist/approve", "POST", { ids: [] })).status, 400)
 
   const quiet = memory()
-  rememberWaitlist(quiet, { id: "z1", name: "Zed", email: "zed@example.com" })
+  store(quiet, { id: "z1", name: "Zed", email: "zed@example.com" })
   const skipped = await app({}, quiet).api("waitlist/approve", "POST", { ids: ["z1"] })
   assert.deepEqual(skipped.body.approved, ["z1"])
   assert.equal(skipped.body.emails_sent, 0)
   assert.equal(skipped.body.email_errors, 0)
 
   const broken = memory()
-  rememberWaitlist(broken, { id: "e1", name: "Eli", email: "eli@example.com" })
+  store(broken, { id: "e1", name: "Eli", email: "eli@example.com" })
   const errors = await app({ EMAIL: { send() { throw Error("fail") } } }, broken)
     .api("waitlist/approve", "POST", { ids: ["e1"] })
   assert.deepEqual(errors.body.approved, ["e1"])
   assert.equal(errors.body.email_errors, 1)
 })
 
-test("waitlist management is owner-only and public joins still proxy", async () => {
+test("stored entries stay with the owner and the public waitlist is closed", async () => {
   const db = memory()
-  rememberWaitlist(db, { id: "t1", name: "Tenant", email: "tenant@example.com" })
+  store(db, { id: "t1", name: "Tenant", email: "tenant@example.com" })
   const tenant = await app({}, db).api("waitlist", "GET", undefined, {
     "X-Blasto-User-Id": "other", "X-Blasto-Workspace-Id": "default",
   })
   assert.equal(tenant.status, 403)
 
-  const calls = []
-  const map = memory()
-  const request = async (path, method = "GET", data, headers = {}) => {
-    const req = new Request("https://local" + path, { method, headers, body: data === undefined ? undefined : JSON.stringify(data) })
-    return await gate(req, map, async (url, init) => {
-      calls.push(url)
-      return Response.json({ ok: true, api_version: "1", data: { request: { id: "join1", status: "pending" } } })
-    }, { BLASTO_INVITE_CODES: "TEST" }) ?? await new App(map, {}, async () => {}).fetch(req)
+  const before = structuredClone([...db.map])
+  const env = { TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret", ADMIN_API_URL: "https://admin.example" }
+  const send = (path, init) => gate(new Request("https://local" + path, init), db, async url => { throw Error("Unexpected request to " + url) }, env)
+  assert.equal((await send("/api/waitlist")).status, 401)
+  for (const path of ["/api/waitlist", "/api/v1/waitlist"]) for (const [language, text] of [["en", /Blasto is free/], ["es", /Blasto es gratis/]]) {
+    const req = { method: "POST", headers: { "Accept-Language": language, Origin: "https://blasto.dev" },
+      body: JSON.stringify({ name: "Ana", email: "ana@example.com" }) }
+    const closed = await send(path, req)
+    assert.equal(closed.status, 410)
+    assert.equal(closed.headers.get("access-control-allow-origin"), "*")
+    const { message, ...body } = await closed.json()
+    assert.deepEqual(body, { ok: false, api_version: "1", error: "WAITLIST_CLOSED", locale: language })
+    assert.match(message, text)
   }
-  assert.equal((await request("/api/waitlist")).status, 401)
-  const joined = await request("/api/v1/waitlist", "POST", { name: "Ana", email: "ana@example.com" })
-  assert.equal(joined.status, 200)
-  assert.equal(map.get("waitlist/join1").email, "ana@example.com")
-  assert.equal(calls[0], "https://admin.blasto.dev/api/v1/waitlist")
+  const unread = new Request("https://local/api/waitlist", { method: "POST", body: "private" })
+  assert.equal((await gate(unread, db, fetch, env)).status, 410)
+  assert.equal(unread.bodyUsed, false)
+  const preflight = await send("/api/v1/waitlist", { method: "OPTIONS" })
+  assert.deepEqual([preflight.status, preflight.headers.get("access-control-allow-headers")], [204, "Content-Type"])
+  assert.deepEqual([...db.map], before)
 })

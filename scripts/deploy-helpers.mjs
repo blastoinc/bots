@@ -53,7 +53,11 @@ export function coreSecrets(names) {
   }
 }
 
-export const generateToken = () => randomBytes(32).toString("hex")
+export const generateToken = (bytes = 32) => randomBytes(bytes).toString("hex")
+
+/** The code that creates the first owner. An existing one stays unless another is supplied. */
+export const setupCode = (names, firstSetup, supplied) =>
+  supplied || (firstSetup && !names.includes("BLASTO_SETUP_CODE") ? generateToken(16) : "")
 
 export function deployedUrl(output) {
   const url = output.match(/https:\/\/[\w-]+\.[\w-]+\.workers\.dev\b/i)?.[0]
@@ -80,6 +84,7 @@ export function plan(config) {
     ]),
     config.database ? `Use database ${config.database}. Create it and add its binding to wrangler.jsonc if missing.`
       : "On first setup, ask for a database. Hyperdrive with MySQL is recommended. Otherwise keep the current one.",
-    "Deploy Blasto Bots with npx wrangler deploy, supplying backend secrets if needed. Finish setup in the GUI.",
+    "Deploy Blasto Bots with npx wrangler deploy, supplying backend secrets if needed.",
+    "On first setup, set a new setup code and print it. Enter it in the GUI to create the owner.",
   ]
 }

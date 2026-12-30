@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 
 register("../scripts/loader.mjs", import.meta.url)
-const { loginPage, ssoPage, billingLocked } = await import("../src/ui.ts")
+const { loginPage, ssoPage } = await import("../src/ui.ts")
 const { catalogs: { en, es } } = await import("../src/i18n/messages.ts")
 
 const banner = /id="auth-error"[^>]*class="auth-error"[^>]*role="alert"[^>]*aria-live="assertive"/
@@ -60,8 +60,7 @@ test("SSO refusals use the same prominent banner and escape the message", () => 
 })
 
 test("every signed-out page uses the shared card without repeating the logo", () => {
-  const pages = [loginPage(true, false), loginPage(false, true, "es"), ssoPage("en", en.ssoDenied, "https://core.test/logout"),
-    billingLocked("es", "https://admin.test/renew")]
+  const pages = [loginPage(true, false), loginPage(false, true, "es"), ssoPage("en", en.ssoDenied, "https://core.test/logout")]
   for (const page of pages) {
     const cards = page.match(/<main class="blasto-signin"><section class="blasto-signin-card">[^]*?<\/section><\/main>/g)
     assert.equal(cards?.length, 1)

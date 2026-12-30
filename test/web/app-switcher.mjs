@@ -8,16 +8,17 @@ const { authSheet } = await import("../../src/shell_ui.ts")
 const { catalogs } = await import("../../src/i18n/messages.ts")
 const { kit } = await import("./kit.mjs")
 
-const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
-const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"]
+const ids = ["command-center", "core", "vibe", "pulse", "bots"]
+const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots"]
 const descriptions = {
   en: ["Manage everything in one place", "Settings and connections", "Build software with AI",
-    "Find problems worth solving", "Create bots that help your team", "Manage licenses and billing"],
+    "Find problems worth solving", "Create bots that help your team"],
   es: ["Administre todo en un solo lugar", "Configuración y conexiones", "Cree software con IA",
-    "Encuentre problemas por resolver", "Cree bots que ayuden a su equipo", "Administre licencias y facturación"],
+    "Encuentre problemas por resolver", "Cree bots que ayuden a su equipo"],
 }
 const apps = ["core", "vibe", "bots"].map(id => ({ id, icon_key: id, web_url: "https://" + id + ".test",
   name: "Blasto " + id[0].toUpperCase() + id.slice(1) }))
+const known = apps.map(app => app.id)
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const list = root => Array.from(root.querySelectorAll(".blasto-app-item"), row =>
@@ -63,7 +64,7 @@ async function setup(t, { count = 3, lang = "en", url = "https://bots.test/", ur
     button: $("appSwitch").querySelector("button"), rows: () => Array.from($("appMenu").querySelectorAll(".blasto-app-item")) }
 }
 
-test("the switcher is a six-app menu with a 9-dot button and marks Blasto Bots as current", async t => {
+test("the switcher is a five-app menu with a 9-dot button and marks Blasto Bots as current", async t => {
   for (const lang of ["en", "es"]) for (const count of [0, 1, 3]) {
     const { $, document, catalog, button, rows } = await setup(t, { count, lang, url: "https://bots.dev.blasto.dev/" })
     assert.equal(button.getAttribute("aria-haspopup"), "menu")
@@ -84,17 +85,19 @@ test("the switcher is a six-app menu with a 9-dot button and marks Blasto Bots a
   }
 })
 
-test("signed out, refused, offline and empty answers keep all six apps for the environment", async t => {
+test("signed out, refused, offline and empty answers keep all five apps for the environment", async t => {
   const failures = { "401": { status: 401 }, "403": { status: 403 }, "503": { status: 503 }, offline: new TypeError("Failed to fetch"), empty: null }
   for (const [host, domain] of [["bots.blasto.dev", "blasto.dev"], ["bots.dev.blasto.dev", "dev.blasto.dev"]])
     for (const [name, error] of Object.entries(failures)) for (const embedded of [true, false]) {
       const { $, button, rows } = await setup(t, { count: 0, url: "https://" + host + "/", error, embedded })
-      const expected = ["command", "core", "vibe", "pulse", "bots", "admin"].map(app => "https://" + app + "." + domain)
+      // Without the addresses in the page there is nothing to switch to.
+      const expected = (embedded ? ["command", "core", "vibe", "pulse", "bots"] : []).map(app => "https://" + app + "." + domain)
       const label = [host, name, embedded].join(" ")
-      assert.equal(button.hidden, false, label)
-      assert.deepEqual(rows().map(row => row.getAttribute("href")), expected, label)
-      assert.deepEqual(list($("sheetApps")).map(row => row[1]), expected, label)
-      assert.equal($("sheetApps").hidden, false, label)
+      assert.equal(button.hidden, !embedded, label)
+      const shown = embedded ? rows().map(row => row.getAttribute("href")) : []
+      assert.deepEqual(shown, expected, label)
+      if (embedded) assert.deepEqual(list($("sheetApps")).map(row => row[1]), expected, label)
+      assert.equal($("sheetApps").hidden, !embedded, label)
     }
 })
 
@@ -123,27 +126,27 @@ test("configured URLs win, then sibling origins from the page hostname", async t
   assert.deepEqual(await open("vibe", { urls: { vibe: "https://vibe.tenant.test" }, url: "https://bots.blasto.dev/" }), ["https://vibe.tenant.test/"])
   assert.deepEqual(await open("command-center", { url: "https://bots.blasto.dev/" }), ["https://command.blasto.dev/"])
   assert.deepEqual(await open("core", { url: "https://bots.dev.blasto.dev/" }), ["https://core.dev.blasto.dev/"])
-  assert.deepEqual(await open("pulse", { url: "http://localhost:8787/" }), ["https://pulse.blasto.dev/"])
+  const other = await setup(t, { count: 0, url: "http://localhost:8787/" })
+  assert.equal(other.button.hidden, true, "Another host has no apps to switch to until their addresses are set")
   assert.deepEqual(await open("bots", { url: "https://bots.blasto.dev/" }), [], "The current app only closes the menu")
 })
 
 test("the menu wraps, restores focus and leaves new tabs to the browser", async t => {
   const { $, document, key, button, rows, window } = await setup(t)
-  assert.deepEqual(rows().map(row => row.querySelector('img[alt=""]').getAttribute("src")), ids.map(id => "/repo-icons/" + id + ".svg"))
+  assert.deepEqual(rows().map(row => row.querySelector('img[alt=""]').getAttribute("src")), known.map(id => "/repo-icons/" + id + ".svg"))
   button.click()
   key("ArrowUp")
-  assert.equal(document.activeElement, rows()[5])
+  assert.equal(document.activeElement, rows()[2])
   key("Escape")
   assert.equal(document.activeElement, button)
   button.click()
   key("Home")
-  key("ArrowDown")
   key(" ")
   assert.deepEqual(window.visits, ["https://core.test/"])
   assert.equal($("appMenu").hidden, true)
   button.click()
   const click = new window.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })
-  rows()[2].dispatchEvent(click)
+  rows()[1].dispatchEvent(click)
   assert.equal(click.defaultPrevented, false)
   assert.equal(window.visits.length, 1)
   await wait(5)
@@ -165,7 +168,7 @@ test("tapping an app in the slide-out menu opens it even though the menu closes"
     sheet.querySelector(`[data-blasto-app="${app}"] .blasto-app-item-name`).dispatchEvent(event)
     return event
   }
-  for (const [i, app] of ["command-center", "core", "vibe", "pulse", "admin"].entries()) {
+  for (const [i, app] of ["command-center", "core", "vibe", "pulse"].entries()) {
     assert.equal(tap(app).defaultPrevented, true)
     assert.equal(sheet.hidden, true)
     assert.equal(document.documentElement.classList.contains("blasto-scroll-locked"), false)
@@ -175,7 +178,7 @@ test("tapping an app in the slide-out menu opens it even though the menu closes"
   tap("bots")
   await wait(5)
   assert.equal(sheet.hidden, true)
-  assert.equal(window.visits.length, 5, "Blasto Bots is already open")
+  assert.equal(window.visits.length, 4, "Blasto Bots is already open")
 })
 
 test("language change recreates the quick-jump dialog with the active labels", async t => {
@@ -199,7 +202,7 @@ test("language change recreates the quick-jump dialog with the active labels", a
   assert.equal($("appQuery").getAttribute("aria-label"), catalogs.es.switcher_search_placeholder)
   assert.equal($("appOptions").getAttribute("aria-label"), catalogs.es.switcher_menu_label)
   assert.equal($("appSwitch").querySelector("button").getAttribute("aria-label"), catalogs.es.switcher_aria_label)
-  for (const id of ["appMenu", "sheetApps"]) assert.deepEqual(list($(id)).map(row => row[2]), descriptions.es)
+  for (const id of ["appMenu", "sheetApps"]) assert.deepEqual(list($(id)).map(row => row[2]), known.map(id => descriptions.es[ids.indexOf(id)]))
 })
 
 test("localized modal filters locally, traps focus, wraps and restores prior focus", async t => {
@@ -211,7 +214,7 @@ test("localized modal filters locally, traps focus, wraps and restores prior foc
   assert.equal(document.activeElement, input)
   assert.equal(key("Tab", { shiftKey: true }), false)
   key("ArrowUp")
-  assert.equal(input.getAttribute("aria-activedescendant"), "appOption5")
+  assert.equal(input.getAttribute("aria-activedescendant"), "appOption2")
   input.value = "xyz"
   input.oninput()
   assert.equal($("appOptions").textContent, "No hay aplicaciones coincidentes")
@@ -243,12 +246,12 @@ test("refresh throttles, retains same-session state on outage and unbinds on col
   window.dispatchEvent(new window.Event("focus"))
   await tick()
   button.click()
-  assert.equal(rows().length, 6)
+  assert.equal(rows().length, 1)
   payload.entitled_apps = apps
   payload.revision++
   controller.revision("3")
   controller.clear()
   await tick()
   assert.equal(button.getAttribute("aria-haspopup"), "menu")
-  assert.equal(rows().length, 6)
+  assert.equal(rows().length, 1)
 })

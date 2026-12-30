@@ -3,56 +3,50 @@
 This guide is for administrators. For a guided install that needs at most your
 domain, see [Install without technical knowledge](SETUP.md#install-without-technical-knowledge).
 
-## Provision the installation
+Blasto Bots is free. It needs no license key, no Blasto account and no login to
+download. It never contacts a Blasto server. Model providers, Cloudflare or a
+MySQL host may still charge you for what you use there.
+
+## Prepare the installation
 
 Copy `.env.example` to a private `.env` for Node or Compose. On Workers use
-deployment secrets for the same license settings. Optional Cloudflare Turnstile
-uses `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Leave both unset to keep
-browser forms working without a bot check. Set both to enforce verification.
-`TURNSTILE_REQUIRED=true` fails closed when either key is missing. Never commit
-the secret. Set `BLASTO_LICENSE_KEY` to the
-HMAC-SHA256 license key issued by Blasto Admin. Set `LICENSE_ED25519_PUBLIC_KEY`
-to Admin's Ed25519 public key encoded as base64url SPKI DER. Optionally set
-`LICENSE_TENANT_ID` to restrict the installation to one tenant. Missing or
-invalid authorization locks Setup too. Keep access private until the first
-owner has signed in.
+deployment secrets for the same settings.
 
-Bots posts `license_key` and the optional `tenant_id` to
-`/api/v1/licenses/checkin` on `ADMIN_PUBLIC_URL` (default https://admin.blasto.dev).
-Admin returns `signed` with a base64url JSON payload and a base64url Ed25519
-signature separated by a dot. Bots verifies the signature over the encoded
-payload text. The signed products must include `bots` or `*`. A null
-`expires_at` permits a non-expiring license. Set `LICENSE_RENEW_URL` to
-override the signed HTTPS renewal link. The fallback opens Blasto Admin.
+Set `BLASTO_SETUP_CODE` to a long random code that you make up, such as the
+output of `openssl rand -hex 16`. Whoever enters it on the first visit creates
+the owner. Without it nobody can claim the installation, and the setup page
+says so. It has no use once the owner exists. It is not needed in
+[local mode](#run-one-instance) or with
+[Blasto Core sign-in](SETUP.md#sign-in-with-blasto-core).
 
-Requests and scheduled work check approval before execution. Active approvals
-are reused for up to one minute. Idle installations check hourly. Network
-failures, redirects, HTTP 408, 429, 5xx and unverifiable success responses
-allow previously approved
-installations up to `LICENSE_OFFLINE_GRACE_HOURS` (default 72, zero disables)
-after the last approval, capped by license expiry and the signed
-`nextCheckInAt` plus `offlineGraceHours`. Without usable grace, an outage
-returns 503 with `Retry-After` and API code `LICENSE_UNAVAILABLE`.
-An Admin denial clears approval. Suspended installations receive
-402 with `LICENSE_SUSPENDED`, `suspended_unpaid` and `renewUrl`. Renew and
-reload. Queued work retries within a minute. Jobs already accepted by an
-external Blasto Core instance remain under its control. No customer records
-are deleted on suspension. Legacy workspace HMAC verification cannot authorize
-the installation.
+Optional Cloudflare Turnstile uses `TURNSTILE_SITE_KEY` and
+`TURNSTILE_SECRET_KEY`. Leave both unset to keep browser forms working without
+a bot check. Set both to enforce verification. `TURNSTILE_REQUIRED=true` fails
+closed when either key is missing. Never commit the secret.
+
+Earlier versions needed a license from Blasto Admin. Those settings are ignored
+now and can be removed. Records from that time stay in your database unused.
 
 ## Run one instance
 
-Run the compiled Blasto packages. You never clone a repository or build
-anything. Use the
-[Blasto stack installer](SETUP.md#install-without-technical-knowledge) or the
-licensed Blasto Bots Docker image. The only Blasto code in the image is the
-minified server bundle.
+Use the [Blasto stack installer](SETUP.md#install-without-technical-knowledge)
+or the Docker image `ghcr.io/blastoinc/bots`. The only Blasto code in the image
+is the minified server bundle, and it runs as user node.
 
-- For the private image, sign in to Docker Hub, set `BOTS_IMAGE` to the
-  licensed tag, then run `docker compose pull && docker compose up -d --no-build`.
-  Maintainers can build from a checkout with
-  `docker compose up -d --build --pull never` and the base image available. The final image runs as user node. Minification
-  reduces source exposure but cannot prevent inspection.
+To try it on your own computer, with nothing else to set:
+
+```sh
+docker run -d --name blasto-bots -p 127.0.0.1:8080:8080 -v bots:/data \
+  -e BLASTO_LOCAL_MODE=true ghcr.io/blastoinc/bots:latest
+```
+
+Open http://127.0.0.1:8080 and create the owner.
+
+- With Compose, take `docker-compose.yml` from this repository, prepare `.env`
+  and run `docker compose pull && docker compose up -d --no-build`. Set
+  `BOTS_IMAGE=ghcr.io/blastoinc/bots:<version>` to stay on one version.
+- To build the image yourself, run `docker compose up -d --build --pull never`
+  in a checkout with the base image available.
 - On a VPS, AWS or Kubernetes use a single replica with persistent writable
   storage at `/data`, a private secret store and a TLS reverse proxy preserving
   Host. Set `PUBLIC_URL` to the external HTTPS origin. Probe `GET /healthz`
@@ -63,8 +57,22 @@ minified server bundle.
   or token. Keep compression off in the reverse proxy.
 - For a private local install set `BLASTO_LOCAL_MODE=true` and open
   http://127.0.0.1:8080. Only localhost, its subdomains, 127.0.0.1 and
-  [::1] allow HTTP cookies and loopback CORS. Keep the listener private.
-  Compose publishes only on IPv4 loopback.
+  [::1] allow HTTP cookies, loopback CORS and creating the owner without a
+  setup code. Never use local mode on a port that others can reach, since the
+  host name of a request can be forged. Compose publishes only on IPv4 loopback.
+
+## Update
+
+Blasto Bots does not check for new versions and does not update itself. New
+versions appear in the
+[releases](https://github.com/blastoinc/bots/releases) and at
+[blasto.dev/updates](https://blasto.dev/updates/). Back up your data, then run
+`docker compose pull && docker compose up -d --no-build`. Your data stays in the
+`bots` volume and your database. From a checkout run `git pull` and repeat the
+build or `npm run deploy:cloudflare`.
+
+Report problems and request features at
+[blastoinc/bugs](https://github.com/blastoinc/bugs).
 
 ## Storage and delivery
 

@@ -52,12 +52,12 @@ export async function verifyTurnstile(
 
 export async function requireTurnstile(
   req: Request, env: TurnstileConfig, http: typeof fetch, expectedAction: string,
-  t: (key: Key) => string, headers: Record<string, string> = {},
+  t: (key: Key) => string,
 ) {
   const mode = turnstileMode(env)
   if (mode === "off") return
   const fail = (error: string, status: number) =>
-    Response.json({ error }, { status, headers: { "Cache-Control": "no-store", ...headers } })
+    Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } })
   if (mode === "closed") return fail(t("turnstileFailed"), 403)
   const body = await req.clone().json<Record<string, unknown>>().catch(() => null)
   const token = body?.["cf-turnstile-response"]

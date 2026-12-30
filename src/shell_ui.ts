@@ -113,7 +113,7 @@ function notify(message,kind='success'){
 function errorSlot(button){
   // Keep the message inside a sticky action bar, and below a row instead of between its buttons.
   const bar=button.closest('.actions,.action-group')
-  const anchor=button.closest('.row,.item,.waitlist-row,.tools')||button
+  const anchor=button.closest('.row,.item,.tools')||button
   let box=bar?bar.querySelector('.action-error'):anchor.nextElementSibling
   if(!box?.classList.contains('action-error')){
     box=document.createElement('div')

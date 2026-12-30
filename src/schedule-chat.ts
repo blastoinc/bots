@@ -32,7 +32,7 @@ const ends: [kind: string, pattern: string][] = [
   ["length", String.raw`(?:for|during|over|after|in|por|durante|despu[eé]s\s+de|dentro\s+de|en)\s+(?:${NEXT}\s+(?:(${COUNT})\s+)?|(${COUNT})\s+)(${UNIT})`],
   ["period", String.raw`(?:until|till|through|hasta)\s+(?:the\s+end\s+of\s+(?:the|this)|(?:el\s+)?fin(?:al)?\s+de(?:l|\s+este)?)\s+(month|year|mes|a[nñ]o)`],
   ["date", String.raw`(?:until|till|through|on|by|hasta|el)\s+(?:el\s+)?(?:(\d{4})-(\d\d)-(\d\d)|(${MONTH})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s+(\d{4}))?|(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+|de\s+)?(${MONTH})(?:(?:,|\s+del?)?\s+(\d{4}))?)`],
-  ["weekday", String.raw`(?:until|till|through|hasta)\s+(?:next\s+|el\s+(?:pr[oó]ximo\s+)?)?(${DAY})`],
+  ["weekday", String.raw`(?:until|till|through|hasta)\s+(?:(next)\s+|el\s+(?:(pr[oó]ximo)\s+)?)?(${DAY})`],
 ]
 // "in", "after" and "on" mean an end only after a word such as "ends", except in "after 10 times".
 const needsStop = /^(?:after|in|on|by|en|el|dentro|despu[eé]s|tras)\b/i
@@ -40,7 +40,8 @@ const upcoming = new RegExp(String.raw`\s${NEXT}\s`, "i")
 const edge = String.raw`(?![\wáéíóú])`
 const until = /^[\s,]*(?:until|till|hasta)\b/i
 
-interface End { facts: Record<string, string>, rest: string }
+type Facts = Record<string, string | boolean | string[]>
+interface End { facts: Facts, rest: string }
 /**
  * Reads an end at the start or the end of the text, and returns the text without it.
  * apart: other words stand between the timing and the end, so "the forecast for the next 3 days" stays part of the task.
@@ -52,11 +53,11 @@ function findEnd(value: string, at: "start" | "end", apart = false): End | undef
     const [whole, stop, phrase, a = "", b = "", c = "", d = "", e = "", f = "", g = "", h = "", i = ""] = found
     if (!stop.trim() && (kind !== "runs" && needsStop.test(phrase) ||
       apart && (kind === "runs" && !/^(?:for|after|por|durante|despu|tras)/i.test(phrase) || kind === "length" && upcoming.test(phrase)))) continue
-    const facts = { end: kind, end_count: "", end_unit: "", end_day: "", end_month: "", end_year: "" }
+    const facts: Facts = { end: kind, end_count: "", end_unit: "", end_day: "", end_month: "", end_year: "" }
     if (kind === "runs") facts.end_count = a
     if (kind === "length") Object.assign(facts, { end_count: a || b, end_unit: c })
     if (kind === "period") facts.end_unit = a
-    if (kind === "weekday") facts.end_day = a
+    if (kind === "weekday") Object.assign(facts, { end_next: !!(a || b), end_day: c })
     if (kind === "date") Object.assign(facts, { end_year: a || f || i, end_month: b || d || h, end_day: c || e || g })
     return { facts, rest: at === "start" ? value.slice(whole.length) : value.slice(0, found.index) }
   }
@@ -115,7 +116,7 @@ function read(line: string, timezone: string) {
     const found = pattern.exec(line)
     if (!found) continue
     let before = line.slice(0, found.index), after = line.slice(found.index + found[0].length)
-    const facts: Record<string, string | boolean | string[]> = { cadence, count: "", unit: "", half: false, month_day: "", days: [],
+    const facts: Facts = { cadence, count: "", unit: "", half: false, month_day: "", days: [],
       hour: "", minute: "", period: "" }
     if (cadence === "interval") {
       const [, half, halfUnit, digits, word, short, longCount, long] = found
@@ -143,7 +144,7 @@ function trim(value: string) {
   return value.slice(0, end).replace(/^[\s,.:;!-]+/, "")
 }
 
-function finish(facts: Record<string, string | boolean | string[]>, before: string, after: string, timezone: string) {
+function finish(facts: Facts, before: string, after: string, timezone: string) {
   const blank = (value: string) => !/[^\s,.:;!-]/.test(value)
   let end = findEnd(after, "start")
   if (end) after = end.rest
@@ -160,7 +161,7 @@ function finish(facts: Record<string, string | boolean | string[]>, before: stri
   try { now = wallClock(Date.now(), timezone) } catch { fail("scheduleInvalid") }
   const { year, month, day, weekday } = now
   const { prompt, trigger, end: found } = rule<Reply>("schedule-chat", { ...facts, before: !!before, after: !!after,
-    end: "", end_count: "", end_unit: "", end_day: "", end_month: "", end_year: "", ...end?.facts, year, month, day, weekday })
+    end: "", end_count: "", end_unit: "", end_day: "", end_month: "", end_year: "", end_next: false, ...end?.facts, year, month, day, weekday })
   if (!prompt || !trigger) return
   if (found?.error) fail(found.error)
   const ending = found?.ends_in ? Date.now() + found.ends_in * 60_000

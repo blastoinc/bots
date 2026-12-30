@@ -37,7 +37,7 @@ const merge = { provider: "github", mergeable: "true", more: false, blocking: []
   state: "open", mergeable_state: "clean" }
 const setup = { step: "url", reply: "", value: "", choice: "", url_ok: true, has_token: false, has_providers: false }
 const chat = { before: true, after: false, cadence: "interval", count: "", unit: "", half: false, month_day: "", days: [], hour: "", minute: "", period: "",
-  end: "", end_count: "", end_unit: "", end_day: "", end_month: "", end_year: "", year: 2027, month: 1, day: 31, weekday: 0 }
+  end: "", end_count: "", end_unit: "", end_day: "", end_month: "", end_year: "", end_next: false, year: 2027, month: 1, day: 31, weekday: 0 }
 const daily = { ...chat, cadence: "daily" }
 const none = { trigger: undefined }
 // Each value goes under its own type, the way src/schedules.ts sends it.
@@ -238,7 +238,8 @@ const rules = {
       [{ end: "length", end_count: "3", end_unit: "hours" }, { ends_in: 180 }],
       [{ end: "runs", end_count: "10" }, { max_runs: 10 }], [{ end: "runs", end_count: "0" }, { error: "scheduleInvalid" }],
       [{ end: "period", end_unit: "month" }, { ends_on: "2027-01-31" }], [{ end: "period", end_unit: "año" }, { ends_on: "2027-12-31" }],
-      [{ end: "weekday", end_day: "viernes" }, { ends_on: "2027-02-05" }],
+      [{ end: "weekday", end_day: "viernes" }, { ends_on: "2027-02-05" }], [{ end: "weekday", end_day: "friday", end_next: true }, { ends_on: "2027-02-05" }],
+      [{ end: "weekday", end_day: "domingo" }, { ends_on: "2027-01-31" }], [{ end: "weekday", end_day: "sunday", end_next: true }, { ends_on: "2027-02-07" }],
       [{ end: "date", end_month: "marzo", end_day: "3" }, { ends_on: "2027-03-03" }],
       [{ end: "date", end_month: "January", end_day: "5" }, { ends_on: "2028-01-05" }],
       [{ end: "date", end_month: "02", end_day: "30", end_year: "2027" }, { error: "scheduleEndUnclear" }],
@@ -267,7 +268,8 @@ const rules = {
   "schedule-end": [[{ given: [], now: 5 }, ""], [{ given: ["ends_at"], now: 5, ends: 6 }, ""], [{ given: ["ends_at"], now: 5, ends: 5 }, "scheduleEndPast"],
     [{ given: ["ends_at"], now: 5 }, "scheduleEndUnclear"], [{ given: ["max_runs"], now: 5, max_runs: 3 }, ""],
     [{ given: ["max_runs"], now: 5, max_runs: 0 }, "scheduleInvalid"], [{ given: ["max_runs"], now: 5 }, "scheduleInvalid"]],
-  "schedule-action": [[{ ended: true, action: "resume" }, "scheduleEnded"], [{ ended: true, action: "run" }, ""], [{ ended: false, action: "resume" }, ""]],
+  "schedule-action": [[{ ended: true, action: "resume" }, { status: 409, key: "scheduleEnded" }], [{ ended: true, action: "run" }, {}], [{ ended: false, action: "resume" }, {}]],
+  "schedule-support": [[{ flexible: true, supported: false }, { status: 409, key: "scheduleUpdateCore" }], [{ flexible: true, supported: true }, {}], [{ flexible: false, supported: false }, {}]],
   "schedule-delay": [[{ complete: false }, "4000"], [{ complete: true, paused: true }, "300000"], [{ complete: true, paused: false }, "30000"]],
   "schedule-job": [[job, "deliver"], [{ ...job, status: "running" }, "wait"], [{ ...job, same_owner: false }, "skip"], [{ ...job, kind: "vibe" }, "skip"]],
   "push-subscription": [[push, ""], [{ ...push, https: false }, "Push endpoint must use https"], [{ ...push, kind: "fcm" }, "Missing or invalid token"]],

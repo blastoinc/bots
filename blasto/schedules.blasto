@@ -141,10 +141,20 @@ export function scheduleEnd(raw: string): string {
     return number(input, "ends") > number(input, "now") ? "" : "scheduleEndPast";
 }
 
-// An ended schedule starts again when its end changes, never by resuming it.
+// An ended schedule starts again when its end changes, never by resuming it. An allowed action has no refusal.
 export function scheduleAction(raw: string): string {
     const input: Facts = JSON.parse(raw);
-    return flag(input, "ended") && text(input, "action") === "resume" ? "scheduleEnded" : "";
+    return flag(input, "ended") && text(input, "action") === "resume" ? conflict("scheduleEnded") : "{}";
+}
+
+// An older Core would keep the schedule without its end, so it would never stop.
+export function scheduleSupport(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "flexible") && !flag(input, "supported") ? conflict("scheduleUpdateCore") : "{}";
+}
+
+export function conflict(key: string): string {
+    return record(["status", "409", "key", quoted(key)]);
 }
 
 export function countOf(value: string): i64 {
@@ -262,7 +272,9 @@ export function spokenEnd(input: Facts): string {
         return record(["ends_on", dateText(year, 12, 31)]);
     }
     if (kind === "weekday") {
-        const ahead = (dayNumber(text(input, "end_day")) - i64(number(input, "weekday")) + 7) % 7;
+        let ahead = (dayNumber(text(input, "end_day")) - i64(number(input, "weekday")) + 7) % 7;
+        // On a Monday, "next Monday" is a week away.
+        if (ahead === 0 && flag(input, "end_next")) ahead = 7;
         return record(["ends_on", daysLater(input, ahead)]);
     }
     if (kind === "date") {

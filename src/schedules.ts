@@ -43,6 +43,11 @@ export function describeSchedule({ trigger, ends_at, max_runs }: Schedule, lang:
 function refuse(status: number, key: Key): never {
   throw new ApiError(status, key, en[key])
 }
+/** Applies a rule that answers with a refusal, or with nothing. */
+function allow(op: string, facts: Raw) {
+  const { status, key } = rule<{ status?: number; key?: Key }>(op, facts)
+  if (status && key) refuse(status, key)
+}
 function invalid(): never {
   throw new ApiError(400, "invalid_request", en.scheduleInvalid)
 }
@@ -139,10 +144,8 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
     if (value.body.source.conversation_id && !valid(value.body.source.conversation_id, bot)) invalid()
     return value
   }
-  // An older Core would keep the schedule without its end, so it would never stop.
-  const supported = (client: { remote: CoreCapabilities }, flexible: boolean) => {
-    if (flexible && client.remote.capabilities.flexible_schedules !== true) refuse(409, "scheduleUpdateCore")
-  }
+  const supported = (client: { remote: CoreCapabilities }, flexible: boolean) =>
+    allow("schedule-support", { flexible, supported: client.remote.capabilities.flexible_schedules === true })
   // markDispatch runs right before Core gets the request. Returns nothing when the turn was stopped before Core answered.
   async function create(botId: string, data: Raw, surface?: string, markDispatch?: () => void, active = () => true) {
     const bot = mine(botId) ?? missing()
@@ -191,8 +194,7 @@ export function schedules(settings: Settings, context: Context, bots: Bot[], val
       await track(schedule, true)
       return { deleted: result.deleted, id }
     }
-    const refusal = decide("schedule-action", { ended: !!schedule.ended_at, action: action ?? "" }) as Key | ""
-    if (method === "POST" && refusal) refuse(409, refusal)
+    if (method === "POST") allow("schedule-action", { ended: !!schedule.ended_at, action: action ?? "" })
     const changes = method === "PATCH" && !action ? body(data, mine(schedule.source.bot_id)!, schedule) : undefined
     if (changes) supported(client, changes.flexible)
     const result = changes

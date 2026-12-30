@@ -1596,12 +1596,12 @@ function drawRuns({runs}){
 const localDay=value=>{const d=new Date(value);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')}
 function editSchedule(bot,s,done){
   const now=s?.trigger||{kind:'interval',every_minutes:30},every=now.every_minutes||now.every_seconds/60||30,hours=every%60===0
-  const zone=now.timezone||deviceZone(),days=now.weekdays||[now.weekday??1]
+  const zone=s&&now.kind!=='interval'?now.timezone||'UTC':deviceZone(),days=now.weekdays||[now.weekday??1]
   const name=new Intl.DateTimeFormat(locales[document.documentElement.lang],{weekday:'long',timeZone:'UTC'})
   const pick=(label,key,options,value)=>'<label>'+label+'<select name="'+key+'">'+options.map(([id,text])=>
     '<option value="'+id+'"'+(id===value?' selected':'')+'>'+text+'</option>').join('')+'</select></label>'
   const when=(kinds,body)=>'<div class="stack" data-when="'+kinds+'">'+body+'</div>'
-  const path='bots/'+bot.id+'/schedules'+(s?'/'+s.id:'')
+  const path='bots/'+bot.id+'/schedules'+(s?'/'+s.id:''),stop=s?.ends_at?'date':s?.max_runs?'runs':'never'
   editor(t(s?'scheduleEdit':'scheduleAdd'),area(t('scheduleTask'),'prompt',s?.task?.prompt,3)+input(t('scheduleName'),'name',s?.name)+
     pick(t('scheduleRepeat'),'kind',[['interval',t('repeatInterval')],['daily',t('repeatDaily')],['weekly',t('repeatWeekly')],['monthly',t('repeatMonthly')]],now.kind)+
     when('interval','<div class="row">'+input(t('repeatEvery'),'every',hours?every/60:every,'number','required min="1"')+
@@ -1610,7 +1610,7 @@ function editSchedule(bot,s,done){
       (days.includes(day)?' checked':'')+'> '+name.format(Date.UTC(2000,0,2+day))+'</label>').join('')+'</fieldset>')+
     when('monthly',input(t('repeatDay'),'day',now.day||1,'number','required min="1" max="31"')+'<small>'+t('repeatShort')+'</small>')+
     when('daily weekly monthly',input(t('repeatTime',{zone:esc(zone)}),'time',now.time||'09:00','time','required'))+
-    pick(t('scheduleStop'),'end',[['never',t('endNever')],['date',t('endDate')],['runs',t('endRuns')]],s?.ends_at?'date':s?.max_runs?'runs':'never')+
+    pick(t('scheduleStop'),'end',[['never',t('endNever')],['date',t('endDate')],['runs',t('endRuns')]],stop)+
     when('date',input(t('endLast'),'last',s?.ends_at?localDay(s.ends_at):'','date','required'))+
     when('runs',input(t('endCount'),'runs',s?.max_runs||10,'number','required min="1" max="100000"')+
       (s?.run_count?'<small>'+t('scheduleCount',{count:s.run_count,total:s.max_runs||'∞'})+'</small>':'')),
@@ -1633,9 +1633,9 @@ function editSchedule(bot,s,done){
     const trigger=kind==='interval'?{kind,every_minutes:data.get('every')*data.get('unit')}:
       {kind,time:data.get('time'),timezone:zone,...(kind==='weekly'&&{weekdays:data.getAll('weekdays').map(Number)}),...(kind==='monthly'&&{day:+data.get('day')})}
     const ends_at=end==='date'&&data.get('last')?new Date(data.get('last')+'T23:59:59').toISOString():null
-    // Only an end that is set or cleared goes to Core, so an older Core keeps working.
-    return {trigger:JSON.stringify(trigger),end:JSON.stringify({...(ends_at||s?.ends_at?{ends_at}:{}),
-      ...(end==='runs'||s?.max_runs?{max_runs:end==='runs'?+data.get('runs'):null}:{})})}
+    // Only an end that is set or cleared goes to Core, so an older Core keeps working. A second limit stays until another end is picked.
+    return {trigger:JSON.stringify(trigger),end:JSON.stringify({...(ends_at||end!==stop&&s?.ends_at?{ends_at}:{}),
+      ...(end==='runs'?{max_runs:+data.get('runs')}:end!==stop&&s?.max_runs?{max_runs:null}:{})})}
   }
   const show=()=>form.querySelectorAll('[data-when]').forEach(part=>{
     part.hidden=![form.elements.kind.value,form.elements.end.value].some(x=>part.dataset.when.split(' ').includes(x))

@@ -1658,6 +1658,9 @@ test("the browser's developer tools show the time to the first screen, a chat an
 })
 
 test("a bot is edited from its chat menu, with its own schedules to add, change, pause, run and delete", async t => {
+  const { TZ } = process.env
+  process.env.TZ = "America/New_York"
+  t.after(() => TZ === undefined ? delete process.env.TZ : process.env.TZ = TZ)
   let schedules = [], fail = false
   const page = await workspace(t, { reply: ({ path, method, body }) => {
     const [, bot, id, action] = /^\/api\/bots\/([\w-]+)\/schedules(?:\/(\w+)(?:\/(\w+))?)?$/.exec(path) ?? []
@@ -1736,6 +1739,13 @@ test("a bot is edited from its chat menu, with its own schedules to add, change,
   await act("history")
   await until(() => $("modal").textContent.includes(en.started + " · " + en.scheduleManual), "history")
   $("dismiss").click()
+  // A trigger without a zone runs in UTC, and a new last day keeps the other limit.
+  Object.assign(schedules[0], { trigger: { kind: "daily", time: "09:00" }, ends_at: "2030-04-01T03:59:59Z", max_runs: 5 })
+  await edit()
+  await act("edit")
+  set("time", "10:00")
+  set("last", "2030-04-30")
+  assert.deepEqual(await save(), { name: "Mail", trigger: { kind: "daily", time: "10:00", timezone: "UTC" }, ends_at: "2030-05-01T03:59:59.000Z" })
   // An ended schedule cannot be resumed, only given a new end.
   schedules[0].ended_at = "2027-01-02T10:00:00Z"
   await edit()

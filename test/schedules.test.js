@@ -424,6 +424,10 @@ test("chat understands how often a task runs and when it ends, in English and Sp
     ["every month on the 1st at noon send the report", { prompt: "send the report", trigger: { kind: "monthly", time: "12:00", day: 1 } }],
     ["every evening at 8 send the report", { prompt: "send the report", trigger: { kind: "daily", time: "20:00" } }],
     ["every day at 9 send the forecast for the next 3 days", { prompt: "send the forecast for the next 3 days", trigger: { kind: "daily", time: "09:00" } }],
+    ["every weekday at 9 check my email until Friday", { prompt: "check my email", trigger: days([1, 2, 3, 4, 5]), ends_at: "2027-01-16T04:59:59.000Z" }],
+    // Here "until" belongs to the task.
+    ...["tell me how many days until Christmas", "tell me how many days until December 25", "summarize everything until now", "dígame cuántos días faltan hasta Navidad"]
+      .flatMap(prompt => ["every day at 9 " + prompt, prompt + " every day at 9"].map(text => [text, { prompt, trigger: { kind: "daily", time: "09:00" } }])),
     ["cada 5 minutos revise mi correo durante un mes", { ...mail, prompt: "revise mi correo", ends_at: "2027-02-15T15:00:30.000Z" }],
     ["quiero que revise mi correo cada media hora hasta el 31 de marzo",
       { prompt: "revise mi correo", trigger: { kind: "interval", every_minutes: 30 }, ends_at: "2027-04-01T03:59:59.000Z" }],
@@ -436,6 +440,9 @@ test("chat understands how often a task runs and when it ends, in English and Sp
       "every 2 days at 9 send the report", "we meet every day at 9"].map(text => [text, undefined]),
   ]) assert.deepEqual(read(text), expected, text)
   for (const [text, code] of [["check CI every 5 minutes until the build passes", "scheduleEndUnclear"], ["/schedule check mail", "scheduleInvalid"],
+    // An end that cannot be read never makes an endless schedule, wherever it stands.
+    ["every weekday at 9 check mail until tomorrow", "scheduleEndUnclear"], ["check mail until tomorrow every weekday at 9", "scheduleEndUnclear"],
+    ["todos los días a las 9 revise mi correo hasta mañana", "scheduleEndUnclear"], ["every 5 minutes check mail until tomorrow please", "scheduleEndUnclear"],
     ["check mail every day at 9 until 2020-01-01", "scheduleEndPast"], ["check mail every day at 9 until February 30", "scheduleEndUnclear"]])
     assert.throws(() => read(text), { code }, text)
   // Long or absurd messages are answered, never crash the rules.

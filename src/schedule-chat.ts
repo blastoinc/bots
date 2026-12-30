@@ -39,6 +39,10 @@ const needsStop = /^(?:after|in|on|by|en|el|dentro|despu[eé]s|tras)\b/i
 const upcoming = new RegExp(String.raw`\s${NEXT}\s`, "i")
 const edge = String.raw`(?![\wáéíóú])`
 const until = /^[\s,]*(?:until|till|hasta)\b/i
+// In "how many days until Christmas" and "everything until now" the word belongs to the task.
+const counting = /\b(?:days?|weeks?|months?|hours?|minutes?|time|long|left|countdown|d[ií]as?|semanas?|mes(?:es)?|horas?|minutos?|tiempo|faltan?)$/i
+const unread = (value: string) => [...value.matchAll(/[\s,](?:until|till|hasta)\s(?!(?:now|ahora)\b)/gi)]
+  .some(({ index }) => !counting.test(value.slice(Math.max(0, index - 20), index)))
 
 type Facts = Record<string, string | boolean | string[]>
 interface End { facts: Facts, rest: string }
@@ -50,6 +54,7 @@ function findEnd(value: string, at: "start" | "end", apart = false): End | undef
   for (const [kind, pattern] of ends) {
     const found = new RegExp(at === "start" ? String.raw`^[\s,]*(${STOP})(${pattern})${edge}` : String.raw`(?:^|[\s,])(${STOP})(${pattern})[\s.!]*$`, "i").exec(value)
     if (!found) continue
+    if (at === "end" && until.test(found[2]) && counting.test(value.slice(Math.max(0, found.index - 20), found.index))) continue
     const [whole, stop, phrase, a = "", b = "", c = "", d = "", e = "", f = "", g = "", h = "", i = ""] = found
     if (!stop.trim() && (kind !== "runs" && needsStop.test(phrase) ||
       apart && (kind === "runs" && !/^(?:for|after|por|durante|despu|tras)/i.test(phrase) || kind === "length" && upcoming.test(phrase)))) continue
@@ -154,6 +159,7 @@ function finish(facts: Facts, before: string, after: string, timezone: string) {
   } else if ((end = findEnd(before, "end"))) before = end.rest
   else if (blank(before) && (end = findEnd(after, "end", true))) after = end.rest
   else if (blank(after) && (end = findEnd(before, "start"))) before = end.rest
+  else if (unread(before) || unread(after)) end = { facts: { end: "unclear" }, rest: "" }
   before = trim(before)
   after = trim(after)
 

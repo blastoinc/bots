@@ -85,7 +85,7 @@ Worker graph and guard SQLite tests by feature availability. See
 
 Blasto Bots is free. Never add license keys, plans, trials, check-ins, analytics or update checks, and never contact a Blasto server or default an address to one. `GET /api/license/status`, `POST /api/license/activate` and `POST /api/license/redeem` return one constant for older apps and never read the request. Ignore license and Admin settings left from earlier versions, and leave their stored records alone. Rate limits, model budgets and context limits stay.
 
-Publish the Docker image to `ghcr.io/blastoinc/bots` only with the manual `release-image.yml` workflow. Send people to GitHub for downloads, new versions and [feature requests](https://github.com/blastoinc/bugs). Say "free" in copy and name no license.
+Publish the Docker image to `ghcr.io/blastoinc/bots` only with the manual `release-image.yml` workflow. Send people to GitHub for downloads, new versions and [feature requests](https://github.com/blastoinc/bugs). Say "free" in copy. The code uses the MIT license.
 
 ## Compiled-only distribution
 

@@ -31,7 +31,7 @@ function setup(t) {
     },
   }
   const calls = [], runs = [], jobs = new Map(), hooks = {}
-  const capabilities = { schedules: true, schedules_api_version: "v1" }
+  const capabilities = { schedules: true, schedules_api_version: "v1", flexible_schedules: true }
   const schedule = { id: "s1", project: "default", owner_user_id: "alice", status: "active", last_run: null }
   function fire(fields = {}) {
     const run_id = "r" + runs.length, job_id = "j" + runs.length
@@ -390,4 +390,112 @@ test("a dry run never creates or queues a schedule, busy or not", async t => {
   await poll()
   await api(chat, "POST", { text: command, dry_run: true }, 404)
   assert.deepEqual(writes(), [])
+})
+
+test("chat understands how often a task runs and when it ends, in English and Spanish", t => {
+  t.mock.method(Date, "now", () => Date.parse("2027-01-15T15:00:30Z")) // Friday, 10:00 in New York
+  const read = text => {
+    const request = chatSchedule(text, "America/New_York")
+    if (!request) return
+    const { trigger: { timezone, ...rest }, ...others } = request
+    assert.equal(timezone, rest.kind === "interval" ? undefined : "America/New_York", text)
+    return { ...others, trigger: rest }
+  }
+  const mail = { prompt: "check my email", trigger: { kind: "interval", every_minutes: 5 } }
+  const days = (weekdays, time = "09:00") => ({ kind: "weekly", time, weekdays })
+  for (const [text, expected] of [
+    ["check my email every 5 minutes", mail],
+    ["Can you check my email every five minutes?", mail],
+    ["I want you to check my email every 5 min", mail],
+    ["create a schedule to check my email every 5 minutes", mail],
+    ["every 5 minutes check my email for a month", { ...mail, ends_at: "2027-02-15T15:00:30.000Z" }],
+    ["check my email every 5 minutes and end after 2 weeks", { ...mail, ends_at: "2027-01-29T15:00:30.000Z" }],
+    ["for the next 3 hours, check my email every 5 minutes", { ...mail, ends_at: "2027-01-15T18:00:30.000Z" }],
+    // The whole last day counts, also across the change to summer time.
+    ["check my email every 5 minutes until March 31", { ...mail, ends_at: "2027-04-01T03:59:59.000Z" }],
+    ["check my email every 5 minutes until 2027-01-31", { ...mail, ends_at: "2027-02-01T04:59:59.000Z" }],
+    ["check my email every 5 minutes until Monday", { ...mail, ends_at: "2027-01-19T04:59:59.000Z" }],
+    ["check my email every 5 minutes until Friday", { ...mail, ends_at: "2027-01-16T04:59:59.000Z" }],
+    ["check my email every 5 minutes until next Friday", { ...mail, ends_at: "2027-01-23T04:59:59.000Z" }],
+    ["check my email every 5 minutes hasta el próximo viernes", { ...mail, ends_at: "2027-01-23T04:59:59.000Z" }],
+    ["check my email every 5 minutes for 10 times", { ...mail, max_runs: 10 }],
+    ["every weekday at 9am send the report", { prompt: "send the report", trigger: days([1, 2, 3, 4, 5]) }],
+    ["send the report at 5:30 pm every Monday, Wednesday and Friday", { prompt: "send the report", trigger: days([1, 3, 5], "17:30") }],
+    ["every month on the 1st at noon send the report", { prompt: "send the report", trigger: { kind: "monthly", time: "12:00", day: 1 } }],
+    ["every evening at 8 send the report", { prompt: "send the report", trigger: { kind: "daily", time: "20:00" } }],
+    ["every day at 9 send the forecast for the next 3 days", { prompt: "send the forecast for the next 3 days", trigger: { kind: "daily", time: "09:00" } }],
+    ["every weekday at 9 check my email until Friday", { prompt: "check my email", trigger: days([1, 2, 3, 4, 5]), ends_at: "2027-01-16T04:59:59.000Z" }],
+    // Here "until" belongs to the task.
+    ...["tell me how many days until Christmas", "tell me how many days until December 25", "summarize everything until now", "dígame cuántos días faltan hasta Navidad"]
+      .flatMap(prompt => ["every day at 9 " + prompt, prompt + " every day at 9"].map(text => [text, { prompt, trigger: { kind: "daily", time: "09:00" } }])),
+    ["cada 5 minutos revise mi correo durante un mes", { ...mail, prompt: "revise mi correo", ends_at: "2027-02-15T15:00:30.000Z" }],
+    ["quiero que revise mi correo cada media hora hasta el 31 de marzo",
+      { prompt: "revise mi correo", trigger: { kind: "interval", every_minutes: 30 }, ends_at: "2027-04-01T03:59:59.000Z" }],
+    ["todos los lunes y jueves a las 9 envíe el informe", { prompt: "envíe el informe", trigger: days([1, 4]) }],
+    ["el último día de cada mes a las 18:00 envíe el informe", { prompt: "envíe el informe", trigger: { kind: "monthly", time: "18:00", day: 31 } }],
+    ["todos los días a las 9 de la noche envíe el informe", { prompt: "envíe el informe", trigger: { kind: "daily", time: "21:00" } }],
+    // These are not schedule requests.
+    ...["How do I check mail every 5 minutes?", "Can you tell me how to check mail every 5 minutes?", "¿Cómo reviso el correo cada 5 minutos?",
+      "on Monday at 9 send the report", "Every Monday we have a standup, draft an agenda", "write down every minute detail",
+      "every 2 days at 9 send the report", "we meet every day at 9"].map(text => [text, undefined]),
+  ]) assert.deepEqual(read(text), expected, text)
+  for (const [text, code] of [["check CI every 5 minutes until the build passes", "scheduleEndUnclear"], ["/schedule check mail", "scheduleInvalid"],
+    // An end that cannot be read never makes an endless schedule, wherever it stands.
+    ["every weekday at 9 check mail until tomorrow", "scheduleEndUnclear"], ["check mail until tomorrow every weekday at 9", "scheduleEndUnclear"],
+    ["todos los días a las 9 revise mi correo hasta mañana", "scheduleEndUnclear"], ["every 5 minutes check mail until tomorrow please", "scheduleEndUnclear"],
+    ["check mail every day at 9 until 2020-01-01", "scheduleEndPast"], ["check mail every day at 9 until February 30", "scheduleEndUnclear"]])
+    assert.throws(() => read(text), { code }, text)
+  // Long or absurd messages are answered, never crash the rules.
+  const long = " ".repeat(20000)
+  for (const text of ["can you " + long + "x", "check" + long + "every 5 minutes" + long + "x", "every monday" + " and monday".repeat(2000) + " at 9 check mail",
+    "check mail every " + "9".repeat(30) + " hours", "check mail every 5 minutes for " + "9".repeat(18) + " years", "check mail every day at 9 for " + "9".repeat(20) + " times"])
+    try { read(text) } catch (error) { assert.match(error.code, /^schedule/, text.trim().slice(0, 60)) }
+})
+
+test("a chat schedule carries its end to Core and says when it stops", async t => {
+  const { api, calls } = setup(t)
+  await api(chat, "POST", { text: "check mail every 5 minutes for a month", timezone: "America/New_York" })
+  assert.deepEqual(calls.at(-1).body.trigger, trigger)
+  assert.equal(calls.at(-1).body.ends_at, "1970-02-01T00:00:01.000Z")
+  const said = (await api(chat)).messages.at(-1).text.replace(/\s/g, " ")
+  assert.match(said, /Every 5 minutes · Ends Jan 31, 1970, 7:00 PM\. Results/)
+  await api(chat, "POST", { text: "revise el correo cada lunes y jueves a las 9 por 3 veces" }, 200, { "Accept-Language": "es" })
+  assert.equal(calls.at(-1).body.max_runs, 3)
+  assert.match((await api(chat)).messages.at(-1).text, /Cada lunes y jueves a las .* · Se detiene tras 3 ejecuciones/)
+  const often = await api(chat, "POST", { text: "check mail every 2 minutes" }, 400)
+  assert.equal(often.error, en.scheduleTooOften)
+})
+
+test("bot schedules take several days, months and an end, and older apps still work", async t => {
+  const { api, calls, schedule, capabilities } = setup(t)
+  const create = (fields, status = 201) => api(route, "POST", { ...input, ...fields }, status)
+  const at = { time: "09:00", timezone: "UTC" }, label = async () => (await api(route)).schedules[0].trigger_label.replace(/\s/g, " ")
+  await create({ trigger: { kind: "weekly", ...at, weekdays: [4, 1] }, ends_at: "2030-01-01T00:00:00Z", max_runs: 8 })
+  assert.deepEqual([schedule.trigger.weekdays, schedule.ends_at, schedule.max_runs], [[1, 4], "2030-01-01T00:00:00Z", 8])
+  assert.equal(await label(), "Every Monday and Thursday at 9:00 AM (UTC)")
+  await create({ trigger: { kind: "monthly", ...at, day: 15 } })
+  assert.equal(await label(), "Monthly on day 15 at 9:00 AM (UTC)")
+  await create({ trigger: { kind: "interval", every_minutes: 120 } })
+  assert.equal(await label(), "Every 2 hours")
+  for (const [fields, key] of [[{ trigger: { kind: "interval", every_minutes: 1 } }, "scheduleTooOften"], [{ ends_at: "1969-01-01T00:00:00Z" }, "scheduleEndPast"],
+    [{ ends_at: 5 }, "scheduleEndUnclear"], [{ max_runs: 0 }, "scheduleInvalid"], [{ trigger: { kind: "event", event_type: "x" } }, "scheduleInvalid"]])
+    assert.equal((await create(fields, 400)).code, key)
+
+  const id = route + "/s1"
+  schedule.ended_at = "1970-01-01T00:00:00Z"
+  schedule.status = "paused"
+  assert.equal((await api(id + "/resume", "POST", undefined, 409)).error, en.scheduleEnded)
+  await api(id, "PATCH", { ends_at: null, max_runs: 20 })
+  assert.deepEqual(calls.at(-1).body, { ends_at: null, max_runs: 20, source })
+
+  // An older Core would drop the end and never stop.
+  delete capabilities.flexible_schedules
+  const sent = calls.filter(c => c.method !== "GET").length
+  for (const fields of [{}, { trigger: { kind: "daily", ...at }, max_runs: 2 }, { trigger: { kind: "weekly", ...at, weekdays: [1, 2] } }])
+    assert.equal((await create(fields, 409)).error, en.scheduleUpdateCore)
+  await api(id, "PATCH", { max_runs: 2 }, 409)
+  assert.equal(calls.filter(c => c.method !== "GET").length, sent)
+  // Older apps send one weekday, with Sunday as 7.
+  await create({ trigger: { kind: "weekly", ...at, weekday: 7 } })
+  assert.deepEqual(schedule.trigger, { kind: "weekly", ...at, weekday: 0 })
 })

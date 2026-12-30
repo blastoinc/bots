@@ -1656,3 +1656,113 @@ test("the browser's developer tools show the time to the first screen, a chat an
   assert.deepEqual(times, ["blasto first word", "blasto chat opened"], "Nobody watched for the first word")
   assert.equal(calls.some(c => /blasto/.test(JSON.stringify(c.body ?? "") + c.path)), false, "Times stay in the browser")
 })
+
+test("a bot is edited from its chat menu, with its own schedules to add, change, pause, run and delete", async t => {
+  const { TZ } = process.env
+  process.env.TZ = "America/New_York"
+  t.after(() => TZ === undefined ? delete process.env.TZ : process.env.TZ = TZ)
+  let schedules = [], fail = false
+  const page = await workspace(t, { reply: ({ path, method, body }) => {
+    const [, bot, id, action] = /^\/api\/bots\/([\w-]+)\/schedules(?:\/(\w+)(?:\/(\w+))?)?$/.exec(path) ?? []
+    if (!bot) return
+    if (fail) return Response.json({ error: en.scheduleUnavailable, code: "x" }, { status: 503 })
+    if (method === "GET") return Response.json(id ? { runs: [{ started_at: "2027-01-01T10:00:00Z", status: "submitted", triggered_by: "manual" }] } : { schedules })
+    if (method === "DELETE") schedules = []
+    else if (!id) schedules = [{ id: "s1", name: body.name || body.prompt, task: { prompt: body.prompt }, status: "active", trigger_label: "Label", run_count: 0,
+      ends_at: null, max_runs: null, next_run_at: "2027-01-01T10:00:00Z", ...body }]
+    else if (method === "PATCH") Object.assign(schedules[0], body)
+    else if (action !== "run") schedules[0].status = action === "pause" ? "paused" : "active"
+    return Response.json({ schedule: schedules[0] })
+  } })
+  const { $, window, document, calls, errors } = page
+  await createBot(page, "Ada")
+  const edit = async () => {
+    await until(() => !$("chatMenuBtn").hidden, "chat actions")
+    $("chatMenuBtn").click()
+    $("chatMenu").querySelector("[data-chat-action=edit]").click()
+    return until(() => $("botSchedules"), "bot editor")
+  }
+  const list = () => $("botSchedules").lastChild.textContent
+  const act = name => until(() => $("botSchedules")?.querySelector("[data-do=" + name + "]"), name).then(button => button.click())
+  const form = () => $("modal").querySelector("form")
+  const set = (name, value) => {
+    form().elements[name].value = value
+    form().elements[name].dispatchEvent(new window.Event("change", { bubbles: true }))
+  }
+  const save = async () => {
+    const before = calls.length
+    form().querySelector(".primary").click()
+    await until(() => !$("modal").open, "saved")
+    return calls.slice(before).find(c => c.method !== "GET").body
+  }
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+
+  await edit()
+  await until(() => list().includes(en.scheduleNone), "no schedules")
+  $("botSchedules").querySelector("button").click()
+  assert.deepEqual(Array.from(form().querySelectorAll("[data-when]")).filter(shown).map(x => x.dataset.when), ["interval"])
+  set("prompt", "Check my email")
+  set("every", "5")
+  set("unit", "1")
+  set("end", "date")
+  set("last", "2030-03-31")
+  const bot = calls.find(c => c.path.endsWith("/schedules")).path.split("/")[3]
+  assert.deepEqual(await save(), { prompt: "Check my email", trigger: { kind: "interval", every_minutes: 5 },
+    ends_at: new Date("2030-03-31T23:59:59").toISOString(), conversation_id: bot })
+  await until(() => list().includes("Check my email"), "listed")
+
+  // An edit sends only what changed.
+  await act("edit")
+  assert.equal(form().elements.last.value, "2030-03-31")
+  set("name", "Mail")
+  assert.deepEqual(await save(), { name: "Mail" })
+  await act("edit")
+  set("kind", "weekly")
+  for (const box of form().elements.weekdays) box.checked = ["1", "5"].includes(box.value)
+  set("time", "17:30")
+  set("end", "runs")
+  set("runs", "20")
+  assert.deepEqual(await save(), { name: "Mail", trigger: { kind: "weekly", time: "17:30", timezone: zone, weekdays: [1, 5] }, ends_at: null, max_runs: 20 })
+  await act("edit")
+  assert.deepEqual(Array.from(form().querySelectorAll("[data-when]")).filter(shown).map(x => x.dataset.when), ["weekly", "daily weekly monthly", "runs"])
+  set("kind", "monthly")
+  set("day", "31")
+  set("end", "never")
+  assert.deepEqual(await save(), { name: "Mail", trigger: { kind: "monthly", time: "17:30", timezone: zone, day: 31 }, max_runs: null })
+
+  await act("pause")
+  await until(() => list().includes(en.paused), "paused")
+  await act("resume")
+  await act("pause").then(() => until(() => list().includes(en.paused), "paused again"))
+  await act("run")
+  await until(() => calls.some(c => c.path.endsWith("/s1/run")), "run")
+  await act("history")
+  await until(() => $("modal").textContent.includes(en.started + " · " + en.scheduleManual), "history")
+  $("dismiss").click()
+  // A trigger without a zone runs in UTC, and a new last day keeps the other limit.
+  Object.assign(schedules[0], { trigger: { kind: "daily", time: "09:00" }, ends_at: "2030-04-01T03:59:59Z", max_runs: 5 })
+  await edit()
+  await act("edit")
+  set("time", "10:00")
+  set("last", "2030-04-30")
+  assert.deepEqual(await save(), { name: "Mail", trigger: { kind: "daily", time: "10:00", timezone: "UTC" }, ends_at: "2030-05-01T03:59:59.000Z" })
+  // An ended schedule cannot be resumed, only given a new end.
+  schedules[0].ended_at = "2027-01-02T10:00:00Z"
+  await edit()
+  await act("edit")
+  assert.equal($("botSchedules").querySelector("[data-do=resume],[data-do=pause]"), null)
+  form().querySelector(".btn-danger").click()
+  await answer(document, true, en.confirmDelete, en.delete)
+  await until(() => list().includes(en.scheduleNone), "deleted")
+
+  // The bot itself stays editable while schedules cannot load.
+  fail = true
+  await edit()
+  await until(() => list().includes(en.scheduleUnavailable), "unavailable")
+  const own = $("panel").querySelector("form")
+  own.elements.name.value = "Bea"
+  own.querySelector(".primary").click()
+  await until(() => $("topTitle").textContent === "Bea" && $("panel").hidden, "renamed")
+  assert.deepEqual(calls.filter(c => c.method === "PUT").map(c => [c.path, c.body.name]), [["/api/bots/" + bot, "Bea"]])
+  assert.deepEqual(errors, [])
+})

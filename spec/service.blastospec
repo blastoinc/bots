@@ -174,7 +174,7 @@
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and Settings. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The Settings button in the sidebar opens a menu with Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account, plus license status. Trust, schedules, setup and recovery open in Blasto Core or Blasto Admin. The conversation is a centered column with a pinned composer that holds the text, attachments and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and Settings. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete, plus Edit bot for a bot. Edit bot changes the name, role and instructions and manages the schedules of that bot: add, edit, pause, resume, run now, history and delete. There is no workspace-wide schedules screen. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The Settings button in the sidebar opens a menu with Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account, plus license status. Trust, setup and recovery open in Blasto Core or Blasto Admin. The conversation is a centered column with a pinned composer that holds the text, attachments and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {
@@ -408,7 +408,7 @@
       "id": "bots.schedules.v1",
       "api_version": "v1",
       "discovery_endpoint": "/api/capabilities",
-      "capabilities": ["schedules", "schedules_api_version"],
+      "capabilities": ["schedules", "schedules_api_version", "flexible_schedules"],
       "envelope": {
         "success_fields": ["ok", "api_version"],
         "error_fields": ["ok", "api_version", "code", "error"],
@@ -2429,7 +2429,7 @@
         {"method": "POST", "path": "/api/v1/schedules/{id}/run"},
         {"method": "GET", "path": "/api/v1/schedules/{id}/runs"}
       ],
-      "fallback_behavior": "Require schedules true and schedules_api_version v1. Report localized unavailability without a local scheduler or a substitute job. Poll submitted jobs through core.jobs.v1."
+      "fallback_behavior": "Require schedules true and schedules_api_version v1. Intervals, several weekdays, monthly timing and an end also need flexible_schedules true. Without it, refuse them with 409 scheduleUpdateCore, because an older Core would drop the end and never stop. Report localized unavailability without a local scheduler or a substitute job. Poll submitted jobs through core.jobs.v1."
     },
     {
       "service": "core",

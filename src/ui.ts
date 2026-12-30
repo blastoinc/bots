@@ -215,6 +215,10 @@ summary{min-height:44px;padding:10px 0;cursor:pointer;color:var(--blasto-accent-
 /* Side panels and dialogs */
 #panel{width:min(360px,36%);padding:18px;overflow:auto;background:var(--bg);border-left:1px solid var(--line)}
 #panel .bubble{max-width:100%;margin-bottom:18px}
+#botSchedules{margin-top:36px}
+#botSchedules article{display:grid;gap:6px;padding:12px 0;border-top:1px solid var(--line)}
+#botSchedules .row{flex-wrap:wrap}
+#botSchedules h3{flex:1;margin:0}
 .actions{flex-wrap:wrap}
 dialog{width:min(480px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;padding:22px;background:var(--blasto-surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:20px;box-shadow:var(--blasto-shadow-overlay)}
 dialog.wide{width:min(700px,calc(100vw - 24px))}
@@ -643,6 +647,7 @@ function openChatMenu(button,id){
   menu.setAttribute('role','menu')
   const archive=x.archived?'unarchive':'archive'
   menu.innerHTML='<button type="button" role="menuitem" data-chat-action="share">'+t('shareChat')+'</button>'+
+    (state.bots.includes(x)?'<button type="button" role="menuitem" data-chat-action="edit">'+t('editBot')+'</button>':'')+
     '<button type="button" role="menuitem" data-chat-action="'+archive+'">'+t(archive)+'</button>'+
     '<button type="button" role="menuitem" data-chat-action="delete">'+t('delete')+'</button>'
   document.body.append(menu)
@@ -650,7 +655,9 @@ function openChatMenu(button,id){
   menu.style.top=Math.min(box.bottom+4,innerHeight-menu.offsetHeight-8)+'px'
   menu.style.left=Math.min(box.left,innerWidth-menu.offsetWidth-8)+'px'
   menu.querySelector('[data-chat-action=archive], [data-chat-action=unarchive]')?.focus()
-  menu.querySelectorAll('[data-chat-action]').forEach(item=>onAction(item,item.dataset.chatAction==='delete'?'delete':item.dataset.chatAction,async()=>{
+  const edit=menu.querySelector('[data-chat-action=edit]')
+  if(edit)edit.onclick=()=>{closeChatMenu();inspect(x)}
+  menu.querySelectorAll('[data-chat-action]:not([data-chat-action=edit])').forEach(item=>onAction(item,item.dataset.chatAction==='delete'?'delete':item.dataset.chatAction,async()=>{
     const action=item.dataset.chatAction
     if(action==='share'){closeChatMenu();shareChat(id);return}
     closeChatMenu()
@@ -1538,11 +1545,105 @@ function editor(title,fields,submit,remove,panel=false,verb='save',opts){
 }
 function inspect(bot){leaveForms($('panel'),()=>editBot(bot))}
 function editBot(bot={}){
-  editor(t('newBot'),input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
+  editor(t(bot.id?'editBot':'newBot'),input(t('name'),'name',bot.name,'text','required')+input(t('role'),'role',bot.role)+
     area(t('instructions'),'system_instructions',bot.system_instructions),async d=>{
-      const saved=await api('bots','POST',{name:d.name,role:d.role,system_instructions:d.system_instructions})
-      await load(saved.id)
-    },null,true,'create')
+      const saved=await api(bot.id?'bots/'+bot.id:'bots',bot.id?'PUT':'POST',{name:d.name,role:d.role,system_instructions:d.system_instructions})
+      await load(bot.id?current?.id:saved.id)
+    },null,true,bot.id?'save':'create')
+  if(!bot.id)return
+  const box=document.createElement('section')
+  box.id='botSchedules'
+  box.innerHTML='<div class="row"><h3>'+t('schedules')+'</h3><button type="button">'+t('scheduleAdd')+'</button></div><div></div>'
+  $('panel').append(box)
+  const list=box.lastChild,refresh=()=>drawSchedules(list,bot)
+  box.querySelector('button').onclick=()=>editSchedule(bot,undefined,refresh)
+  refresh()
+}
+const scheduleActions={edit:'change',pause:'pause',resume:'resume',run:'runNow',history:'history'}
+/** The schedules of one bot, each with everything a person can do to it. */
+async function drawSchedules(list,bot){
+  const path='bots/'+bot.id+'/schedules'
+  if(!list.firstChild)showLoading(list)
+  try{
+    const {schedules}=await api(path)
+    if(!list.isConnected)return
+    list.innerHTML=schedules.map(s=>'<article><b>'+esc(s.name)+'</b><small>'+[esc(s.trigger_label),
+      s.ended_at?t('scheduleOver',{time:formatDateTime(s.ended_at)}):s.status==='paused'?t('paused'):s.next_run_at&&t('scheduleNext',{time:formatDateTime(s.next_run_at)}),
+      !s.ended_at&&s.ends_at&&t('scheduleEnds',{time:formatDateTime(s.ends_at)}),
+      !s.ended_at&&s.max_runs&&t('scheduleCount',{count:s.run_count||0,total:s.max_runs}),
+      s.last_run?.status==='failed'&&t('scheduleRunError')].filter(Boolean).join('<br>')+'</small><div class="row action-group">'+
+      ['edit',!s.ended_at&&(s.status==='paused'?'resume':'pause'),'run','history'].filter(Boolean)
+        .map(action=>'<button type="button" data-do="'+action+'">'+t(scheduleActions[action])+'</button>').join('')+'</div></article>').join('')||
+      '<small>'+t('scheduleNone')+'</small>'
+    const refresh=()=>drawSchedules(list,bot)
+    schedules.forEach((s,i)=>list.children[i].querySelectorAll('[data-do]').forEach(button=>{
+      const action=button.dataset.do,at=path+'/'+s.id
+      if(action==='edit')button.onclick=()=>editSchedule(bot,s,refresh)
+      else if(action==='history')button.onclick=()=>openPanel(t('history')+' · '+s.name,()=>api(at+'/runs'),drawRuns)
+      else onAction(button,action==='run'?'start':action,async()=>{await api(at+'/'+action,'POST');await refresh()},{once:true})
+    }))
+  }catch(error){
+    if(!list.isConnected)return
+    list.textContent=''
+    showFailed(list,error,()=>drawSchedules(list,bot))
+  }
+}
+function drawRuns({runs}){
+  $('panelLoading').innerHTML=runs.map(r=>'<p>'+formatDateTime(r.started_at)+' · '+t(r.status==='failed'?'scheduleRunError':'started')+
+    (r.triggered_by==='manual'?' · '+t('scheduleManual'):'')+(r.error?'<br><small>'+esc(r.error)+'</small>':'')+'</p>').join('')||'<p>'+t('scheduleNoRuns')+'</p>'
+}
+/** The day as a date field writes it, in this device's zone. */
+const localDay=value=>{const d=new Date(value);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')}
+function editSchedule(bot,s,done){
+  const now=s?.trigger||{kind:'interval',every_minutes:30},every=now.every_minutes||now.every_seconds/60||30,hours=every%60===0
+  const zone=s&&now.kind!=='interval'?now.timezone||'UTC':deviceZone(),days=now.weekdays||[now.weekday??1]
+  const name=new Intl.DateTimeFormat(locales[document.documentElement.lang],{weekday:'long',timeZone:'UTC'})
+  const pick=(label,key,options,value)=>'<label>'+label+'<select name="'+key+'">'+options.map(([id,text])=>
+    '<option value="'+id+'"'+(id===value?' selected':'')+'>'+text+'</option>').join('')+'</select></label>'
+  const when=(kinds,body)=>'<div class="stack" data-when="'+kinds+'">'+body+'</div>'
+  const path='bots/'+bot.id+'/schedules'+(s?'/'+s.id:''),stop=s?.ends_at?'date':s?.max_runs?'runs':'never'
+  editor(t(s?'scheduleEdit':'scheduleAdd'),area(t('scheduleTask'),'prompt',s?.task?.prompt,3)+input(t('scheduleName'),'name',s?.name)+
+    pick(t('scheduleRepeat'),'kind',[['interval',t('repeatInterval')],['daily',t('repeatDaily')],['weekly',t('repeatWeekly')],['monthly',t('repeatMonthly')]],now.kind)+
+    when('interval','<div class="row">'+input(t('repeatEvery'),'every',hours?every/60:every,'number','required min="1"')+
+      pick(t('repeatUnit'),'unit',[['1',t('minutes')],['60',t('hours')]],hours?'60':'1')+'</div><small>'+t('scheduleTooOften')+'</small>')+
+    when('weekly','<fieldset><legend>'+t('repeatDays')+'</legend>'+[1,2,3,4,5,6,0].map(day=>'<label><input type="checkbox" name="weekdays" value="'+day+'"'+
+      (days.includes(day)?' checked':'')+'> '+name.format(Date.UTC(2000,0,2+day))+'</label>').join('')+'</fieldset>')+
+    when('monthly',input(t('repeatDay'),'day',now.day||1,'number','required min="1" max="31"')+'<small>'+t('repeatShort')+'</small>')+
+    when('daily weekly monthly',input(t('repeatTime',{zone:esc(zone)}),'time',now.time||'09:00','time','required'))+
+    pick(t('scheduleStop'),'end',[['never',t('endNever')],['date',t('endDate')],['runs',t('endRuns')]],stop)+
+    when('date',input(t('endLast'),'last',s?.ends_at?localDay(s.ends_at):'','date','required'))+
+    when('runs',input(t('endCount'),'runs',s?.max_runs||10,'number','required min="1" max="100000"')+
+      (s?.run_count?'<small>'+t('scheduleCount',{count:s.run_count,total:s.max_runs||'∞'})+'</small>':'')),
+  async(d,data)=>{
+    const changes={prompt:d.prompt,name:d.name}
+    const next=timing(data)
+    // Unchanged timing stays out, because sending it would restart the wait for the next run.
+    if(!s||next.trigger!==start.trigger)changes.trigger=JSON.parse(next.trigger)
+    if(!s||next.end!==start.end)Object.assign(changes,JSON.parse(next.end))
+    if(s&&d.prompt===s.task?.prompt)delete changes.prompt
+    if(!d.name)delete changes.name
+    if(!s)changes.conversation_id=bot.id
+    await api(path,s?'PATCH':'POST',changes)
+    await done()
+  },s&&(async()=>{await api(path,'DELETE');await done()}),false,s?'save':'create',{once:!s})
+  const form=$('modal').querySelector('form')
+  form.elements.prompt.required=true
+  const timing=data=>{
+    const kind=data.get('kind'),end=data.get('end')
+    const trigger=kind==='interval'?{kind,every_minutes:data.get('every')*data.get('unit')}:
+      {kind,time:data.get('time'),timezone:zone,...(kind==='weekly'&&{weekdays:data.getAll('weekdays').map(Number)}),...(kind==='monthly'&&{day:+data.get('day')})}
+    const ends_at=end==='date'&&data.get('last')?new Date(data.get('last')+'T23:59:59').toISOString():null
+    // Only an end that is set or cleared goes to Core, so an older Core keeps working. A second limit stays until another end is picked.
+    return {trigger:JSON.stringify(trigger),end:JSON.stringify({...(ends_at||end!==stop&&s?.ends_at?{ends_at}:{}),
+      ...(end==='runs'?{max_runs:+data.get('runs')}:end!==stop&&s?.max_runs?{max_runs:null}:{})})}
+  }
+  const show=()=>form.querySelectorAll('[data-when]').forEach(part=>{
+    part.hidden=![form.elements.kind.value,form.elements.end.value].some(x=>part.dataset.when.split(' ').includes(x))
+    part.querySelectorAll('input,select').forEach(field=>{field.disabled=part.hidden})
+  })
+  form.elements.kind.onchange=form.elements.end.onchange=show
+  show()
+  const start=timing(new FormData(form))
 }
 function editRoom(x={}){
   const path='rooms/'+x.id

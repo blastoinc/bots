@@ -1,9 +1,12 @@
 // Schedule wording, chat requests, delivery timing and error replies.
-import { Facts, flag, number, quoted, record, text } from "./facts.blasto";
+import { Facts, flag, itemAt, listSize, listed, number, quoted, record, text } from "./facts.blasto";
 
 export function scheduleFailure(raw: string): string {
     const input: Facts = JSON.parse(raw);
     const source = text(input, "source");
+    const code = text(input, "code");
+    if (source === "api" && ["scheduleTooOften", "scheduleEndUnclear", "scheduleEndPast", "scheduleEnded", "scheduleUpdateCore"].includes(code))
+        return record(["status", JSON.stringify(i64(number(input, "status"))), "key", quoted(code)]);
     let status: i64 = 502;
     if (source === "api") status = i64(number(input, "status"));
     if (source === "core" && [400, 403, 404, 409].includes(i64(number(input, "status")))) status = i64(number(input, "status"));
@@ -14,14 +17,144 @@ export function scheduleFailure(raw: string): string {
     return record(["status", JSON.stringify(status), "key", quoted(key)]);
 }
 
-// Whole minutes read better than seconds.
+// Whole hours read better than minutes, and minutes better than seconds.
 export function intervalLabel(raw: string): string {
     const input: float[] = JSON.parse(raw);
     const seconds = input[0];
     const minutes = seconds / 60.0;
     if (seconds === 60.0) return record(["key", quoted("scheduleMinute"), "count", "1"]);
+    if (seconds === 3600.0) return record(["key", quoted("scheduleHour"), "count", "1"]);
+    if (seconds > 0.0 && Math.floor(seconds / 3600.0) === seconds / 3600.0)
+        return record(["key", quoted("scheduleHours"), "count", JSON.stringify(seconds / 3600.0)]);
     if (Math.floor(minutes) === minutes) return record(["key", quoted("scheduleEvery"), "count", JSON.stringify(minutes)]);
     return record(["key", quoted("scheduleSeconds"), "count", JSON.stringify(seconds)]);
+}
+
+export function refused(key: string): string {
+    return record(["error", quoted(key)]);
+}
+
+export function wholeIn(value: float, low: float, high: float): boolean {
+    return value >= low && value <= high && Math.floor(value) === value;
+}
+
+// Every value a client may send. "given" names the ones present, so a value of the wrong type is refused, never guessed.
+export function given(input: Facts, key: string): boolean {
+    return listed(input, "given", key);
+}
+
+export function hasNumber(input: Facts, key: string): boolean {
+    if (const value = input.numbers.get(key)) {
+        return true;
+    } else {
+        return false;
+    }
+}
+
+export function hasText(input: Facts, key: string): boolean {
+    if (const value = input.texts.get(key)) {
+        return true;
+    } else {
+        return false;
+    }
+}
+
+// Sunday is 0. Older apps send Sunday as 7.
+export function weekdayOf(value: float): float {
+    return value === 7.0 ? 0.0 : value;
+}
+
+export function clockOk(value: string): boolean {
+    const parts = value.split(":");
+    if (parts.length !== 2 || parts[0].length !== 2 || parts[1].length !== 2) return false;
+    const hour = countOf(parts[0]);
+    const minute = countOf(parts[1]);
+    return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+
+// The timing to send to Core. "flexible" marks timing that an older Core cannot keep.
+export function scheduleTrigger(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (!hasText(input, "kind")) return refused("scheduleInvalid");
+    const kind = text(input, "kind");
+    if (kind === "interval") {
+        const minutes = given(input, "every_minutes");
+        const unit = minutes ? "every_minutes" : "every_seconds";
+        if (minutes === given(input, "every_seconds") || !hasNumber(input, unit)) return refused("scheduleInvalid");
+        const every = minutes ? number(input, unit) : number(input, unit) / 60.0;
+        if (every < 5.0) return refused("scheduleTooOften");
+        if (!wholeIn(every, 5.0, 525600.0)) return refused("scheduleInvalid");
+        return record(["trigger", record(["kind", quoted(kind), "every_minutes", JSON.stringify(i64(every))]), "flexible", "true"]);
+    }
+    if (!["daily", "weekly", "monthly"].includes(kind) || !hasText(input, "time") || !clockOk(text(input, "time")))
+        return refused("scheduleInvalid");
+    if (given(input, "timezone") && !hasText(input, "timezone")) return refused("scheduleInvalid");
+    let parts = ["kind", quoted(kind), "time", quoted(text(input, "time"))];
+    if (given(input, "timezone")) {
+        parts.push("timezone");
+        parts.push(quoted(text(input, "timezone")));
+    }
+    let flexible = kind === "monthly";
+    if (kind === "monthly") {
+        const day = given(input, "day") ? (hasNumber(input, "day") ? number(input, "day") : 0.0) : 1.0;
+        if (!wholeIn(day, 1.0, 31.0)) return refused("scheduleInvalid");
+        parts.push("day");
+        parts.push(JSON.stringify(i64(day)));
+    }
+    if (kind === "weekly" && given(input, "weekdays")) {
+        const size = listSize(input, "weekdays");
+        const seen: i64[] = [];
+        let i: u32 = 0;
+        while (i < size) {
+            let day = countOf(itemAt(input, "weekdays", i));
+            if (day === 7) day = 0;
+            if (day < 0 || day > 6 || seen.includes(day)) return refused("scheduleInvalid");
+            seen.push(day);
+            i = i + 1;
+        }
+        if (size === 0) return refused("scheduleInvalid");
+        const all: i64[] = [0, 1, 2, 3, 4, 5, 6];
+        const days = all.filter(day => seen.includes(day));
+        parts.push("weekday");
+        parts.push(JSON.stringify(days[0]));
+        if (size > 1) {
+            parts.push("weekdays");
+            parts.push(JSON.stringify(days));
+            flexible = true;
+        }
+    } else if (kind === "weekly") {
+        const day = given(input, "weekday") ? (hasNumber(input, "weekday") ? weekdayOf(number(input, "weekday")) : -1.0) : 1.0;
+        if (!wholeIn(day, 0.0, 6.0)) return refused("scheduleInvalid");
+        parts.push("weekday");
+        parts.push(JSON.stringify(i64(day)));
+    }
+    return record(["trigger", record(parts), "flexible", flexible ? "true" : "false"]);
+}
+
+// "ends" is the end in milliseconds. The answer is a catalog key, empty when the end is fine.
+export function scheduleEnd(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    if (given(input, "max_runs") && !(hasNumber(input, "max_runs") && wholeIn(number(input, "max_runs"), 1.0, 100000.0)))
+        return "scheduleInvalid";
+    if (!given(input, "ends_at")) return "";
+    if (!hasNumber(input, "ends")) return "scheduleEndUnclear";
+    return number(input, "ends") > number(input, "now") ? "" : "scheduleEndPast";
+}
+
+// An ended schedule starts again when its end changes, never by resuming it. An allowed action has no refusal.
+export function scheduleAction(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "ended") && text(input, "action") === "resume" ? conflict("scheduleEnded") : "{}";
+}
+
+// An older Core would keep the schedule without its end, so it would never stop.
+export function scheduleSupport(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    return flag(input, "flexible") && !flag(input, "supported") ? conflict("scheduleUpdateCore") : "{}";
+}
+
+export function conflict(key: string): string {
+    return record(["status", "409", "key", quoted(key)]);
 }
 
 export function countOf(value: string): i64 {
@@ -33,33 +166,192 @@ export function countOf(value: string): i64 {
     }
 }
 
-export function noRequest(): string {
-    return record(["kind", quoted("")]);
+// A number in digits or words. No number means one, as in "every hour".
+export function spokenCount(value: string): i64 {
+    const word = value.toLowerCase();
+    if (word.length === 0 || ["an", "una"].includes(word)) return 1;
+    const english = ["a", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+    const spanish = ["un", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce"];
+    for (const words of [english, spanish]) {
+        let at: i64 = 0;
+        for (const known of words) {
+            if (known === word) return at === 0 ? 1 : at;
+            at = at + 1;
+        }
+    }
+    if (word === "other") return 2;
+    if (["fifteen", "quince"].includes(word)) return 15;
+    if (["twenty", "veinte"].includes(word)) return 20;
+    if (["thirty", "treinta"].includes(word)) return 30;
+    if (["forty-five", "forty five", "cuarenta y cinco"].includes(word)) return 45;
+    return countOf(word);
 }
 
-// The bridge finds the cadence in the message. The prompt must sit entirely before or after it.
-export function chatSchedule(raw: string): string {
-    const input: Facts = JSON.parse(raw);
-    const leading = flag(input, "before");
-    if (leading === flag(input, "after")) return noRequest();
-    const side = quoted(leading ? "before" : "after");
-    const count = countOf(text(input, "count"));
-    if (count > 0) {
-        const minutes = text(input, "unit").toLowerCase().startsWith("h") ? count * 60 : count;
-        return record(["kind", quoted("interval"), "prompt", side, "every_minutes", JSON.stringify(minutes)]);
+// Minutes in a spoken unit. Months and years follow the calendar and give 0.
+export function unitMinutes(value: string): i64 {
+    const unit = value.toLowerCase();
+    if (unit.startsWith("mes") || unit.startsWith("mo") || unit.startsWith("y") || unit.startsWith("a")) return 0;
+    if (unit.startsWith("mi")) return 1;
+    if (unit.startsWith("h")) return 60;
+    if (unit.startsWith("d")) return 1440;
+    return 10080;
+}
+
+export function dayNumber(value: string): i64 {
+    const name = value.toLowerCase();
+    const starts = [["su", "do"], ["mo", "lu"], ["tu", "ma"], ["we", "mi"], ["th", "ju"], ["fr", "vi"], ["sa", "sá"]];
+    let i: i64 = 0;
+    for (const pair of starts) {
+        if (name.startsWith(pair[0]) || name.startsWith(pair[1])) return i;
+        i = i + 1;
     }
+    return -1;
+}
+
+export function monthNumber(value: string): i64 {
+    const name = value.toLowerCase();
+    const starts = [["jan", "ene"], ["feb", "feb"], ["mar", "mar"], ["apr", "abr"], ["may", "may"], ["jun", "jun"],
+        ["jul", "jul"], ["aug", "ago"], ["sep", "sep"], ["oct", "oct"], ["nov", "nov"], ["dec", "dic"]];
+    let i: i64 = 1;
+    for (const pair of starts) {
+        if (name.startsWith(pair[0]) || name.startsWith(pair[1])) return i;
+        i = i + 1;
+    }
+    return countOf(name);
+}
+
+export function daysIn(year: i64, month: i64): i64 {
+    if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+    return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+export function dateText(year: i64, month: i64, day: i64): string {
+    return quoted(year.toString().padStart(4, "0") + "-" + month.toString().padStart(2, "0") + "-" + day.toString().padStart(2, "0"));
+}
+
+// A date some days after today.
+export function daysLater(input: Facts, count: i64): string {
+    let year = i64(number(input, "year"));
+    let month = i64(number(input, "month"));
+    let day = i64(number(input, "day")) + count;
+    while (day > daysIn(year, month)) {
+        day = day - daysIn(year, month);
+        month = month + 1;
+        if (month > 12) {
+            month = 1;
+            year = year + 1;
+        }
+    }
+    return dateText(year, month, day);
+}
+
+// When a schedule ends. "ends_on" lasts the whole day, and "same_time" keeps the current time on that date.
+export function spokenEnd(input: Facts): string {
+    const kind = text(input, "end");
+    const year = i64(number(input, "year"));
+    const month = i64(number(input, "month"));
+    if (kind === "runs") {
+        const runs = spokenCount(text(input, "end_count"));
+        if (runs < 1 || runs > 100000) return record(["error", quoted("scheduleInvalid")]);
+        return record(["max_runs", JSON.stringify(runs)]);
+    }
+    if (kind === "length") {
+        const count = spokenCount(text(input, "end_count"));
+        const unit = text(input, "end_unit").toLowerCase();
+        const minutes = unitMinutes(unit);
+        if (count < 1 || count > 10000) return record(["error", quoted("scheduleInvalid")]);
+        if (minutes > 0 && minutes < 1440) return record(["ends_in", JSON.stringify(count * minutes)]);
+        if (minutes > 0) return record(["ends_on", daysLater(input, count * minutes / 1440), "same_time", "true"]);
+        const months = month - 1 + (unit.startsWith("m") ? count : count * 12);
+        const last = daysIn(year + months / 12, months % 12 + 1);
+        const today = i64(number(input, "day"));
+        return record(["ends_on", dateText(year + months / 12, months % 12 + 1, today > last ? last : today), "same_time", "true"]);
+    }
+    if (kind === "period") {
+        if (text(input, "end_unit").toLowerCase().startsWith("m")) return record(["ends_on", dateText(year, month, daysIn(year, month))]);
+        return record(["ends_on", dateText(year, 12, 31)]);
+    }
+    if (kind === "weekday") {
+        let ahead = (dayNumber(text(input, "end_day")) - i64(number(input, "weekday")) + 7) % 7;
+        // On a Monday, "next Monday" is a week away.
+        if (ahead === 0 && flag(input, "end_next")) ahead = 7;
+        return record(["ends_on", daysLater(input, ahead)]);
+    }
+    if (kind === "date") {
+        const wanted = monthNumber(text(input, "end_month"));
+        const day = countOf(text(input, "end_day"));
+        if (wanted < 1 || wanted > 12 || day < 1) return record(["error", quoted("scheduleEndUnclear")]);
+        let ending = year;
+        if (text(input, "end_year").length > 0) ending = countOf(text(input, "end_year"));
+        else if (wanted < month || (wanted === month && day < i64(number(input, "day")))) ending = year + 1;
+        if (ending < year || ending > year + 100) return record(["error", quoted(ending < year ? "scheduleEndPast" : "scheduleEndUnclear")]);
+        if (day > daysIn(ending, wanted)) return record(["error", quoted("scheduleEndUnclear")]);
+        return record(["ends_on", dateText(ending, wanted, day)]);
+    }
+    if (kind === "unclear") return record(["error", quoted("scheduleEndUnclear")]);
+    return "{}";
+}
+
+// A spoken time as HH:MM. Empty when it is not a time.
+export function spokenTime(input: Facts): string {
     let hour = countOf(text(input, "hour"));
     const minute = text(input, "minute").length > 0 ? text(input, "minute") : "00";
     const period = text(input, "period").toLowerCase();
-    if (hour < 0 || countOf(minute) >= 60) return noRequest();
-    if (period.length > 0) {
-        if (hour < 1 || hour > 12) return noRequest();
-        hour = hour % 12 + (period === "p" ? 12 : 0);
+    if (["noon", "mediodía", "mediodia"].includes(period)) return "12:00";
+    if (["midnight", "medianoche"].includes(period)) return "00:00";
+    if (hour < 0 || countOf(minute) >= 60) return "";
+    // "15:00 in the afternoon" already says the hour.
+    if (period.length > 0 && !(period.length > 1 && hour > 12 && hour < 24)) {
+        if (hour < 1 || hour > 12) return "";
+        const night = ["night", "noche"].includes(period);
+        const early = ["a", "morning", "mañana"].includes(period) || (night && hour === 12);
+        hour = hour % 12 + (early ? 0 : 12);
     } else if (hour > 23) {
-        return noRequest();
+        return "";
     }
-    const time = hour.toString().padStart(2, "0") + ":" + minute;
-    return record(["kind", quoted("daily"), "prompt", side, "time", quoted(time)]);
+    return hour.toString().padStart(2, "0") + ":" + minute;
+}
+
+// The bridge finds the timing in the message. The prompt must sit entirely before or after it.
+export function chatSchedule(raw: string): string {
+    const input: Facts = JSON.parse(raw);
+    const leading = flag(input, "before");
+    if (leading === flag(input, "after")) return "{}";
+    const trigger = spokenTrigger(input);
+    if (trigger.length === 0) return "{}";
+    return record(["prompt", quoted(leading ? "before" : "after"), "trigger", trigger, "end", spokenEnd(input)]);
+}
+
+export function spokenTrigger(input: Facts): string {
+    const cadence = text(input, "cadence");
+    if (cadence === "interval") {
+        const unit = unitMinutes(text(input, "unit"));
+        const count = spokenCount(text(input, "count"));
+        // A time beside "every 2 days" cannot be kept, so the message stays a normal one.
+        if (count < 1 || count > 525600 || unit === 0 || text(input, "hour").length > 0 || text(input, "period").length > 0) return "";
+        return record(["kind", quoted("interval"), "every_minutes", JSON.stringify(flag(input, "half") ? unit / 2 : count * unit)]);
+    }
+    const time = spokenTime(input);
+    if (time.length === 0) return "";
+    if (cadence === "daily") return record(["kind", quoted("daily"), "time", quoted(time)]);
+    if (cadence === "monthly") {
+        // A shorter month runs on its last day, so 31 always means the last one.
+        const day = text(input, "month_day").length > 0 ? countOf(text(input, "month_day")) : 31;
+        if (day < 1 || day > 31) return "";
+        return record(["kind", quoted("monthly"), "time", quoted(time), "day", JSON.stringify(day)]);
+    }
+    if (cadence === "workdays") return record(["kind", quoted("weekly"), "time", quoted(time), "weekdays", "[1,2,3,4,5]"]);
+    if (cadence === "weekend") return record(["kind", quoted("weekly"), "time", quoted(time), "weekdays", "[0,6]"]);
+    const found: i64[] = [];
+    const size = listSize(input, "days");
+    let i: u32 = 0;
+    while (i < size) {
+        found.push(dayNumber(itemAt(input, "days", i)));
+        i = i + 1;
+    }
+    const all: i64[] = [0, 1, 2, 3, 4, 5, 6];
+    const days = all.filter(day => found.includes(day));
+    return days.length === 0 ? "" : record(["kind", quoted("weekly"), "time", quoted(time), "weekdays", JSON.stringify(days)]);
 }
 
 // Milliseconds until the next result check. Unfinished work is checked again soon.

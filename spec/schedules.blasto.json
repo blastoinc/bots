@@ -4,15 +4,15 @@
   "api_version": "v1",
   "interface": "bots.schedules.v1",
   "authentication": "Bots session or bearer through the shared runtime. The authenticated user must own both the workspace bot and the Core schedule. Project grants alone do not authorize access.",
-  "discovery": "GET /api/capabilities advertises schedules and schedules_api_version v1. Verify both flags on the workspace Core connection before use.",
-  "capabilities": ["schedules", "schedules_api_version"],
+  "discovery": "GET /api/capabilities advertises schedules, schedules_api_version v1 and flexible_schedules. Verify the first two flags on the workspace Core connection before use. Intervals, several weekdays, monthly timing, ends_at and max_runs also need flexible_schedules on that connection. Without it, answer 409 scheduleUpdateCore and send nothing.",
+  "capabilities": ["schedules", "schedules_api_version", "flexible_schedules"],
   "envelope": {"success":["ok","api_version"], "failure":["ok","api_version","code","error"], "fields":"Top-level fields. Localized error text. Existing authentication and billing errors remain unchanged."},
   "contracts": {
-    "Input": "Optional name, task or prompt, trigger and optional conversation_id. Creation requires a task or prompt and a trigger. Omitted PATCH fields retain their values. A null conversation_id removes chat delivery.",
+    "Input": "Optional name, task or prompt, trigger, optional conversation_id, and optional ends_at and max_runs. ends_at is an ISO instant that is still ahead. max_runs is a whole number from 1 to 100000. A null value clears either one. Creation requires a task or prompt and a trigger. Omitted PATCH fields retain their values. A null conversation_id removes chat delivery.",
     "Task": "String or object with prompt, optional title, kind (research by default, code or plan), repo, provider, model, speed_mode (standard, fast or speed) and labels. Bot routing supplies defaults. Normalize known chat model aliases before sending the task. The workspace selects the Core project.",
-    "Trigger": "Core interval with every_minutes or every_seconds (minimum 60 seconds), daily with time HH:MM and optional IANA timezone (UTC by default), or event with event_type and optional filter. Core stores event triggers for future use.",
+    "Trigger": "Interval with every_minutes or every_seconds, in whole minutes from 5 minutes to 365 days. Daily, weekly and monthly take time HH:MM and an optional IANA timezone (UTC by default). Weekly takes weekday, or weekdays with several days, from 0 for Sunday to 6. Bots also reads 7 as Sunday for older apps. Monthly takes day 1 to 31, and a shorter month runs on its last day. Event triggers are refused, because Core never ran them.",
     "Source": "Bots derives kind bots, bot_id, workspace_id and optional conversation_id. Use a bot DM ID, a private group ID containing that bot, or thread_id/parent_id for a reply thread. Client source and principal overrides are ignored.",
-    "Schedule": "Core v1 schedule with owner, project, source, task, trigger, status, next_run_at and last_run. Lists add localized trigger_label. Preserve wire timestamps.",
+    "Schedule": "Core v1 schedule with owner, project, source, task, trigger, status, next_run_at and last_run, plus ends_at, max_runs, run_count and ended_at from a Core with flexible_schedules. An ended schedule is paused with ended_at set. Resume answers 409 scheduleEnded. A new trigger or end starts it again. Lists add localized trigger_label. Preserve wire timestamps.",
     "Run": "Core v1 run with run_id, schedule_id, nullable job_id, triggered_by, submission status, started_at and optional error."
   },
   "routes": {
@@ -29,7 +29,7 @@
   "aliases": "Item routes also accept /api/schedules/{scheduleId} with the same suffix, method and ownership checks.",
   "chat": {
     "endpoint": "POST /api/threads/{id}/messages",
-    "creation": "Address one bot. Use an interval or daily cadence before or after the task, optionally prefixed with /schedule. English and Spanish are supported. Web chat supplies the device timezone. Dry runs never create schedules. Return the usual user message and append a localized system confirmation. While a bot is replying, follow send_mode: queue holds the request and creates the schedule when the message is sent, steer stops the reply first. A failure then appears in the chat. Remove a schedule that Core creates after its turn was stopped.",
+    "creation": "Address one bot. Write when it runs before or after the task, optionally prefixed with /schedule: an interval, daily, chosen weekdays, weekdays, weekends or a day of the month. Everything except minutes, hours, days and weeks needs a time. Add an end next to it: for a length of time, until a date, weekday or the end of the month or year, or after a number of runs. The last day counts in full in the device timezone. An end that cannot be read answers 400 scheduleEndUnclear, and a schedule is never created without it. English and Spanish are supported. Web chat supplies the device timezone. Dry runs never create schedules. Return the usual user message and append a localized system confirmation. While a bot is replying, follow send_mode: queue holds the request and creates the schedule when the message is sent, steer stops the reply first. A failure then appears in the chat. Remove a schedule that Core creates after its turn was stopped.",
     "delivery": "Use Core run history and GET /api/jobs/{id}. Verify job schedule_id, schedule_run_id and source_context against the schedule, user, bot, workspace and conversation. Post a bot message with model, unread counts and optional structured question to the original chat. Messages may include schedule_id, schedule_name and schedule_run_id."
   },
   "dependencies": ["core.schedules.v1", "core.jobs.v1"],

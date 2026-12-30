@@ -16,7 +16,7 @@ import { githubCreate, githubMethod, mergeStrategy, mergeable, repository, revie
 import { databaseChoice, loopbackHost } from "./storage.blasto";
 import { retiredKey, stripRouting } from "./cleanup.blasto";
 import { connectStep, resumeStep, setupStep } from "./setup.blasto";
-import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleFailure } from "./schedules.blasto";
+import { chatSchedule, intervalLabel, jobDelivery, pollDelay, scheduleAction, scheduleEnd, scheduleFailure, scheduleSupport, scheduleTrigger } from "./schedules.blasto";
 import { subscriptionError } from "./push.blasto";
 import { attachmentCheck, attachmentDisposition, attachmentTotal } from "./attachments.blasto";
 import { viewportOk } from "./browser.blasto";
@@ -117,6 +117,10 @@ function dispatch(op: string, input: string): string {
     if (op === "setup-step") return setupStep(input);
     if (op === "schedule-failure") return scheduleFailure(input);
     if (op === "schedule-interval") return intervalLabel(input);
+    if (op === "schedule-trigger") return scheduleTrigger(input);
+    if (op === "schedule-end") return scheduleEnd(input);
+    if (op === "schedule-action") return scheduleAction(input);
+    if (op === "schedule-support") return scheduleSupport(input);
     if (op === "schedule-chat") return chatSchedule(input);
     if (op === "schedule-delay") return pollDelay(input);
     if (op === "schedule-job") return jobDelivery(input);

@@ -28,7 +28,7 @@ Use Node 22 and a recent Wrangler 4. Sign in with `npx wrangler login`, then run
 npm run deploy:cloudflare
 ```
 
-**Open the printed Blasto Bots URL and enter the printed setup code to create the owner.** Nobody can claim the installation without that code. A later run keeps the code and prints none. It adds one only if the installation has none, and an installation that already has an owner does not need it. See [Create the owner](#create-the-owner). Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
+**Open the printed Blasto Bots URL and enter the setup code to create the owner.** The script saves the code in a private file and prints only its path. Nobody can claim the installation without that code. Delete the file once you are signed in. A later run keeps the code. It adds one only if the installation has none, and an installation that already has an owner does not need it. See [Create the owner](#create-the-owner). Choose a unique password of at least eight characters and save it safely. Setup signs you in and locks permanently for that Durable Object.
 
 The script checks your Cloudflare login and existing Worker secrets. Follow the prompts to supply the Blasto Core URL and token. Without an existing backend, the script clones `blastoinc/core`, installs dependencies in `cloudflare/`, deploys the backend, and sets its generated admin token. Both Workers need workers.dev URLs.
 

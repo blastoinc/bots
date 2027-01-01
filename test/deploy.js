@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -52,7 +52,8 @@ test("bootstrap adds a missing setup code and keeps an existing one", () => {
   }
   assert.equal(setupCode(["BLASTO_SETUP_CODE"]), "")
   assert.equal(setupCode(["BLASTO_SETUP_CODE"], "chosen"), "chosen")
-  assert.match(setupCodeNotice("abc"), /^Setup code: abc .*no owner yet.*already have an owner/)
+  assert.match(setupCodeNotice("/private/code.json"), /^Setup code: saved in \/private\/code\.json .*no owner yet.*already have an owner/)
+  assert.match(setupCodeNotice(), /^Setup code: the one in BLASTO_SETUP_CODE /)
   assert.match(plan(options([])).join(" "), /setup code/)
 })
 test("bootstrap offers Hyperdrive with MySQL first and keeps D1 and existing bindings", () => {
@@ -108,7 +109,16 @@ test("a later deployment adds a setup code only when the Worker has none", { ski
       const uploaded = JSON.parse(readFileSync(file, "utf8"))
       assert.deepEqual(Object.keys(uploaded), ["BLASTO_SETUP_CODE"], "The Core connection stays as it is")
       assert.match(uploaded.BLASTO_SETUP_CODE, expected)
-      assert.ok(stdout.includes(setupCodeNotice(uploaded.BLASTO_SETUP_CODE)))
+      assert.ok(!(stdout + stderr).includes(uploaded.BLASTO_SETUP_CODE), "Logs never show the code")
+      const saved = readdirSync(cwd).filter(name => name.startsWith(".blasto-bots-deploy-setup-"))
+      assert.equal(saved.length, supplied ? 0 : 1)
+      if (supplied) assert.ok(stdout.includes(setupCodeNotice()))
+      else {
+        const path = join(cwd, saved[0])
+        assert.ok(stdout.includes(saved[0]))
+        assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), uploaded)
+        assert.equal(statSync(path).mode & 0o777, 0o600)
+      }
     } finally { rmSync(cwd, { recursive: true, force: true }) }
   }
 })

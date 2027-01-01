@@ -58,7 +58,7 @@ export const generateToken = (bytes = 32) => randomBytes(bytes).toString("hex")
 /** The code that creates the first owner. An existing one stays unless another is supplied. A missing one is always
  *  added, because Core can be connected before there is an owner. */
 export const setupCode = (names, supplied) => supplied || (names.includes("BLASTO_SETUP_CODE") ? "" : generateToken(16))
-export const setupCodeNotice = code => "Setup code: " + code +
+export const setupCodeNotice = file => "Setup code: " + (file ? "saved in " + file : "the one in BLASTO_SETUP_CODE") +
   " - if there is no owner yet, enter it there to create one. If you already have an owner, you do not need it."
 
 export function deployedUrl(output) {

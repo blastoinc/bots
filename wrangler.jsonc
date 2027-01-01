@@ -6,7 +6,7 @@
   // "send_email": [{ "name": "EMAIL" }],
   "main": "src/index.ts",
   "rules": [{ "type": "Text", "globs": ["**/*.svg"], "fallthrough": true }],
-  // Configure the owner in the GUI immediately after deployment. CORE_URL and CORE_API_TOKEN pin the backend together.
+  // Set the secret BLASTO_SETUP_CODE, then enter it in the GUI to create the owner. CORE_URL and CORE_API_TOKEN pin the backend together.
   // Optional Workers AI phrasing for Setup. Leave commented to use built-in prompts.
   // "ai": { "binding": "AI" },
   // Optional Cloudflare R2 bucket for durable bot icons, attachments, and snapshots.
@@ -25,9 +25,8 @@
   // "d1_databases": [{ "binding": "DB", "database_name": "blasto-bots", "database_id": "<database-id>" }],
   // Set DATABASE_PROVIDER to hyperdrive, d1 or durable_object to choose at deployment instead of in Setup.
   // "vars": { "DATABASE_PROVIDER": "hyperdrive" },
-  // Optional Service Bindings when Blasto Admin (license calls) or Blasto Core (sign-in) runs on the same Cloudflare account.
-  // Keep only the bindings you use, in one list.
-  // "services": [{ "binding": "ADMIN", "service": "blasto-admin" }, { "binding": "CORE", "service": "<core-worker-name>" }],
+  // Optional Service Binding when Blasto Core (sign-in) runs on the same Cloudflare account.
+  // "services": [{ "binding": "CORE", "service": "<core-worker-name>" }],
   "compatibility_date": "2026-05-01",
   // The MySQL driver uses Node APIs.
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"],

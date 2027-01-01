@@ -1,11 +1,10 @@
-// Canonical six-app catalog for the API and the web menu, URL policy and entitlement decisions.
+// Canonical five-app catalog for the API and the web menu, and the URL policy. An app without an address is left out.
 export function switcherId(index: u32): string {
     if (index === 0) return "command-center";
     if (index === 1) return "core";
     if (index === 2) return "vibe";
     if (index === 3) return "pulse";
     if (index === 4) return "bots";
-    if (index === 5) return "admin";
     return "";
 }
 
@@ -15,7 +14,6 @@ export function switcherName(id: string): string {
     if (id === "vibe") return "Blasto Vibe";
     if (id === "pulse") return "Blasto Pulse";
     if (id === "bots") return "Blasto Bots";
-    if (id === "admin") return "Blasto Admin";
     return "";
 }
 
@@ -25,7 +23,7 @@ export function switcherHost(id: string): string {
 }
 
 export function switcherScheme(id: string): string {
-    if (id === "core" || id === "admin") return "";
+    if (id === "core") return "";
     return "blasto-" + id + "://";
 }
 
@@ -140,12 +138,14 @@ export function switcherOrigin(value: string, local: boolean): string {
     return scheme + "://" + host + (port.length > 0 ? ":" + port : "");
 }
 
+// Only Blasto's own hosts know their siblings. Everyone else links to the addresses they configured.
 export function switcherSibling(hostname: string, id: string): string {
     const name = hostname.toLowerCase();
     const sub = switcherHost(id);
     if (sub.length === 0) return "";
     if (name.endsWith(".dev.blasto.dev") || name === "dev.blasto.dev") return "https://" + sub + ".dev.blasto.dev";
-    return "https://" + sub + ".blasto.dev";
+    if (name.endsWith(".blasto.dev") || name === "blasto.dev") return "https://" + sub + ".blasto.dev";
+    return "";
 }
 
 export function pick(values: string[], index: u32): string {
@@ -171,7 +171,6 @@ export interface SwitcherEnv {
     pulse: string;
     bots_public: string;
     public_url: string;
-    admin_public: string;
 }
 
 export function configuredAt(env: SwitcherEnv, index: u32): string {
@@ -180,29 +179,22 @@ export function configuredAt(env: SwitcherEnv, index: u32): string {
     if (index === 2) return firstUrl([env.vibe_public, env.vibe]);
     if (index === 3) return firstUrl([env.pulse_public, env.pulse]);
     if (index === 4) return firstUrl([env.bots_public, env.public_url]);
-    if (index === 5) return env.admin_public;
     return "";
 }
 
 export interface UrlInput {
     env: SwitcherEnv;
-    has_tenant: boolean;
-    tenant: string[];
-    instance: string[];
     local: boolean;
-    hostname: string;
 }
 
 export function switcherUrls(raw: string): string {
     const input: UrlInput = JSON.parse(raw);
-    const signed = input.has_tenant ? input.tenant : input.instance;
     let json = "{";
     let i: u32 = 0;
     let written: u32 = 0;
-    while (i < 6) {
+    while (i < 5) {
         const id = switcherId(i);
-        const chosen = firstUrl([pick(signed, i), configuredAt(input.env, i)]);
-        const origin = switcherOrigin(chosen, input.local);
+        const origin = switcherOrigin(configuredAt(input.env, i), input.local);
         if (origin.length > 0) {
             if (written > 0) json = json + ",";
             json = json + JSON.stringify(id) + ":" + JSON.stringify(origin);
@@ -230,7 +222,8 @@ export function switcherMenu(raw: string): string {
     const input: MenuInput = JSON.parse(raw);
     let json = "[";
     let i: u32 = 0;
-    while (i < 6) {
+    let written: u32 = 0;
+    while (i < 5) {
         const id = switcherId(i);
         let name = switcherName(id);
         let icon = id;
@@ -244,40 +237,23 @@ export function switcherMenu(raw: string): string {
         }
         if (web.length === 0) web = pick(input.urls, i);
         if (web.length === 0) web = switcherSibling(input.hostname, id);
-        if (i > 0) json = json + ",";
-        json = json + "{\"id\":" + JSON.stringify(id) + ",\"name\":" + JSON.stringify(name)
-            + ",\"icon_key\":" + JSON.stringify(icon) + ",\"web_url\":" + JSON.stringify(web) + "}";
+        if (web.length > 0) {
+            if (written > 0) json = json + ",";
+            json = json + "{\"id\":" + JSON.stringify(id) + ",\"name\":" + JSON.stringify(name)
+                + ",\"icon_key\":" + JSON.stringify(icon) + ",\"web_url\":" + JSON.stringify(web) + "}";
+            written = written + 1;
+        }
         i = i + 1;
     }
     return json + "]";
 }
 
-export interface SwitcherUser {
-    core_role: string;
-    role: string;
-    permissions: string[];
+export interface ApiInput {
     has_scopes: boolean;
     scopes: string[];
-}
-
-export interface ApiInput {
-    access: string;
-    state: string;
-    products: string[];
-    has_user: boolean;
-    user: SwitcherUser;
     env: SwitcherEnv;
-    has_tenant: boolean;
-    tenant: string[];
-    instance: string[];
     local: boolean;
     sso: boolean;
-}
-
-export function operator(user: SwitcherUser): boolean {
-    return user.core_role === "owner" || user.role === "admin" || user.role === "operator"
-        || user.permissions.includes("admin:read") || user.permissions.includes("admin:operate")
-        || user.permissions.includes("admin:admin");
 }
 
 export function xor32(a: u64, b: u64): u64 {
@@ -306,21 +282,13 @@ export function revisionOf(text: string): u64 {
 
 export function switcherApi(raw: string): string {
     const input: ApiInput = JSON.parse(raw);
-    const signed = input.has_tenant ? input.tenant : input.instance;
-    const live = input.access === "active" && (input.state === "active" || input.state === "grace");
     let apps = "";
     let count: u32 = 0;
     let i: u32 = 0;
-    while (i < 6) {
+    while (i < 5) {
         const id = switcherId(i);
-        let allowed = live;
-        if (allowed && id === "admin") allowed = input.has_user && operator(input.user);
-        if (allowed && id !== "admin") {
-            allowed = input.products.includes("*") || input.products.includes(id);
-            if (allowed && input.has_user && input.user.has_scopes
-                && !input.user.scopes.includes("*") && !input.user.scopes.includes(id)) allowed = false;
-        }
-        const origin = switcherOrigin(firstUrl([pick(signed, i), configuredAt(input.env, i)]), input.local);
+        const allowed = !input.has_scopes || input.scopes.includes("*") || input.scopes.includes(id);
+        const origin = switcherOrigin(configuredAt(input.env, i), input.local);
         if (allowed && origin.length > 0) {
             if (count > 0) apps = apps + ",";
             const scheme = switcherScheme(id);

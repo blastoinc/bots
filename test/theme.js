@@ -8,7 +8,7 @@ const { App } = await import("../src/app.ts")
 const { digest, gate } = await import("../src/auth.ts")
 const { sessionPrefix } = await import("../src/core-sso.ts")
 const { runtime } = await import("../src/runtime.ts")
-const { loginPage, ssoPage, billingLocked } = await import("../src/ui.ts")
+const { loginPage, ssoPage } = await import("../src/ui.ts")
 const { html } = await import("./web/page.mjs")
 const { render } = await import("../scripts/vendor-blasto-ui.mjs")
 
@@ -69,7 +69,7 @@ test("without a Core profile the device choice stands", async () => {
 })
 
 test("every page sets the theme before any style loads", () => {
-  const pages = [html("en"), html("es"), loginPage(true, false), loginPage(false, true, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew")]
+  const pages = [html("en"), html("es"), loginPage(true, false), loginPage(false, true, "es"), ssoPage("en")]
   for (const page of pages) {
     assert.match(page, /<head><script>\s*\(function \(\) \{\s*var p = "system"/)
     assert.ok(page.indexOf("data-theme") < page.search(/<style|<link/))
@@ -85,15 +85,14 @@ test("the vendored UI kit is current", async () => {
   for (const text of [css, js]) assert.match(text, /^\/\*!? Blasto UI 2\.4\.1/m)
 })
 
-test("the UI kit loads before sign-in and while a license is suspended", async () => {
-  const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
-  assert.equal((await service.fetch(new Request("https://bots.test/"))).status, 402)
+test("the UI kit loads before sign-in", async () => {
+  const service = runtime({}, memory(), {}, async () => {})
   for (const [name, type] of [["blasto-ui.css", "text/css"], ["blasto-ui.js", "text/javascript"]]) {
     const load = (query, headers) => service.fetch(new Request("https://bots.test/" + name + query, { headers }))
     const read = name => readFile(new URL("../vendor/blasto-ui/" + name, import.meta.url), "utf8")
     const text = (name.endsWith(".css") ? await read("blasto-fonts.css") : "") + await read(name)
     // Every page names the content of the file it loads.
-    const [query] = new Set([html(), loginPage(false, false), ssoPage("en"), billingLocked("en", "https://admin.test/")]
+    const [query] = new Set([html(), loginPage(false, false), ssoPage("en")]
       .map(page => page.split("/" + name)[1].split('"')[0]))
     assert.equal(query, "?v=" + createHash("sha256").update(text).digest("hex").slice(0, 16))
     const res = await load(query)
@@ -119,7 +118,7 @@ test("the UI kit loads before sign-in and while a license is suspended", async (
 test("the chat page is small, and browsers keep its style, script and words", async () => {
   const { html, pageFiles } = await import("../src/ui.ts")
   const { catalogs } = await import("../src/i18n/messages.ts")
-  const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
+  const service = runtime({}, memory(), {}, async () => {})
   for (const [lang, other] of [["en", "es"], ["es", "en"]]) {
     const page = html(lang, { core: "https://core.example" }, "bots.example")
     assert.ok(page.length < 12000, "The page has " + page.length + " characters")
@@ -148,8 +147,8 @@ test("the chat page is small, and browsers keep its style, script and words", as
   assert.equal(new Set(versions).size, versions.length)
 })
 
-test("the brand fonts load before sign-in and while a license is suspended", async () => {
-  const service = runtime({}, memory(), { BLASTO_LICENSE_KEY: "" }, async () => {})
+test("the brand fonts load before sign-in", async () => {
+  const service = runtime({}, memory(), {}, async () => {})
   const { css } = await import("../src/blasto-ui.ts")
   const named = [...css.matchAll(/font-family: "([^"]+)"; src: url\("fonts\/([\w-]+\.woff2)\?v=(\w+)"\)/g)]
   assert.deepEqual(named.map(match => match[1]), ["Outfit", "Geist", "Geist Mono"])
@@ -160,7 +159,7 @@ test("the brand fonts load before sign-in and while a license is suspended", asy
     assert.deepEqual([res.status, res.headers.get("Content-Type"), res.headers.get("Cache-Control")], [200, "font/woff2", "public, max-age=31536000, immutable"])
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), file)
   }
-  assert.equal((await service.fetch(new Request("https://bots.test/fonts/other.woff2"))).status, 402)
+  assert.equal((await service.fetch(new Request("https://bots.test/fonts/other.woff2"))).status, 401)
   // Normal text follows the kit. Only the display font stays with Bots.
   assert.doesNotMatch(themeStyle, /--blasto-font-(body|heading|mono):|"Inter"/)
   assert.match(themeStyle, /--blasto-font-display:var\(--serif\)/)
@@ -215,7 +214,7 @@ test("System follows the device until someone picks Light or Dark", () => {
   assert.match(themeStyle, /:root,:root\[data-theme=light\]\{color-scheme:light;--blasto-bg:#faf9f5/)
   assert.match(themeStyle, /:root\[data-theme=dark\]\{color-scheme:dark;--blasto-bg:#1a1a19/)
   assert.match(themeStyle, /@media\(prefers-color-scheme:dark\)\{:root:not\(\[data-theme=light\]\):not\(\[data-theme=dark\]\)\{color-scheme:dark;--blasto-bg:#1a1a19/)
-  for (const page of [html("en"), loginPage(false, false), ssoPage("es"), billingLocked("en", "https://admin.test/renew")]) {
+  for (const page of [html("en"), loginPage(false, false), ssoPage("es")]) {
     assert.ok(page.includes(themeStyle))
     assert.match(page, /theme-color" media="\(prefers-color-scheme: dark\)" content="#1a1a19"/)
   }
@@ -234,13 +233,13 @@ test("System dark outranks the shared kit, so it matches a chosen Dark", async (
 })
 
 test("signed-out pages keep the theme choice in the menu on phones, and every page has a tab icon", () => {
-  for (const page of [loginPage(true, false), loginPage(false, false, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew")]) {
+  for (const page of [loginPage(true, false), loginPage(false, false, "es"), ssoPage("en")]) {
     const drawer = page.slice(page.indexOf('<aside id="navSheet"'), page.indexOf("</aside>"))
     assert.match(drawer, /<div data-blasto-theme-control aria-labelledby="sheetTheme"><\/div>/)
     const narrow = page.slice(page.indexOf("@media(max-width:1023px){"))
     assert.match(narrow.slice(0, narrow.indexOf("\n}")), /\.blasto-topbar \[data-blasto-theme-control\]\{display:none\}/)
   }
-  for (const page of [html("en"), loginPage(false, false), ssoPage("es"), billingLocked("en", "https://admin.test/renew")])
+  for (const page of [html("en"), loginPage(false, false), ssoPage("es")])
     assert.match(page, /<link rel="icon" type="image\/svg\+xml" href="\/repo-icons\/bots\.svg">/)
 })
 
@@ -252,7 +251,7 @@ test("every page has the same frosted 56px top bar with the switcher first on de
   // Bots keeps the shared height, blur and border and only colors them.
   assert.doesNotMatch(themeStyle, /--blasto-blur-topbar|--blasto-topbar-line:transparent/)
   for (const theme of [light, dark]) assert.match(theme["--blasto-topbar-bg"], /^rgba\(.*,\.8\d?\)$/)
-  for (const page of [html("en"), html("es"), loginPage(true, false), loginPage(false, false, "es"), ssoPage("en"), billingLocked("es", "https://admin.test/renew")]) {
+  for (const page of [html("en"), html("es"), loginPage(true, false), loginPage(false, false, "es"), ssoPage("en")]) {
     const css = page.slice(page.indexOf("<style>"), page.indexOf("</style>"))
     const bar = page.slice(page.indexOf('<header class="blasto-topbar">'), page.indexOf("</header>"))
     const order = ["blasto-topbar-menu", "blasto-app-switcher", "blasto-topbar-brand", "blasto-topbar-title", "blasto-topbar-spacer", "blasto-topbar-actions", "blasto-topbar-account"]

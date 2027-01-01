@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { register, isBuiltin } from "node:module"
 import { server, emptyDatabase } from "./support/mysql.mjs"
-import { licenseEnv, approval } from "./support/license.mjs"
 register("../scripts/loader.mjs", import.meta.url)
 const { Database, decode, encode, standard } = await import("../src/database.ts")
 const { d1, mysql, mysqlOptions } = await import("../src/drivers.ts")
@@ -308,12 +307,11 @@ test("saved provider metadata never activates a database on upgrade", sqlite, as
 })
 
 test("requests wait for a new installation's database and alarms save pending writes", sqlite, async t => {
-  t.mock.method(globalThis, "fetch", async () => approval())
   const { database, env } = await instance(t, { DATABASE_PROVIDER: "d1", DB: offline })
   const scheduled = []
   let runs = 0
   const app = { fetch: async () => Response.json({ ok: true }), async alarm() { runs++; database.kv.put("msg/1", 1) } }
-  const service = runtime(app, database.kv, { ...licenseEnv }, async at => { scheduled.push(at) }, database)
+  const service = runtime(app, database.kv, {}, async at => { scheduled.push(at) }, database)
   const res = await service.fetch(new Request("https://local/", { headers: { "Accept-Language": "es" } }))
   assert.equal(res.status, 503)
   assert.deepEqual(await res.json(), { ok: false, code: "DATABASE_UNAVAILABLE", error: es.databaseUnavailable })

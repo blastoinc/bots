@@ -33,7 +33,7 @@
   },
   "architecture": {
     "boundaries": [
-      "Worker and Node use the same compiled Blasto module for business rules: request and workspace routing, fleet status, context windows and budgets, the app switcher, model catalog and migration, turn routing and handoffs, chat job kind, job status checks, job answers, chat notes, guardrail decisions, Core sign-in and license decisions, sharing roles, signup, setup steps, schedules, version control operations, database choice, push subscriptions, upload decisions, help validation and language selection. Each WASI Preview 1 invocation has isolated memory, arguments and output. A missing input stops the module and refuses the request. TypeScript verifies signatures, reads bindings, performs I/O and enforces these decisions.",
+      "Worker and Node use the same compiled Blasto module for business rules: request and workspace routing, fleet status, context windows and budgets, the app switcher, model catalog and migration, turn routing and handoffs, chat job kind, job status checks, job answers, chat notes, guardrail decisions, Core sign-in decisions, sharing roles, the setup code, the fixed license and waitlist answers, setup steps, schedules, version control operations, database choice, push subscriptions, upload decisions, help validation and language selection. Each WASI Preview 1 invocation has isolated memory, arguments and output. A missing input stops the module and refuses the request. TypeScript verifies signatures, reads bindings, performs I/O and enforces these decisions.",
       "spec/optional-endpoints.blastospec lists optional Blasto Core calls by interface. Older Core versions may omit them. Use the fallback behavior of the matching consumes entry.",
       "Bots owns its workspace UI, bots, rooms, messages and its /api surface.",
       "Blasto Core owns job routing and execution, voice presets, workers and live browser sessions; Bots reaches them only through the declared core.* interfaces.",
@@ -89,7 +89,7 @@
         "Once MFA is enabled, no session is issued until the challenge succeeds.",
         "Browser writes require the same origin except between loopback origins in explicit local mode.",
         "Secrets and provider credentials are never returned to clients, logged or committed; a newly generated API key is shown once.",
-        "Cloudflare Turnstile stays optional. When both keys are configured, or TURNSTILE_REQUIRED is true, public browser login, setup, waitlist and recovery requests verify the token with Siteverify and fail closed on partial configuration."
+        "Cloudflare Turnstile stays optional. When both keys are configured, or TURNSTILE_REQUIRED is true, public browser login, setup and recovery requests verify the token with Siteverify and fail closed on partial configuration."
       ]
     },
     "vcs_providers": [
@@ -138,18 +138,18 @@
       "severity": "must"
     },
     {
-      "id": "invite-only-signup",
-      "rule": "Initial owner creation requires successful Blasto Admin POST /api/v1/invites/redeem with code, optional email, username and product bots. Send the Worker secret BLASTO_INVITE_SERVICE_SECRET as X-Blasto-Service-Secret with manual redirects and no Origin or Sec-Fetch-Mode. Only offline tests may substitute BLASTO_INVITE_CODES, with one warning per isolate. Existing authentication and credential changes never require an invite.",
+      "id": "setup-code",
+      "rule": "Creating the first owner needs the operator's BLASTO_SETUP_CODE, sent as setup_code or as the older invite_code or inviteCode. No code is needed on a loopback host with BLASTO_LOCAL_MODE=true. With CORE_SSO_URL set, Core owns the accounts and there is no local owner to create. Without a configured code refuse with 503 SETUP_CODE_NOT_CONFIGURED and say how to set it. A missing or wrong code returns 403 SETUP_CODE_INVALID. Compare digests in constant time and allow five wrong codes per client in 15 minutes, then return 429 RATE_LIMITED. Blasto decides from plain facts and never receives the code. Never log or store it. Sign-in, recovery and credential changes never need it.",
       "severity": "must"
     },
     {
       "id": "optional-turnstile",
-      "rule": "Cloudflare Turnstile is optional for each installation. When neither TURNSTILE_SITE_KEY nor TURNSTILE_SECRET_KEY is set and TURNSTILE_REQUIRED is not true, browser forms render no widget and public auth, waitlist and recovery endpoints accept requests without a token. When both keys are set, or TURNSTILE_REQUIRED is true, verify cf-turnstile-response with Siteverify, require success, matching hostname and action, and fail closed if configuration is partial. Do not require Turnstile on the Core PKCE callback or on bearer-authenticated API calls. POST /api/login rate-limits failed attempts even when Turnstile is off.",
+      "rule": "Cloudflare Turnstile is optional for each installation. When neither TURNSTILE_SITE_KEY nor TURNSTILE_SECRET_KEY is set and TURNSTILE_REQUIRED is not true, browser forms render no widget and public auth and recovery endpoints accept requests without a token. When both keys are set, or TURNSTILE_REQUIRED is true, verify cf-turnstile-response with Siteverify, require success, matching hostname and action, and fail closed if configuration is partial. Do not require Turnstile on the Core PKCE callback or on bearer-authenticated API calls. POST /api/login rate-limits failed attempts even when Turnstile is off.",
       "severity": "must"
     },
     {
       "id": "cross-app-switcher",
-      "rule": "Every Bots web page uses /repo-icons/bots.svg as its browser tab icon and, signed in or signed out, has the same 56px Blasto UI top bar in this order: app switcher, logo and Blasto Bots name, page title, spacer, page actions, account or Sign out. The switcher is a 9-dot grid button with aria-label Switch Blasto app at the far left. Below 1024px the menu button takes its place at the far left and opens a slide-out menu with the same list. Both list all six apps in canonical order: Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto Bots and Blasto Admin, each with the Blasto UI description in the page language, except Blasto Core, which uses switcher_desc_core (Settings and connections, or Configuración y conexiones in Spanish), and mark Blasto Bots as the current app. The menu is 280px wide. The list never shrinks when the visitor is signed out or when the request returns 401, fails or is empty: BlastoUI.getDefaultApps supplies all six apps for the environment of the current hostname. Tapping an app in the slide-out menu always opens it, also when the menu closes during the tap. Switcher URLs prefer the authenticated payload, then configured public origins, then sibling origins that Blasto resolves from the page hostname: *.dev.blasto.dev uses *.dev.blasto.dev, *.blasto.dev uses *.blasto.dev, and localhost or any other host uses the matching *.blasto.dev origin unless a configured origin is set. The page embeds that Blasto list, and the browser lays it over the Blasto UI defaults. GET /api/app-switcher keeps the six-app payload Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto Bots and Blasto Admin. The shared runtime requires installation approval and authentication before serving GET /api/app-switcher. Preserve 402 LICENSE_SUSPENDED. Intersect signed products with Core product_scopes when present. A wildcard grants all tenant products. Only a Core owner, app admin or operator, or holder of admin:read, admin:operate or admin:admin may see Admin in the API payload with a signed tenant URL or ADMIN_PUBLIC_URL. Use signed instance_urls before configured public HTTPS origins. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps from the API. Use deterministic local filtering without AI. The menu supports Escape, outside click, aria-expanded and aria-haspopup=menu, and marks Blasto Bots with aria-current=page. Cmd/Ctrl+K opens quick jump. Scope memory to the signed-in user and workspace, clear on logout or suspension and refresh on boot, foreground and revision change.",
+      "rule": "Every Bots web page uses /repo-icons/bots.svg as its browser tab icon and, signed in or signed out, has the same 56px Blasto UI top bar in this order: app switcher, logo and Blasto Bots name, page title, spacer, page actions, account or Sign out. The switcher is a 9-dot grid button with aria-label Switch Blasto app at the far left. Below 1024px the menu button takes its place at the far left and opens a slide-out menu with the same list. Both list every app that has an address, in canonical order: Command Center, Blasto Core, Blasto Vibe, Blasto Pulse and Blasto Bots, each with the Blasto UI description in the page language, except Blasto Core, which uses switcher_desc_core (Settings and connections, or Configuración y conexiones in Spanish), and mark Blasto Bots as the current app. The menu is 280px wide. Blasto Bots itself is always listed, and the switcher button is hidden when no other app has an address. The list keeps the configured apps when the visitor is signed out or when the request returns 401, fails or is empty. Tapping an app in the slide-out menu always opens it, also when the menu closes during the tap. Switcher URLs prefer the authenticated payload, then configured public origins, then, only on blasto.dev hosts, sibling origins that Blasto resolves from the page hostname: *.dev.blasto.dev uses *.dev.blasto.dev and *.blasto.dev uses *.blasto.dev. No other host gets a default address. The page embeds that list, and BlastoUI.getDefaultApps with includeAdmin false supplies the names and descriptions. The shared runtime requires authentication before serving GET /api/app-switcher. It lists the apps with a configured public HTTPS origin and narrows them to Core product_scopes when present. A wildcard allows every configured app. Allow HTTP only for localhost or 127.0.0.1 in explicit local mode. Omit placeholders and unavailable apps from the API. Use deterministic local filtering without AI. The menu supports Escape, outside click, aria-expanded and aria-haspopup=menu, and marks Blasto Bots with aria-current=page. Cmd/Ctrl+K opens quick jump. Scope memory to the signed-in user and workspace, clear on logout and refresh on boot, foreground and revision change.",
       "severity": "must"
     },
     {
@@ -174,7 +174,7 @@
     },
     {
       "id": "chat-first-layout",
-      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and Settings. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete, plus Edit bot for a bot. Edit bot changes the name, role and instructions and manages the schedules of that bot: add, edit, pause, resume, run now, history and delete. There is no workspace-wide schedules screen. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The Settings button in the sidebar opens a menu with Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account, plus license status. Trust, setup and recovery open in Blasto Core or Blasto Admin. The conversation is a centered column with a pinned composer that holds the text, attachments and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
+      "rule": "The default web view is Chat. A slim collapsible left sidebar has New chat, search, bots, recent chats, shared chats, Archived and Settings. Each conversation row and the conversation header expose Chat actions for Share, Archive, Unarchive and Delete, plus Edit bot for a bot. Edit bot changes the name, role and instructions and manages the schedules of that bot: add, edit, pause, resume, run now, history and delete. There is no workspace-wide schedules screen. Delete asks for confirmation. Archive hides the conversation from the active list and keeps its messages. Delete removes the conversation messages and dependent rows and leaves the bot or group in place. If the open conversation is archived or deleted, the client selects another active conversation or the new chat state. New chat asks which bot or group to talk to, because each bot keeps one conversation. Share creates a shared chat and adds a person. The Settings button in the sidebar opens a menu with Help, Settings and Sign out. From 1024px the top bar also shows Sign out at the right. Settings shows appearance, language, AI provider keys and account. Trust and setup open in Blasto Core. The conversation is a centered column with a pinned composer that holds the text, attachments and Send. While a bot is replying, a new message always waits in the queue. The device keeps the order of recent chats per user and workspace, as IDs only. Light and Dark keep readable contrast, and the layout stays usable on small viewports.",
       "severity": "must"
     },
     {
@@ -184,7 +184,7 @@
     },
     {
       "id": "core-sso",
-      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. The 15 seconds count from the question to Core, not from its answer. A request that comes 10 to 15 seconds after the last confirmation is answered at once and starts the next confirmation in the background, one at a time per Core session. Its refusal ends every local session of that Core session at once, except one that a later question confirmed, and an older answer never replaces a later one. If an answer cannot be evaluated, the next request waits for Core. A later request waits for Core. Sessions without requests are never confirmed. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys and saving the caller's own theme. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret. A valid local session loads the app on GET / and never shows the Sign in with Blasto Core card. Without a local session, GET / starts one silent Core check with prompt=none unless the browser signed out of Bots or a silent check found no Core session in the last 90 seconds. Those cases show the sign-in card. The setup, sign-in and suspension pages share the Blasto UI sign-in card: left-aligned, with a serif heading first, then the error, the form or button, and the smaller links. The top bar shows the logo, so the card never repeats it. Blasto decides the silent callback outcome and the wait. Silent login_required, interaction_required or consent_required returns to /?sso=checked and only then sets the wait marker cookie with Max-Age=90. Starting a check, an outage, a refusal or an expired attempt never sets it. Every successful sign-in clears it.",
+      "rule": "Blasto Core sign-in is active only when CORE_SSO_URL is set. Otherwise the local owner account is unchanged. CORE_SSO_CLIENT_ID defaults to bots, CORE_SSO_CLIENT_SECRET is a secret and CORE is an optional service binding for server calls. Accept only RS256 tokens for this issuer and client. Confirm the session and Blasto Bots permission by introspection at sign-in and at most every 15 seconds. The 15 seconds count from the question to Core, not from its answer. A request that comes 10 to 15 seconds after the last confirmation is answered at once and starts the next confirmation in the background, one at a time per Core session. Its refusal ends every local session of that Core session at once, except one that a later question confirmed, and an older answer never replaces a later one. If an answer cannot be evaluated, the next request waits for Core. A later request waits for Core. Sessions without requests are never confirmed. Without bots:chat, bots:manage or bots:admin a session is read-only, except for Help questions, setting or clearing the caller's own AI provider keys and saving the caller's own theme. Core owners act as the installation owner. Every other user works in the tenant of their Core subject and cannot override X-Blasto-User-Id. Local owner, GitHub and Cloudflare Access credentials are refused. The installation API key keeps working for paired apps. Never log passwords, tokens or the client secret. A valid local session loads the app on GET / and never shows the Sign in with Blasto Core card. Without a local session, GET / starts one silent Core check with prompt=none unless the browser signed out of Bots or a silent check found no Core session in the last 90 seconds. Those cases show the sign-in card. The setup and sign-in pages share the Blasto UI sign-in card: left-aligned, with a serif heading first, then the error, the form or button, and the smaller links. The top bar shows the logo, so the card never repeats it. Blasto decides the silent callback outcome and the wait. Silent login_required, interaction_required or consent_required returns to /?sso=checked and only then sets the wait marker cookie with Max-Age=90. Starting a check, an outage, a refusal or an expired attempt never sets it. Every successful sign-in clears it.",
       "severity": "must"
     },
     {
@@ -224,7 +224,7 @@
     },
     {
       "id": "live-replies",
-      "rule": "GET /api/threads/{id}/messages with after and wait (1 to 25 seconds) is held while a bot replies and the reader knows everything, until something changes or the time is up. blasto/polling.blasto decides this, for at most 100 readers at once. Everyone else gets an answer at once, and a client then keeps its usual pace. After a wait the license, the sign-in and the access are checked again before the answer, so a wait never extends the 15 seconds of Core sign-in. writing holds what the bot has written so far, from the message events of the Core job and its optional partial text. It is present only while text is coming in, it is never saved as a message and partial is kept in memory only. It gets the same redaction as a stored reply. Text that could not be checked is not shown and is asked for again. A handoff to another bot never shows, also while it is unfinished. A job is followed only while someone waits for its chat, with one read for all of them. When a Core job has a revision, that read uses after and wait, for at most three jobs at once, because a Worker can wait for six answers at a time. The others are read every 2 seconds. An older Core without a revision gets no extra reads. When a followed job ends, its result is read at once. The page shows the words in the chat and the phrase Writing. The words are not in a live region, so a screen reader is not interrupted by each one, and they are not animated. The finished message takes their place.",
+      "rule": "GET /api/threads/{id}/messages with after and wait (1 to 25 seconds) is held while a bot replies and the reader knows everything, until something changes or the time is up. blasto/polling.blasto decides this, for at most 100 readers at once. Everyone else gets an answer at once, and a client then keeps its usual pace. After a wait the sign-in and the access are checked again before the answer, so a wait never extends the 15 seconds of Core sign-in. writing holds what the bot has written so far, from the message events of the Core job and its optional partial text. It is present only while text is coming in, it is never saved as a message and partial is kept in memory only. It gets the same redaction as a stored reply. Text that could not be checked is not shown and is asked for again. A handoff to another bot never shows, also while it is unfinished. A job is followed only while someone waits for its chat, with one read for all of them. When a Core job has a revision, that read uses after and wait, for at most three jobs at once, because a Worker can wait for six answers at a time. The others are read every 2 seconds. An older Core without a revision gets no extra reads. When a followed job ends, its result is read at once. The page shows the words in the chat and the phrase Writing. The words are not in a live region, so a screen reader is not interrupted by each one, and they are not animated. The finished message takes their place.",
       "severity": "must"
     },
     {
@@ -248,13 +248,13 @@
       "severity": "must"
     },
     {
-      "id": "installation-license",
-      "rule": "All runtimes require an Ed25519-signed Admin manifest from POST /api/v1/licenses/checkin for bots or * and the configured tenant, if set. Allow up to five minutes of future skew for issuedAt and cache timestamps only. Coalesce concurrent checks and reuse active approvals for the same key hash and Admin origin for less than 60 seconds. Only prior approval permits outage grace (default 72 hours, capped by any expiry and nextCheckInAt plus offlineGraceHours). Transport errors, redirects, HTTP 408, 429, 5xx and unverifiable success responses preserve approval without extending it. Without usable grace, return HTTP 503 with Retry-After and API code LICENSE_UNAVAILABLE. HTTP 401, 402, 403 and verified denials clear approval. Suspension pauses alarms and denies application access with HTTP 402, status suspended_unpaid, code LICENSE_SUSPENDED and renewUrl. Preserve customer data.",
+      "id": "free-no-tracking",
+      "rule": "Blasto Bots is free and works without a license, an account or a check-in. It never contacts a Blasto server, sends no analytics and no installation ID, never checks for updates, and has no default address of a Blasto service. BLASTO_LICENSE_*, LICENSE_*, BLASTO_ADMIN_URL and ADMIN_* settings and an ADMIN binding from earlier versions are ignored without an error. Records that earlier versions stored under license, license-cache and license/installation are neither read nor deleted. Rate limits, model budgets and context limits are not commercial and stay.",
       "severity": "must"
     },
     {
       "id": "compiled-only-distribution",
-      "rule": "Customer packages (Cloudflare Worker and Docker image) contain only bundled, minified output, never raw source, TypeScript or source maps. CI enforces this with scripts/verify-compiled.mjs.",
+      "rule": "Published packages (Cloudflare Worker and the Docker image ghcr.io/blastoinc/bots, built by the manual Release image workflow) contain only bundled, minified output, never raw source, TypeScript or source maps. CI enforces this with scripts/verify-compiled.mjs.",
       "severity": "must"
     },
     {
@@ -354,7 +354,7 @@
           "method": "GET", "path": "/api/app-switcher", "auth": "bearer_or_session",
           "response_fields": {
             "api_version": { "type": "string", "description": "Always 1." },
-            "switcher": { "type": "object", "description": "Only current_app (bots), revision (non-negative integer hash of public state) and entitled_apps. Each item contains only id, name, icon_key, web_url, uri_scheme (string or null) and sso_handoff (boolean). Canonical order is command-center, core, vibe, pulse, bots, admin per branding app-switcher-v1." }
+            "switcher": { "type": "object", "description": "Only current_app (bots), revision (non-negative integer hash of public state) and entitled_apps. Each item contains only id, name, icon_key, web_url, uri_scheme (string or null) and sso_handoff (boolean). Canonical order is command-center, core, vibe, pulse, bots. An app without an address is left out." }
           }
         },
         {
@@ -543,6 +543,7 @@
         "waitlist_enabled",
         "invite_codes",
         "waitlist",
+        "setup_code_required",
         "in_app_docs",
         "help_assistant",
         "smart_routing",
@@ -591,9 +592,13 @@
               "type": "string",
               "required": false
             },
+            "setup_code": {
+              "type": "string",
+              "required": false
+            },
             "invite_code": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "cf-turnstile-response": {
               "type": "string",
@@ -601,7 +606,7 @@
             }
           },
           "response_fields": {},
-          "notes": "Initial setup only. Accept inviteCode as an alias for invite_code. Return the existing session cookie and empty JSON object. Invite errors use 400 INVITE_REQUIRED, 404 INVITE_INVALID or 410 INVITE_REVOKED, INVITE_EXPIRED or INVITE_EXHAUSTED. Admin failures block setup. Missing credentials or Admin 401 or 503 return 503 INVITE_SERVICE_UNAVAILABLE. Preserve 429 RATE_LIMITED and Retry-After. When Turnstile is enforced, require a valid cf-turnstile-response for action setup."
+          "notes": "Initial setup only. Return the existing session cookie and empty JSON object. setup_code is needed as the setup-code rule describes. invite_code and inviteCode are older names for it. Errors are 503 SETUP_CODE_NOT_CONFIGURED, 403 SETUP_CODE_INVALID and 429 RATE_LIMITED with error, message and locale. An existing owner returns 409. When Turnstile is enforced, require a valid cf-turnstile-response for action setup."
         },
         {
           "method": "GET",
@@ -612,6 +617,9 @@
               "type": "boolean"
             },
             "setup_required": {
+              "type": "boolean"
+            },
+            "setup_code_required": {
               "type": "boolean"
             },
             "sso_enabled": {
@@ -720,11 +728,11 @@
           "request_fields": {
             "name": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "email": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "company": {
               "type": "string",
@@ -758,7 +766,7 @@
               "type": "object"
             }
           },
-          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400. When Turnstile is enforced, require a valid cf-turnstile-response for action waitlist."
+          "notes": "Closed, because Blasto is free and needs no request. Always returns 410 with error WAITLIST_CLOSED, message and locale, and never reads, stores or forwards the body. OPTIONS returns 204. Allow origin * and Content-Type without credentials."
         },
         {
           "method": "POST",
@@ -767,11 +775,11 @@
           "request_fields": {
             "name": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "email": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "company": {
               "type": "string",
@@ -805,7 +813,7 @@
               "type": "object"
             }
           },
-          "notes": "Public proxy to Blasto Admin POST /api/v1/waitlist. OPTIONS returns 204. Allow origin * and Content-Type without credentials. Success returns data.request with id and pending status. Invalid input returns 400. When Turnstile is enforced, require a valid cf-turnstile-response for action waitlist."
+          "notes": "Closed, because Blasto is free and needs no request. Always returns 410 with error WAITLIST_CLOSED, message and locale, and never reads, stores or forwards the body. OPTIONS returns 204. Allow origin * and Content-Type without credentials."
         },
         {
           "method": "GET",
@@ -826,7 +834,7 @@
             "has_next": { "type": "boolean" },
             "has_prev": { "type": "boolean" }
           },
-          "notes": "Installation owner only. Lists waitlist requests stored after a successful public signup. Optional status filters pending or approved. Omit page, limit and offset to return every matching request. Otherwise page is 1-based, limit defaults to 20 and caps at 100, and offset overrides page. Always includes total, page, page_size, total_pages, has_next and has_prev. Tenant workspaces receive 403."
+          "notes": "Installation owner only. Lists waitlist requests stored by earlier versions. No new ones arrive. Optional status filters pending or approved. Omit page, limit and offset to return every matching request. Otherwise page is 1-based, limit defaults to 20 and caps at 100, and offset overrides page. Always includes total, page, page_size, total_pages, has_next and has_prev. Tenant workspaces receive 403."
         },
         {
           "method": "POST",
@@ -859,7 +867,7 @@
           "method": "GET",
           "path": "/",
           "auth": "none",
-          "notes": "HTML. Returns the app when signed in, and otherwise the setup or sign-in page. With Core sign-in it may redirect to Core. A suspended license returns the billing page with 402."
+          "notes": "HTML. Returns the app when signed in, and otherwise the setup or sign-in page. With Core sign-in it may redirect to Core."
         },
         {
           "method": "GET",
@@ -877,7 +885,7 @@
               "type": "boolean"
             }
           },
-          "notes": "Without a session the answer is exactly {\"ok\": true}, with no workspace data. The apps check this before anyone signs in. A refused API key still gets 401, and license and database problems still get 402 or 503. Authenticated health also includes service and capabilities, plus migration status for the owner in the default workspace."
+          "notes": "Without a session the answer is exactly {\"ok\": true}, with no workspace data. The apps check this before anyone signs in. A refused API key still gets 401, and database problems still get 503. Authenticated health also includes service and capabilities, plus migration status for the owner in the default workspace."
         },
         {
           "method": "GET",
@@ -896,7 +904,7 @@
             "service": { "type": "string" },
             "capabilities": { "type": "object" }
           },
-          "notes": "Flat discovery includes invite_only_signup, waitlist_enabled, invite_codes, waitlist, in_app_docs, help_assistant, ai_models, speed_modes and ai_keys, all true under capabilities. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
+          "notes": "Flat discovery always includes invite_only_signup, waitlist_enabled, invite_codes and waitlist, all false, since the only account is the owner. setup_code_required is true when creating the first owner needs the setup code: always, except in local mode and with Core sign-in. GET /api/auth/session tells whether it is needed right now. in_app_docs, help_assistant, ai_models, speed_modes and ai_keys are true. The AI flags describe Bots support. Core availability and permissions still apply. Include capabilities.trust_guardrails conditionally from the authenticated workspace connection. The data envelope remains planned."
         },
         {
           "method": "GET",
@@ -2258,7 +2266,7 @@
               "type": "string"
             }
           },
-          "notes": "Inside an authorized installation, workspace status defaults to self-hosted when no workspace key is configured. A cached verification may grant bounded grace during an outage. Returns flat status fields without the license key."
+          "notes": "Kept for older apps. Always returns {\"ok\":true,\"api_version\":\"1\",\"mode\":\"free\",\"valid\":true,\"status\":\"active\",\"plan\":\"community\",\"is_comped\":false,\"is_trial\":false,\"trial_days_remaining\":null,\"expires_at\":null,\"entitlements\":{\"products\":[\"*\"]},\"grace_until\":null} without a lookup."
         },
         {
           "method": "POST",
@@ -2267,7 +2275,7 @@
           "request_fields": {
             "license_key": {
               "type": "string",
-              "required": true
+              "required": false
             }
           },
           "response_fields": {
@@ -2314,7 +2322,7 @@
               "type": "string"
             }
           },
-          "notes": "Verifies online with Blasto Admin or offline with a configured signing secret before saving the workspace key. Returns flat status fields without the license key."
+          "notes": "Kept for older apps. Always returns {\"ok\":true,\"api_version\":\"1\",\"mode\":\"free\",\"valid\":true,\"status\":\"active\",\"plan\":\"community\",\"is_comped\":false,\"is_trial\":false,\"trial_days_remaining\":null,\"expires_at\":null,\"entitlements\":{\"products\":[\"*\"]},\"grace_until\":null} without a lookup. Never reads, stores or logs the body."
         },
         {
           "method": "POST",
@@ -2323,11 +2331,11 @@
           "request_fields": {
             "code": {
               "type": "string",
-              "required": true
+              "required": false
             },
             "email": {
               "type": "string",
-              "required": true
+              "required": false
             }
           },
           "response_fields": {
@@ -2374,7 +2382,7 @@
               "type": "string"
             }
           },
-          "notes": "Redeems an invitation through Blasto Admin and stores the verified key in the workspace. Returns flat status fields without the license key."
+          "notes": "Kept for older apps. Always returns {\"ok\":true,\"api_version\":\"1\",\"mode\":\"free\",\"valid\":true,\"status\":\"active\",\"plan\":\"community\",\"is_comped\":false,\"is_trial\":false,\"trial_days_remaining\":null,\"expires_at\":null,\"entitlements\":{\"products\":[\"*\"]},\"grace_until\":null} without a lookup. Never reads, stores or logs the body."
         }
       ]
     }

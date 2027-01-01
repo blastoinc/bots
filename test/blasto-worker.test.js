@@ -89,6 +89,8 @@ test("Wasm runtime failures return 503 instead of 400", async t => {
   const shared = await service.fetch(request("/api/health"))
   assert.equal(shared.status, 503)
   assert.equal((await service.fetch(request("/healthz"))).status, 503)
+  assert.equal((await app.fetch(request("/api/license/status"))).status, 503)
+  assert.equal((await service.fetch(new Request("https://bots.test/api/v1/waitlist", { method: "POST" }))).status, 503)
   assert.ok(errors.length >= 3 && errors.every(message => message.includes("blasto_runtime_failure")))
   assert.ok(errors.every(message => !message.includes("/api/health")))
   WebAssembly.Instance = original

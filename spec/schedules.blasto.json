@@ -6,7 +6,7 @@
   "authentication": "Bots session or bearer through the shared runtime. The authenticated user must own both the workspace bot and the Core schedule. Project grants alone do not authorize access.",
   "discovery": "GET /api/capabilities advertises schedules, schedules_api_version v1 and flexible_schedules. Verify the first two flags on the workspace Core connection before use. Intervals, several weekdays, monthly timing, ends_at and max_runs also need flexible_schedules on that connection. Without it, answer 409 scheduleUpdateCore and send nothing.",
   "capabilities": ["schedules", "schedules_api_version", "flexible_schedules"],
-  "envelope": {"success":["ok","api_version"], "failure":["ok","api_version","code","error"], "fields":"Top-level fields. Localized error text. Existing authentication and billing errors remain unchanged."},
+  "envelope": {"success":["ok","api_version"], "failure":["ok","api_version","code","error"], "fields":"Top-level fields. Localized error text. Existing authentication errors remain unchanged."},
   "contracts": {
     "Input": "Optional name, task or prompt, trigger, optional conversation_id, and optional ends_at and max_runs. ends_at is an ISO instant that is still ahead. max_runs is a whole number from 1 to 100000. A null value clears either one. Creation requires a task or prompt and a trigger. Omitted PATCH fields retain their values. A null conversation_id removes chat delivery.",
     "Task": "String or object with prompt, optional title, kind (research by default, code or plan), repo, provider, model, speed_mode (standard, fast or speed) and labels. Bot routing supplies defaults. Normalize known chat model aliases before sending the task. The workspace selects the Core project.",

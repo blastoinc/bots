@@ -6,7 +6,6 @@ import { builtin, storage, type Settings } from "./adapters/storage.ts"
 import { objects } from "./adapters/object-storage.ts"
 import { email } from "./adapters/email.ts"
 import { compression } from "./adapters/compression.ts"
-import type { LicenseConfig } from "./licensing.ts"
 
 interface Incoming extends AsyncIterable<Uint8Array> {
   method: string
@@ -29,7 +28,7 @@ export async function start(env: Settings) {
     throw Error("DATABASE_PROVIDER selects a Worker binding. On Node, set STORAGE_BACKEND=mysql and DATABASE_URL")
   const { createServer } = await builtin("http")
   const process = (await builtin("process")).default
-  const config: Config & LicenseConfig = {
+  const config: Config = {
     ...env, ...await objects(env), EMAIL: email(env),
   }
   const store = await storage(env)

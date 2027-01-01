@@ -10,8 +10,9 @@ import { profileTheme, themePath } from "./theme.ts"
 import { apiInfo, type MigrationEngine } from "./migrations.ts"
 import { normalizeLanguage, requestLanguage, type Language } from "./i18n/languages.ts"
 import { en, localize, translator } from "./i18n/messages.ts"
+import { setupCodeRequired, type SetupConfig } from "./auth.ts"
 import { address, notices, notify, preferences, send, sender, type EmailConfig } from "./email.ts"
-import { approveWaitlist, approveWaitlistBulk, listWaitlist } from "./signup.ts"
+import { approveWaitlist, approveWaitlistBulk, listWaitlist } from "./waitlist.ts"
 import { metadata as vcsMetadata, repository, vcsRequest, type VcsConfig } from "./vcs.ts"
 import { advance, initial, resume, validUrl, view, type Setup } from "./onboarding.ts"
 import { starters } from "./seed.ts"
@@ -28,7 +29,6 @@ import {
 import { defaults, type Settings, type Result, callCore, answer, acknowledgeWalkthrough } from "./core-connection.ts"
 import { decision, parseAnswer, type HumanQuestion } from "./answers.ts"
 import { cleanupRemoved, withoutRouting } from "./cleanup.ts"
-import { Licensing, type LicenseConfig } from "./licensing.ts"
 import { collaborationCapabilities, collaborate, coreUser, identity, spaceAllows, syncParticipant, type Context } from "./sharing.ts"
 import type { SsoConfig } from "./core-sso.ts"
 import type { TurnstileConfig } from "./turnstile.ts"
@@ -48,7 +48,7 @@ import { labels, type Database } from "./database.ts"
 
 export { API_VERSION }
 const capabilities = {
-  invite_only_signup: true, waitlist_enabled: true, invite_codes: true, waitlist: true,
+  invite_only_signup: false, waitlist_enabled: false, invite_codes: false, waitlist: false,
   schedules: true, schedules_api_version: "v1", flexible_schedules: true,
   in_app_docs: true,
   help_assistant: true,
@@ -73,9 +73,13 @@ const capabilities = {
     object_storage: ["r2", "s3", "azure_blob", "gcs", "local"],
   },
 }
-const metadata = { ok: true, api_version: API_VERSION, capabilities }
+const discovery = (env: Config) => ({
+  ...capabilities,
+  setup_code_required: setupCodeRequired({ claimed: false, local: env.BLASTO_LOCAL_MODE === "true", managed: !!env.CORE_SSO_URL }),
+})
+const metadata = (env: Config) => ({ ok: true, api_version: API_VERSION, capabilities: discovery(env) })
 
-export interface Config extends VcsConfig, StorageEnv, EmailConfig, SsoConfig, TurnstileConfig {
+export interface Config extends VcsConfig, StorageEnv, EmailConfig, SetupConfig, SsoConfig, TurnstileConfig {
   COMMAND_CENTER_PUBLIC_URL?: string
   COMMAND_CENTER_URL?: string
   CORE_PUBLIC_URL?: string
@@ -252,7 +256,7 @@ export class App {
 
   constructor(
     private db: SyncKvStorage,
-    private env: Config & LicenseConfig,
+    private env: Config,
     private schedule: (at: number) => Promise<void>,
     private engine?: MigrationEngine,
     private database?: Database,
@@ -278,7 +282,7 @@ export class App {
         }
       }
       if (read && path === "/api/health" && this.engine && !context.prefix)
-        return json({ ...this.engine.status(), ...metadata, service: "bots" })
+        return json({ ...this.engine.status(), ...metadata(this.env), service: "bots" })
       if (!read && this.maintenance) return busy()
       if (!read && this.engine?.safeMode)
         return json({ ...apiInfo, error: t("safeModeError") }, { status: 503 })
@@ -342,9 +346,7 @@ export class App {
   private workspace(context: Context) {
     const env = context.prefix ? {
       AI: this.env.AI, VIBE_URL: this.env.VIBE_URL, CORE: this.env.CORE,
-      BLASTO_ADMIN_URL: this.env.BLASTO_ADMIN_URL,
-      BLASTO_LICENSE_SIGNING_SECRET: this.env.BLASTO_LICENSE_SIGNING_SECRET,
-      BLASTO_LICENSE_GRACE_HOURS: this.env.BLASTO_LICENSE_GRACE_HOURS,
+      BLASTO_LOCAL_MODE: this.env.BLASTO_LOCAL_MODE, CORE_SSO_URL: this.env.CORE_SSO_URL,
     } : this.env
     const browsers = this.browsers.get(context.prefix) ?? new Browsers()
     this.browsers.set(context.prefix, browsers)
@@ -417,7 +419,7 @@ class Workspace {
 
   constructor(
     private shared: SyncKvStorage,
-    private env: Config & LicenseConfig,
+    private env: Config,
     private schedule: (at: number) => Promise<void>,
     private context: Context,
     private setups: Set<string>,
@@ -1181,14 +1183,14 @@ class Workspace {
     if (route === "GET /api/storage/status") {
       const status = this.database?.status()
       return ok({
-        ...metadata, storage_backend: store.config().backend,
+        ...metadata(this.env), storage_backend: store.config().backend,
         rules: { metadata: "durable_object", fallback: "durable_object", credentials: "environment" },
         ...(status && { database_status: { ...status, error: status.error && localize(status.error, requestLanguage(req, this.db)) } }),
       })
     }
     if (route === "GET /api/health/status") {
       const fleet = await client.fleet()
-      return ok({ ...metadata, ...fleet, fleet, storage_backend: store.config().backend })
+      return ok({ ...metadata(this.env), ...fleet, fleet, storage_backend: store.config().backend })
     }
     if (route === "GET /api/snapshots")
       return ok({ snapshots: Array.from(this.db.list<Snapshot>({ prefix: "snapshot/" }), entry => entry[1])
@@ -1291,14 +1293,14 @@ class Workspace {
       const core = coreClient(s)
       const { browsers } = this
       const route = req.method + " " + (resource ?? sub ?? (id ? "session" : "sessions"))
-      if (route === "GET health") return reply({ service: "bots", capabilities })
-      if (route === "GET workers") return reply({ capabilities, ...(await fleet(core)) })
+      if (route === "GET health") return reply({ service: "bots", capabilities: discovery(this.env) })
+      if (route === "GET workers") return reply({ capabilities: discovery(this.env), ...(await fleet(core)) })
       if (route === "GET capabilities") {
         const remote = await core?.capabilities().catch(() => null)
         // Cores without discovery still count as connected when their state route answers.
         const connected = !!remote || (!!core && (await callCore(s, "/api/state").then(() => true, () => false)))
         const trust_guardrails = trustFeatures(remote)
-        return reply({ service: "bots", capabilities: { ...capabilities, trust_guardrails }, core_connected: connected, core: remote ?? null })
+        return reply({ service: "bots", capabilities: { ...discovery(this.env), trust_guardrails }, core_connected: connected, core: remote ?? null })
       }
 
       const bots = team?.bots ?? starters().bots
@@ -1399,9 +1401,14 @@ class Workspace {
         return await trustRoute(req, settings, lang)
       }
       const match = pathname.match(
-        /^\/api\/(ai|storage|vibe|state|settings|license|bots|rooms|threads|conversations|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
+        /^\/api\/(ai|storage|vibe|state|settings|bots|rooms|threads|conversations|core|foreman|onboarding|projects|spaces|icons|push)(?:\/([\w-]+)(?:\/([\w.@+-]+)(?:\/([\w.@+-]+))?)?)?$/,
       )
       const missing = () => json({ ok: false, api_version: API_VERSION, error: t("missing") }, { status: 404 })
+      if (family === "license") {
+        // Apps that are not updated still ask. The request body, which may hold an old key, is never read.
+        const answer = rule<object | null>("license-answer", [method, pathname.slice(0, 64)])
+        return answer ? json(answer, { headers: { "Cache-Control": "no-store" } }) : missing()
+      }
       if (family === "attachments") return await this.attachments(req, url) ?? missing()
       if (!match) {
         const s = this.settings(this.savedTeam()?.settings)
@@ -1419,15 +1426,6 @@ class Workspace {
       const d: Record<string, any> | null =
         write || (route === "push" && method === "DELETE") ? await readBody().catch(() => null) : {}
       check(d && typeof d === "object" && !Array.isArray(d))
-      if (route === "license") {
-        const license = new Licensing(this.db, this.env)
-        const reply = (result: unknown) => json(result, { headers: { "Cache-Control": "no-store" } })
-        if (sub) return missing()
-        if (method === "GET" && id === "status") return reply(await license.status())
-        if (method === "POST" && id === "activate") return reply(await license.activate(field(d.license_key, true)))
-        if (method === "POST" && id === "redeem") return reply(await license.redeem(field(d.code, true), field(d.email, true)))
-        return missing()
-      }
       const catalogRequest = method === "GET" && (pathname === "/api/state" || pathname === "/api/ai/models")
       // Resolve Core aliases before reading the profile and bots, including on a cold start.
       if (catalogRequest) await this.catalog.read(this.connection())
@@ -1521,7 +1519,7 @@ class Workspace {
           return json({
             workspace_id: workspace, user_id: user,
             can_manage_global_ai_keys: canManageGlobalAiKeys(req, s),
-            ...metadata,
+            ...metadata(this.env),
             onboarding: view(onboarding, lang),
             walkthrough_dismissed: this.db.get<{ dismissed: boolean }>("walkthrough")?.dismissed ?? false,
             bots: await Promise.all(pinnedFirst(bots).map(async (b) => this.show(await this.hydrate(b), s))),

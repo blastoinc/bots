@@ -701,7 +701,6 @@ function preferences(){
     '<div class="pref"><label for="prefLanguage">'+t('language')+'</label><select id="prefLanguage">'+$('language').innerHTML+'</select></div>'+
     '<div class="pref"><span>'+t('aiKeys')+'</span><button type="button" id="settingsAiKeys">'+t('aiKeys')+'</button></div>'+
     '<div class="pref"><span>'+t('accountName')+'<small>'+esc(state.user_id)+'</small></span><button type="button" id="settingsSignOut">'+t('logout')+'</button></div>'+
-    '<div class="pref licenseStatus" id="licenseStatus"><span>'+t('licenseTitle')+'</span><small id="licenseLabel"></small></div>'+
     '<div class="pref">'+(coreLink(t('machines'),'/#machines')||'<span>'+t('machines')+'</span>')+'<small>'+t('machinesHint')+'</small></div>'+
     '<div class="pref">'+(coreLink(t('moreInCore'))||'<span>'+t('moreInCore')+'</span>')+'</div></div>')
   $('modal').classList.remove('wide')
@@ -713,12 +712,6 @@ function preferences(){
   }
   $('settingsAiKeys').onclick=()=>{$('modal').close();openAiKeys()}
   signOutWith($('settingsSignOut'))
-  api('license/status').then(showLicense).catch(()=>{$('licenseLabel').textContent=t('licenseUnavailable')})
-}
-function showLicense(s){
-  const label=$('licenseLabel')
-  if(!label)return
-  label.textContent=s.valid?(s.mode==='self_hosted'?t('licenseSelfHosted'):[s.plan,s.status].filter(Boolean).join(' · ')):t('licenseUnavailable')
 }
 function openSettings(){
   preferences()
@@ -1835,7 +1828,7 @@ const authErrorBanner = (message = "") => {
 const authErrorReveal = `const banner=document.getElementById('auth-error')
 if(banner&&!banner.hidden){banner.scrollIntoView({block:'center'});banner.focus()}`
 
-export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "", urls: Record<string, string> = {}, hostname = "") {
+export function loginPage(setup: boolean, github: boolean, lang: Language = "en", siteKey = "", error = "", urls: Record<string, string> = {}, hostname = "", setupCode = false) {
   const t = translator(lang)
   const widget = (action: string) => turnstileWidget(siteKey, action)
   return String.raw`<!doctype html><html lang="${lang}" dir="ltr">
@@ -1843,7 +1836,7 @@ ${authHead}
 ${authBar(lang, setup ? "createOwner" : "login", urls, hostname)}
 ${authCard(setup ? t("createOwner") : t("login"), `${authErrorBanner(error)}
 <form id="login" method="post">
-${setup?'<label>'+t('inviteCode')+'<input name="invite_code" required></label>':''}
+${setupCode?'<label>'+t('setupCode')+'<input name="setup_code" autocomplete="off" aria-describedby="setupCodeHint" required></label><small id="setupCodeHint">'+t('setupCodeHint')+'</small>':''}
 <label>${t("username")}<input name="username" autocomplete="username" required></label>
 ${setup?'<label>'+t('recovery')+'<input type="email" name="email" autocomplete="email"></label>':''}
 <label>${t("password")}${setup?t('minimum'):''}<input name="password" type="password" minlength="8" autocomplete="${setup?'new':'current'}-password" required></label>
@@ -1851,14 +1844,7 @@ ${widget(setup ? "setup" : "login")}
 <button>${setup?t('create'):t('login')}</button>
 </form>
 ${github?`<div class="blasto-signin-links"><a href="/auth/github/login">${t("github")}</a></div>`:''}
-${setup?`<details><summary>${t("waitlistPrompt")}</summary>
-<form method="post" data-action="waitlist">
-<label>${t("name")}<input name="name" autocomplete="name" required></label>
-<label>${t("waitlistEmail")}<input name="email" type="email" autocomplete="email" required></label>
-<input type="hidden" name="language" value="${lang}">
-${widget("waitlist")}
-<button>${t("joinWaitlist")}</button>
-</form><a href="https://blasto.dev/#waitlist">blasto.dev/#waitlist</a></details>`: `<div><details><summary>${t("forgot")}</summary>
+${setup?'': `<div><details><summary>${t("forgot")}</summary>
 <form method="post" data-action="forgot-password"><label>${t("verifiedEmail")}<input type="email" name="email" required></label>${widget("forgot-password")}<button>${t("requestCode")}</button></form></details>
 <details><summary>${t("reset")}</summary>
 <form method="post" data-action="reset-password"><label>${t("resetCode")}<input name="token" required></label>
@@ -1917,12 +1903,12 @@ function submit(form,path,pendingLabel,successLabel,done){
   }
 }
 const messages=${JSON.stringify({
-    waitlist: t("waitlistPending"), "forgot-password": t("checkEmail"),
+    "forgot-password": t("checkEmail"),
     "reset-password": t("passwordChanged"), "verify-email/confirm": t("emailVerified"),
   })}
 for(const form of document.querySelectorAll('[data-action]')){
   const action=form.dataset.action
-  submit(form,action==='waitlist'?'/api/v1/waitlist':'/api/auth/'+action,${JSON.stringify(t("sending"))},${JSON.stringify(t("sent"))},()=>{
+  submit(form,'/api/auth/'+action,${JSON.stringify(t("sending"))},${JSON.stringify(t("sent"))},()=>{
     showNotice(messages[action])
     BlastoUI.toast(messages[action],{kind:'success'})
     form.reset()
@@ -1957,17 +1943,4 @@ document.getElementById('language').onchange=e=>{
 }
 ${authErrorReveal}
 </script></html>`
-}
-
-export function billingLocked(lang: Language, renewUrl: string, urls: Record<string, string> = {}, hostname = "") {
-  const t = translator(lang)
-  return `<!doctype html><html lang="${lang}" dir="ltr">
-${authHead}
-${authBar(lang, "billingLocked", urls, hostname)}
-${authCard(t("billingLocked"), `<p>${t("billingHelp")}</p>
-<a class="button primary" href="${escapeAttr(renewUrl)}">${t("billingRenew")}</a>`)}
-${kitScript}
-<script>
-${authScript(lang)}
-</script></body></html>`
 }

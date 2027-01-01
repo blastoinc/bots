@@ -53,7 +53,13 @@ export function coreSecrets(names) {
   }
 }
 
-export const generateToken = () => randomBytes(32).toString("hex")
+export const generateToken = (bytes = 32) => randomBytes(bytes).toString("hex")
+
+/** The code that creates the first owner. An existing one stays unless another is supplied. A missing one is always
+ *  added, because Core can be connected before there is an owner. */
+export const setupCode = (names, supplied) => supplied || (names.includes("BLASTO_SETUP_CODE") ? "" : generateToken(16))
+export const setupCodeNotice = file => "Setup code: " + (file ? "saved in " + file : "the one in BLASTO_SETUP_CODE") +
+  " - if there is no owner yet, enter it there to create one. If you already have an owner, you do not need it."
 
 export function deployedUrl(output) {
   const url = output.match(/https:\/\/[\w-]+\.[\w-]+\.workers\.dev\b/i)?.[0]
@@ -80,6 +86,7 @@ export function plan(config) {
     ]),
     config.database ? `Use database ${config.database}. Create it and add its binding to wrangler.jsonc if missing.`
       : "On first setup, ask for a database. Hyperdrive with MySQL is recommended. Otherwise keep the current one.",
-    "Deploy Blasto Bots with npx wrangler deploy, supplying backend secrets if needed. Finish setup in the GUI.",
+    "Deploy Blasto Bots with npx wrangler deploy, supplying backend secrets if needed.",
+    "Keep an existing setup code. If there is none, set a new one and print it. It creates the owner in the GUI if there is none yet.",
   ]
 }

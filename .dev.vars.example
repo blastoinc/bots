@@ -1,6 +1,9 @@
 CORE_URL="https://your-blasto-core.example.com"
 CORE_API_TOKEN="replace-with-your-blasto-core-token"
 
+# Local only! Creates the first owner on localhost without a setup code. A deployment needs the secret BLASTO_SETUP_CODE.
+BLASTO_LOCAL_MODE="true"
+
 # Optional Worker sender overrides. Native EMAIL needs no REST API credentials.
 # EMAIL_FROM="bots@blasto.dev"
 # EMAIL_FROM_NAME="Blasto Bots"
@@ -65,4 +68,3 @@ CORE_API_TOKEN="replace-with-your-blasto-core-token"
 # VIBE_PUBLIC_URL=""
 # PULSE_PUBLIC_URL=""
 # BOTS_PUBLIC_URL=""
-# ADMIN_PUBLIC_URL=""

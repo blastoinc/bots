@@ -6,15 +6,11 @@ import test from "node:test"
 register("../scripts/loader.mjs", import.meta.url)
 const { BlastoRuntimeError, decide, invoke, recall, rule } = await import("../src/blasto-runtime.ts")
 
-const now = 1_790_000_000_000, hour = 3_600_000
+const now = 1_790_000_000_000
 const claims = { parts: 3, algorithm: "RS256", type_ok: true, critical: false, issuer_ok: true, audience_ok: true,
   has_expiry: true, expiry: 1000, has_issued: true, issued: 900, now: 950 }
 const access = { algorithm: "RS256", has_key: true, issuer_ok: true, audience_ok: true, has_expiry: true, expiry: 1000,
   not_before: "missing", starts: 0, email_ok: true, now: 950 }
-const install = { same_tenant: true, payment_required: false, access: "active", state: "active", products: ["bots"],
-  has_issued: true, issued: now - hour, unlimited: true, has_expiry: false, expiry: 0, has_due: true, due: now + hour,
-  has_grace: true, grace_hours: 72, now }
-const license = { status: "active", refused: false, has_terms: true, plan: "team", expiry: "time", remaining_ms: 5 * hour }
 const body = { route: "POST /kill-switch/pause", has_body: true, query: [], keys: ["scope", "scope_id"], spoken: "missing",
   reason: "missing", reason_length: 0, scope: "bot", scope_id: "text", bot_id: "missing", limits_ok: true,
   action_state: "missing", action: "", risk: "", risk_state: "missing" }
@@ -44,8 +40,13 @@ const none = { trigger: undefined }
 const timing = ({ weekdays, ...trigger }) => ({ ...trigger, weekdays: (weekdays ?? []).map(String), given: [...Object.keys(trigger), ...(weekdays ? ["weekdays"] : [])] })
 const job = { same_schedule: true, same_run: true, same_owner: true, same_bot: true, same_workspace: true,
   same_conversation: true, kind: "bots", status: "done" }
+const code = { required: true, configured: true, blocked: false, matches: true }
 const push = { kind: "web", endpoint: true, https: true, p256dh: true, auth: true, token: false, platform: "", device: true }
-const redeem = { path: "invites/redeem", status: 200, ok: "true", has_error: false, redeemed: true, has_request: false, request_status: "" }
+
+const license = {
+  ok: true, api_version: "1", mode: "free", valid: true, status: "active", plan: "community", is_comped: false, is_trial: false,
+  trial_days_remaining: null, expires_at: null, entitlements: { products: ["*"] }, grace_until: null,
+}
 
 // Each operation lists inputs with their exact answer. Objects match on the fields given here.
 const rules = {
@@ -86,22 +87,6 @@ const rules = {
     [["later", ""], { allow: false, status: 409, code: "unavailable" }]],
   "accept-language": [[["fr, es;q=0.8, en;q=.5"], "es"], [["es;q=0, en"], "en"], [["fr"], ""]],
   language: [[["es-MX"], "es"], [["EN"], "en"], [["fr"], ""]],
-  "license-status": [[license, { status: "active", valid: true, trial_days: -1 }],
-    [{ ...license, plan: "trial" }, { is_trial: true, trial_days: 1 }], [{ ...license, remaining_ms: 0 }, { status: "expired", valid: false }],
-    [{ ...license, expiry: "invalid" }, { valid: false }], [{ ...license, refused: true }, { status: "invalid", valid: false }]],
-  "license-grace": [[{ verified: now, hours: 1, has_expiry: false, expiry: 0, now }, String(now + hour)],
-    [{ verified: now - hour, hours: 1, has_expiry: false, expiry: 0, now }, "0"]],
-  "license-response": [[{ status: 200, verified: true }, "evaluate"], [{ status: 200, verified: false }, "offline"],
-    ...[401, 402, 403].map(status => [{ status }, "deny"]), ...[0, 302, 408, 429, 503].map(status => [{ status }, "offline"])],
-  "license-fresh": [[{ same_key: true, same_admin: true, saved_at: now, access: "grace", now }, "deny"],
-    [{ same_key: true, same_admin: true, saved_at: now - 59999, access: "active", now }, "allow"],
-    [{ same_key: true, same_admin: true, saved_at: now - 60000, access: "active", now }, "deny"]],
-  "license-offline": [[{ same_key: true, same_admin: true, saved_at: now - 1, hours: 1, now }, "allow"],
-    [{ same_key: true, same_admin: true, saved_at: now + 300000, hours: 1, now }, "allow"],
-    [{ same_key: true, same_admin: true, saved_at: now + 300001, hours: 1, now }, "deny"],
-    [{ same_key: false, same_admin: true, saved_at: now - 1, hours: 1, now }, "deny"], [{ same_key: true, same_admin: true, saved_at: now - hour, hours: 1, now }, "deny"]],
-  "license-access": [[install, "active"], [{ ...install, due: now - hour }, "grace"], [{ ...install, due: now - 80 * hour }, "suspended_unpaid"],
-    [{ ...install, products: ["core"] }, "other"], [{ ...install, access: "null" }, "suspended_unpaid"], [{ ...install, issued: now + 300000 }, "active"], [{ ...install, issued: now + 300001 }, "suspended_unpaid"]],
   "sso-access": [[{ core_role: "owner", role: "", permissions: [] }, { allowed: true, write: true, admin: false }],
     [{ core_role: "", role: "none", permissions: [] }, { allowed: false, write: false, admin: false }],
     [{ core_role: "", role: "viewer", permissions: ["bots:chat"] }, { allowed: true, write: true, admin: false }]],
@@ -148,9 +133,20 @@ const rules = {
   identity: [[{ account: "ann", has_user: false, user: "", workspace: "a/b" }, { valid: false }]],
   role: [[["viewer"], "yes"], [["root"], "no"]],
   "email-address": [[["a@b.co"], "a@b.co"], [["a@b"], ""]],
-  invite: [[["A", "B", "A"], "yes"], [["A", "B"], "no"]],
+  "setup-code-required": [[{ claimed: false, local: false, managed: false }, "yes"], [{ claimed: false, local: true, managed: false }, "no"],
+    [{ claimed: true, local: false, managed: false }, "no"], [{ claimed: false, local: false, managed: true }, "no"]],
+  "setup-code": [[code, "allow"], [{ ...code, matches: false }, "invalid"], [{ ...code, blocked: true }, "limited"],
+    [{ ...code, configured: false }, "missing"], [{ ...code, configured: false, required: false }, "allow"]],
+  "setup-refusal": [[["missing"], { status: 503, error: "SETUP_CODE_NOT_CONFIGURED" }], [["limited"], { status: 429, error: "RATE_LIMITED" }],
+    [["invalid"], { status: 403, error: "SETUP_CODE_INVALID" }]],
+  "waitlist-answer": [...["/api/waitlist", "/api/v1/waitlist"].flatMap(path => [
+      [["POST", path], { status: 410, error: "WAITLIST_CLOSED", message: "waitlistClosed" }], [["OPTIONS", path], { status: 204, error: undefined }],
+      ...["GET", "HEAD", "PUT", "DELETE"].map(method => [[method, path], null])]),
+    ...["/api/waitlist/", "/api/waitlist/approve", "/api/v1/waitlists", ""].map(path => [["POST", path], null])],
+  "license-answer": [...[["GET", "status"], ["POST", "activate"], ["POST", "redeem"]].map(([method, name]) => [[method, "/api/license/" + name], license]),
+    ...[["POST", "/status"], ["GET", "/activate"], ["GET", "/redeem"], ["OPTIONS", "/status"], ["GET", "/status/"], ["GET", ""]]
+      .map(([method, name]) => [[method, "/api/license" + name], null])],
   "waitlist-page": [[{ total: 45, paginate: true, has_offset: false, page: 2, limit: 0, offset: 0 }, { offset: 20 }]],
-  "admin-response": [[redeem, "redeemed"], [{ ...redeem, status: 503 }, "unavailable"], [{ ...redeem, status: 500 }, "failed"], [{ ...redeem, redeemed: false }, "failed"]],
   "turnstile-mode": [[{ site: true, secret: true, required: false }, "on"], [{ site: false, secret: false, required: true }, "closed"], [{ site: false, secret: false, required: false }, "off"]],
   "turnstile-result": [[{ success: true, hostname: "a", action: "x", expected_hostname: "a", expected_action: "x" }, "yes"],
     [{ success: true, hostname: "b", action: "x", expected_hostname: "a", expected_action: "x" }, "no"]],
@@ -419,12 +415,12 @@ test("every operation has a rule test", () => {
 })
 
 test("the bridge groups facts by type and refuses when one is missing", () => {
-  const { same_key, ...rest } = rules["license-offline"][0][0]
-  assert.equal(same_key, true)
-  assert.throws(() => decide("license-offline", rest), BlastoRuntimeError)
-  assert.throws(() => decide("license-offline", { ...rest, same_key: null }), BlastoRuntimeError)
-  assert.throws(() => decide("license-offline", { ...rest, same_key: "true" }), BlastoRuntimeError)
-  assert.throws(() => invoke("license-offline", "{"), BlastoRuntimeError)
+  const { matches, ...rest } = rules["setup-code"][0][0]
+  assert.equal(matches, true)
+  assert.throws(() => decide("setup-code", rest), BlastoRuntimeError)
+  assert.throws(() => decide("setup-code", { ...rest, matches: null }), BlastoRuntimeError)
+  assert.throws(() => decide("setup-code", { ...rest, matches: "true" }), BlastoRuntimeError)
+  assert.throws(() => invoke("setup-code", "{"), BlastoRuntimeError)
   assert.equal(decide("vcs-workflow", ["\ud800"]), "no")
 })
 
@@ -432,4 +428,9 @@ test("remembered answers match fresh ones and stay bounded", () => {
   for (let i = 0; i < 1100; i++) recall("viewport", [200 + i, 300])
   assert.equal(recall("viewport", [200, 300]), decide("viewport", [200, 300]))
   assert.equal(recall("theme", ["x".repeat(600)]), "")
+})
+
+test("the license and waitlist answers refuse when the method or path is missing", () => {
+  for (const op of ["license-answer", "waitlist-answer"])
+    for (const input of [[], ["POST"], ["POST", null]]) assert.throws(() => rule(op, input), BlastoRuntimeError, op)
 })

@@ -1,7 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { register, isBuiltin } from "node:module"
-import { generateKeyPairSync, sign } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
@@ -15,7 +14,6 @@ const { objects } = await import("../src/adapters/object-storage.ts")
 const { ObjectStore } = await import("../src/storage.ts")
 const { email } = await import("../src/adapters/email.ts")
 const { runtime } = await import("../src/runtime.ts")
-const { verifyManifest } = await import("../src/licensing.ts")
 const { start } = await import("../src/server.ts")
 
 const sqlite = { skip: !isBuiltin("node:sqlite") }
@@ -76,120 +74,75 @@ test("SMTP handles multiline greeting and DATA", async t => {
   assert.match(body, /aGVsbG8=/)
 })
 
-const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-const pub = publicKey.export({ format: "der", type: "spki" }).toString("base64url")
-const date = offset => new Date(Date.now() + offset).toISOString()
-function manifest(fields = {}) {
-  const claims = {
-    issuedAt: date(-1000), nextCheckInAt: date(86400000), expires_at: date(7 * 86400000),
-    license_id: "lic", tenant_id: "tenant", plan: "pro", entitlements: { products: ["bots"] },
-    access: "active", state: "active", offlineGraceHours: 72, renewUrl: "https://admin.blasto.dev/renew",
-    ...fields,
-  }
-  const body = Buffer.from(JSON.stringify(claims)).toString("base64url")
-  const signed = body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
-  return { ...claims, signed }
-}
-function checkin(state = "active") {
-  const ok = state === "active"
-  return Response.json({ ok, api_version: "1", ...(!ok && { code: "LICENSE_SUSPENDED" }),
-    ...manifest({ state, access: ok ? "active" : "suspended_unpaid" }) }, { status: ok ? 200 : 402 })
-}
-const env = { BLASTO_LOCAL_MODE: "true", BLASTO_LICENSE_KEY: "key", LICENSE_ED25519_PUBLIC_KEY: pub }
+const env = { BLASTO_LOCAL_MODE: "true" }
 function memory() {
   const db = new Map()
   db.put = db.set
   db.list = ({ prefix = "" } = {}) => [...db].filter(([key]) => key.startsWith(prefix))
   return db
 }
-test("Admin check-in verifies signed claims and tenant before granting access", async t => {
-  let data = manifest()
-  let request
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    request = [url, init.method, JSON.parse(init.body)]
-    return Response.json({ ok: true, api_version: "1", ...data })
-  })
-  // Each signed response is evaluated with a cold cache.
-  const page = () => runtime({}, memory(), { ...env, LICENSE_TENANT_ID: "tenant" }, async () => {}).fetch(new Request("http://localhost/"))
-  assert.equal((await page()).status, 200)
-  assert.deepEqual(request, ["https://admin.blasto.dev/api/v1/licenses/checkin", "POST",
-    { license_key: "key", tenant_id: "tenant" }])
-  data = manifest({ expires_at: null, entitlements: { products: ["*"] } })
-  assert.equal((await page()).status, 200)
-  data = manifest({ nextCheckInAt: date(-1000), state: "grace" })
-  assert.equal((await page()).status, 200)
-  for (const fields of [
-    { expires_at: date(-1000) }, { issuedAt: date(301000) }, { state: "revoked" },
-    { nextCheckInAt: date(-72 * 3600000) }, { tenant_id: "other" },
-    { entitlements: { products: ["core"] } }, { access: "suspended_unpaid" },
-  ]) {
-    data = manifest(fields)
-    assert.equal((await page()).status, 402)
-  }
-  data = manifest()
-  data.signed = data.signed.replace(/\.(.)/, (_, c) => c === "A" ? ".B" : ".A")
-  assert.equal((await page()).status, 503)
-})
+const noNetwork = t => t.mock.method(globalThis, "fetch", async url => { throw Error("Unexpected request to " + url) })
 
-test("signed approval, bounded grace, denial, paused work and renewal", async t => {
-  assert.equal(await verifyManifest("A" + manifest().signed, pub), null)
-  let status = "active"
-  t.mock.method(globalThis, "fetch", async () => {
-    if (status === "offline") throw Error()
-    return checkin(status)
-  })
+test("old license and Admin settings are ignored and nothing calls out", async t => {
+  const http = noNetwork(t)
   const db = memory()
-  db.put("team", "preserved")
+  const stored = { at: 1, status: "suspended_unpaid" }
+  db.put("license/installation", stored)
   let runs = 0
-  const service = runtime({ alarm() { runs++ } }, db, env, async () => {})
-  const page = () => service.fetch(new Request("http://localhost/"))
-  assert.equal((await page()).status, 200)
-  status = "offline"
-  db.get("license/installation").at -= 60000
-  assert.equal((await page()).status, 200)
-  db.get("license/installation").at -= 72 * 3600000
-  assert.equal((await page()).status, 503)
-  for (status of ["suspended_unpaid", "revoked", "expired"]) {
+  const app = { alarm() { runs++ }, fetch: async () => Response.json({}) }
+  for (const settings of [{}, {
+    BLASTO_LICENSE_KEY: "old", LICENSE_ED25519_PUBLIC_KEY: "bad", LICENSE_TENANT_ID: "tenant", LICENSE_RENEW_URL: "bad",
+    LICENSE_OFFLINE_GRACE_HOURS: "0", BLASTO_ADMIN_URL: "https://admin.example", ADMIN_API_URL: "bad", ADMIN_PUBLIC_URL: "bad",
+    BLASTO_INVITE_SERVICE_SECRET: "old", ADMIN: { fetch() { throw Error("Admin was called") } },
+  }]) {
+    const service = runtime(app, db, { ...env, ...settings }, async () => {})
+    const page = await service.fetch(new Request("http://localhost/"))
+    assert.equal(page.status, 200)
+    assert.doesNotMatch(await page.text(), /admin\.blasto|licen[sc]/i)
     await service.alarm()
-    assert.equal(runs, 0)
-    assert.equal((await page()).status, 402)
   }
-  status = "active"
-  await service.alarm()
-  assert.equal(runs, 1)
-  assert.equal(db.get("team"), "preserved")
+  assert.equal(runs, 2)
+  assert.equal(http.mock.callCount(), 0)
+  assert.equal(db.get("license/installation"), stored, "Old records are left alone")
 })
 
-test("local cookie exception requires both the flag and loopback", async t => {
-  t.mock.method(globalThis, "fetch", async () => checkin())
+test("local cookie and setup code exceptions require both the flag and loopback", async t => {
+  noNetwork(t)
   for (const host of ["localhost", "app.localhost", "127.0.0.1", "[::1]", "localhost.example"]) {
     for (const enabled of [true, false]) {
-      const service = runtime({}, memory(), { ...env, BLASTO_LOCAL_MODE: String(enabled), BLASTO_INVITE_CODES: "TEST" }, async () => {})
-      const res = await service.fetch(new Request("http://" + host + "/api/setup", {
-        method: "POST", body: JSON.stringify({ username: "owner", password: "test password", invite_code: "TEST" }),
+      const service = runtime({}, memory(), { ...env, BLASTO_LOCAL_MODE: String(enabled), BLASTO_SETUP_CODE: "TEST" }, async () => {})
+      const setup = data => service.fetch(new Request("http://" + host + "/api/setup", {
+        method: "POST", body: JSON.stringify({ username: "owner", password: "test password", ...data }),
       }))
+      const open = enabled && host !== "localhost.example"
+      if (!open) assert.equal((await setup()).status, 403)
+      const res = await setup(open ? {} : { setup_code: "TEST" })
       assert.equal(res.status, 200)
-      assert.equal(res.headers.get("set-cookie").includes("Secure"), !enabled || host === "localhost.example")
+      assert.equal(res.headers.get("set-cookie").includes("Secure"), !open)
     }
   }
 })
 
-test("native HTTP locks writes even on local installs without credentials", sqlite, async t => {
-  const root = await directory(t)
-  const { server, stop } = await start({ PORT: "0", SQLITE_PATH: ":memory:", OBJECT_STORAGE_PATH: root, BLASTO_LOCAL_MODE: "true" })
-  t.after(stop)
-  if (!server.listening) await once(server, "listening")
-  const url = "http://127.0.0.1:" + server.address().port
-  assert.equal((await fetch(url + "/healthz")).status, 200)
-  const res = await fetch(url + "/api/setup", { method: "POST" })
-  assert.equal(res.status, 402)
-  assert.equal((await res.json()).code, "LICENSE_SUSPENDED")
+test("the Node server starts without a license and asks for the setup code unless it is local", sqlite, async t => {
+  const owner = JSON.stringify({ username: "owner", password: "test password" })
+  for (const [settings, status, error] of [
+    [{ BLASTO_LOCAL_MODE: "true" }, 200], [{}, 503, "SETUP_CODE_NOT_CONFIGURED"], [{ BLASTO_SETUP_CODE: "TEST" }, 403, "SETUP_CODE_INVALID"],
+  ]) {
+    const { server, stop } = await start({ PORT: "0", SQLITE_PATH: ":memory:", OBJECT_STORAGE_PATH: await directory(t), ...settings })
+    t.after(stop)
+    if (!server.listening) await once(server, "listening")
+    const url = "http://127.0.0.1:" + server.address().port
+    assert.equal((await fetch(url + "/healthz")).status, 200)
+    const res = await fetch(url + "/api/setup", { method: "POST", body: owner })
+    assert.equal(res.status, status)
+    assert.equal((await res.json()).error, error)
+  }
 })
 
 test("the Node server compresses public files and its own answers, never what another website asked for", sqlite, async t => {
-  t.mock.method(globalThis, "fetch", async () => checkin())
+  noNetwork(t)
   const { pageFiles } = await import("../src/ui.ts")
-  const { server, stop } = await start({ ...env, PORT: "0", SQLITE_PATH: ":memory:", OBJECT_STORAGE_PATH: await directory(t), BLASTO_INVITE_CODES: "TEST" })
+  const { server, stop } = await start({ ...env, PORT: "0", SQLITE_PATH: ":memory:", OBJECT_STORAGE_PATH: await directory(t) })
   t.after(stop)
   if (!server.listening) await once(server, "listening")
   // Node's own client shows the answer as it was sent.
@@ -220,7 +173,7 @@ test("the Node server compresses public files and its own answers, never what an
   const font = await ask("/fonts/geist.woff2")
   assert.deepEqual([font.status, font.headers["content-encoding"], font.headers.vary], [200, undefined, undefined])
 
-  const setup = await ask("/api/setup", {}, { username: "owner", password: "test password", invite_code: "TEST" })
+  const setup = await ask("/api/setup", {}, { username: "owner", password: "test password" })
   assert.equal(setup.status, 200, String(setup.body))
   assert.equal(setup.headers["content-encoding"], undefined, "An answer with a session is not compressed")
   const cookie = setup.headers["set-cookie"].map(value => value.split(";")[0]).join("; ")
@@ -242,39 +195,26 @@ test("the Node server compresses public files and its own answers, never what an
   assert.deepEqual([tiny.headers["content-encoding"], JSON.parse(tiny.body)], [undefined, { ok: true }])
 })
 
-test("loopback preflight, localized lock and denial invalidate cached approval", async t => {
-  let status = "active"
-  t.mock.method(globalThis, "fetch", async () => {
-    if (status === "offline") throw Error()
-    return checkin(status)
-  })
-  const db = memory()
-  const service = runtime({}, db, env, async () => {})
+test("loopback preflight answers this computer only", async t => {
+  noNetwork(t)
+  const service = runtime({}, memory(), env, async () => {})
   const request = (origin, method = "GET") => service.fetch(new Request("http://localhost/", {
     method, headers: { Origin: origin, "Accept-Language": "es" },
   }))
   const origin = "http://app.localhost:3000"
   assert.equal((await request(origin, "OPTIONS")).headers.get("Access-Control-Allow-Origin"), origin)
   assert.equal((await request("https://localhost.example", "OPTIONS")).status, 403)
-  assert.equal((await request(origin)).status, 200)
-  db.get("license/installation").at -= 60000
-  status = "suspended_unpaid"
-  const denial = await service.fetch(new Request("http://localhost/api/setup"))
-  assert.equal(denial.status, 402)
-  assert.equal((await denial.json()).renewUrl, "https://admin.blasto.dev/renew")
-  const locked = await request(origin)
-  assert.equal(locked.status, 402)
-  assert.match(await locked.text(), /Renueve su licencia/)
-  status = "offline"
-  assert.equal((await request(origin)).status, 503)
+  const page = await request(origin)
+  assert.equal(page.status, 200)
+  assert.equal(page.headers.get("Content-Language"), "es")
 })
 
 test("signed-out health only says that the server runs", async () => {
   const { digest } = await import("../src/auth.ts")
   const db = memory()
   db.put("sso_session:" + await digest("session"), { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: 0 })
-  let status = "active", down = false
-  const config = { ...env, CORE_SSO_URL: "https://core.test", ADMIN: { fetch: async () => checkin(status) },
+  let down = false
+  const config = { ...env, CORE_SSO_URL: "https://core.test",
     CORE: { fetch: async () => {
       if (down) throw Error("offline")
       return Response.json({ active: true, sub: "alice", app_role: "reader", permissions: ["bots:read"] })
@@ -301,25 +241,18 @@ test("signed-out health only says that the server runs", async () => {
   down = true
   for (const [key, value] of [...db.list({ prefix: "sso_session:" })]) db.put(key, { ...value, checked_at: 0 })
   assert.equal((await get(signedIn)).status, 503)
-  db.get("license/installation").at -= 60000
-  status = "suspended_unpaid"
-  assert.equal((await get()).status, 402)
 })
 
-test("switcher requires authentication, uses signed products and Core scopes, and preserves suspension", async () => {
+test("switcher requires authentication and shows the configured apps within the Core scopes", async () => {
   const { digest } = await import("../src/auth.ts")
   const db = memory()
   const key = "sso_session:" + await digest("session")
   db.put(key, { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: 0 })
   db.put("apiKey", await digest("paired"))
-  let suspended = false
-  const config = { ...env, PUBLIC_URL: "https://bots.test", ADMIN_PUBLIC_URL: "https://admin.test",
+  const config = { ...env, PUBLIC_URL: "https://bots.test", ADMIN_PUBLIC_URL: "https://admin.test", PULSE_URL: "https://pulse.test",
     VIBE_URL: "https://vibe.test", CORE_SSO_URL: "https://core.test",
     CORE: { fetch: async () => Response.json({ active: true, sub: "alice", app_role: "reader",
-      permissions: ["admin:read"], product_scopes: ["bots", "vibe"] }) },
-    ADMIN: { fetch: async () => suspended ? checkin("suspended_unpaid") : Response.json({
-      ok: true, ...manifest({ entitlements: { products: ["bots", "core"] } }), entitlements: { products: ["*"] },
-    }) } }
+      permissions: ["admin:read"], product_scopes: ["bots", "vibe"] }) } }
   const service = runtime({ fetch: async () => Response.json({}) }, db, config, async () => {})
   const get = (token, path = "/api/app-switcher") => service.fetch(new Request("https://bots.test" + path,
     { headers: token ? { Authorization: "Bearer " + token } : {} }))
@@ -330,15 +263,10 @@ test("switcher requires authentication, uses signed products and Core scopes, an
   const response = await get("session")
   assert.match(response.headers.get("cache-control"), /no-store/)
   const { switcher } = await response.json()
-  assert.deepEqual(switcher.entitled_apps.map(a => a.id), ["bots", "admin"])
+  assert.deepEqual(switcher.entitled_apps.map(a => a.id), ["vibe", "bots"])
   assert.equal((await get("session", "/api/state/unread")).headers.get("X-Blasto-Switcher-Revision"), String(switcher.revision))
   assert.match((await get("session", "/")).headers.get("Content-Security-Policy"), /img-src 'self'/)
-  assert.deepEqual((await (await get("paired")).json()).switcher.entitled_apps.map(a => a.id), ["core", "bots"])
-  db.get("license/installation").at -= 60000
-  suspended = true
-  const locked = await get("session")
-  assert.equal(locked.status, 402)
-  assert.equal((await locked.json()).code, "LICENSE_SUSPENDED")
+  assert.deepEqual((await (await get("paired")).json()).switcher.entitled_apps.map(a => a.id), ["core", "vibe", "pulse", "bots"])
 })
 
 test("only answers for signed-in people tell how long they took", async () => {
@@ -346,7 +274,7 @@ test("only answers for signed-in people tell how long they took", async () => {
   const db = memory()
   db.put("sso_session:" + await digest("session"), { sub: "alice", core_sid: "sid", until: Date.now() + 60000, checked_at: Date.now(), permissions: [] })
   const app = { fetch: async () => { await new Promise(resolve => setTimeout(resolve, 30)); return Response.json({}) } }
-  const service = runtime(app, db, { ...env, CORE_SSO_URL: "https://core.test", ADMIN: { fetch: async () => checkin() } }, async () => {})
+  const service = runtime(app, db, { ...env, CORE_SSO_URL: "https://core.test" }, async () => {})
   const timing = async (path, headers) => (await service.fetch(new Request("https://bots.test" + path, { headers }))).headers.get("Server-Timing")
   const [, took] = (await timing("/api/state", { Cookie: "__Host-team=session" })).match(/^bots;dur=(\d+)$/)
   assert.ok(took >= 25 && took < 5000, took)
@@ -372,7 +300,7 @@ test("after a wait the sign-in is checked again before the answer", async () => 
   const { digest } = await import("../src/auth.ts")
   const db = memory(), key = "sso_session:" + await digest("session")
   let active = true, during = () => {}, holds = 0, answers = 0
-  const settings = { ...env, CORE_SSO_URL: "https://core.test", ADMIN: { fetch: async () => checkin() },
+  const settings = { ...env, CORE_SSO_URL: "https://core.test",
     CORE: { fetch: async () => Response.json({ active, sub: "alice", app_role: "reader", permissions: ["bots:read"] }) } }
   const app = { hold: async () => { holds++; during(); return true }, fetch: async () => { answers++; return Response.json({}) } }
   const read = async (path = "?after=a&wait=5") => {

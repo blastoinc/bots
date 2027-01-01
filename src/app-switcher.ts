@@ -1,13 +1,11 @@
 import { invoke } from "./blasto-runtime.ts"
 import type { Config } from "./app.ts"
 import type { CoreUser } from "./core-sso.ts"
-import type { LicenseConfig, Manifest } from "./licensing.ts"
 import commandCenter from "./repo-icons/command-center.svg"
 import core from "./repo-icons/core.svg"
 import vibe from "./repo-icons/vibe.svg"
 import pulse from "./repo-icons/pulse.svg"
 import bots from "./repo-icons/bots.svg"
-import admin from "./repo-icons/admin.svg"
 
 const icons = {
   "command-center": commandCenter,
@@ -15,10 +13,9 @@ const icons = {
   vibe,
   pulse,
   bots,
-  admin,
 } as const
 
-const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"] as const
+const ids = ["command-center", "core", "vibe", "pulse", "bots"] as const
 
 export function switcherIcon(path: string) {
   const id = ids.find(app => path === "/repo-icons/" + app + ".svg")
@@ -40,7 +37,6 @@ type SwitcherEnv = {
   PULSE_URL?: string
   BOTS_PUBLIC_URL?: string
   PUBLIC_URL?: string
-  ADMIN_PUBLIC_URL?: string
   BLASTO_LOCAL_MODE?: string
 }
 
@@ -60,48 +56,23 @@ function envInput(env: SwitcherEnv) {
     pulse: text(env.PULSE_URL),
     bots_public: text(env.BOTS_PUBLIC_URL),
     public_url: text(env.PUBLIC_URL),
-    admin_public: text(env.ADMIN_PUBLIC_URL),
   }
 }
 
-function urlInput(env: SwitcherEnv, manifest?: Manifest, hostname = "") {
-  const tenant = manifest?.tenant?.instance_urls
-  return {
-    env: envInput(env),
-    has_tenant: !!tenant,
-    tenant: list(tenant),
-    instance: list(manifest?.instance_urls),
-    local: env.BLASTO_LOCAL_MODE === "true",
-    hostname,
-  }
-}
-
-// Only called with the installation gate's signed, active or grace manifest.
-export function appSwitcher(manifest: Manifest, env: Config & LicenseConfig, user?: CoreUser) {
+/** The apps with an address, for a signed-in person. product_scopes from Core can narrow the list. */
+export function appSwitcher(env: Config, user?: CoreUser) {
   return JSON.parse(invoke("switcher", JSON.stringify({
-    access: manifest.access,
-    state: manifest.state,
-    products: manifest.entitlements.products,
-    has_user: !!user,
-    user: {
-      core_role: text(user?.core_role),
-      role: text(user?.role),
-      permissions: user?.permissions ?? [],
-      has_scopes: !!user?.product_scopes,
-      scopes: user?.product_scopes ?? [],
-    },
+    has_scopes: !!user?.product_scopes,
+    scopes: user?.product_scopes ?? [],
     env: envInput(env),
-    has_tenant: !!manifest.tenant?.instance_urls,
-    tenant: list(manifest.tenant?.instance_urls),
-    instance: list(manifest.instance_urls),
     local: env.BLASTO_LOCAL_MODE === "true",
     sso: !!env.CORE_SSO_URL,
   })))
 }
 
-/** Configured public origins for the top-bar switcher. Tenant URLs win when a manifest is present. */
-export function configuredSwitcherUrls(env: SwitcherEnv = {}, manifest?: Manifest, hostname = "") {
-  return JSON.parse(invoke("switcher-urls", JSON.stringify(urlInput(env, manifest, hostname)))) as Record<string, string>
+/** Configured public origins for the top-bar switcher. */
+export function configuredSwitcherUrls(env: SwitcherEnv = {}) {
+  return JSON.parse(invoke("switcher-urls", JSON.stringify({ env: envInput(env), local: env.BLASTO_LOCAL_MODE === "true" }))) as Record<string, string>
 }
 
 export function switcherMenu(hostname: string, urls: Record<string, string> = {}, payload: { id: string, name?: string, icon_key?: string, web_url?: string }[] = []) {

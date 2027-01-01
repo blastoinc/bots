@@ -1,0 +1,34 @@
+// Fixed answers for apps that still ask about a license or a waitlist. Only the method and path decide.
+import { bool, quoted, record } from "./facts.blasto";
+import { refusal } from "./signup.blasto";
+
+// The whole answer of the license routes. An older app must never read a plan that it treats as limited.
+export function licenseAnswer(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const request = input[0] + " " + input[1];
+    if (!["GET /api/license/status", "POST /api/license/activate", "POST /api/license/redeem"].includes(request)) return "null";
+    return record([
+        "ok", bool(true),
+        "api_version", quoted("1"),
+        "mode", quoted("free"),
+        "valid", bool(true),
+        "status", quoted("active"),
+        "plan", quoted("community"),
+        "is_comped", bool(false),
+        "is_trial", bool(false),
+        "trial_days_remaining", "null",
+        "expires_at", "null",
+        "entitlements", record(["products", "[\"*\"]"]),
+        "grace_until", "null"
+    ]);
+}
+
+// The public waitlist is closed. A browser's preflight has no body. Everything else at these paths needs the owner.
+export function waitlistAnswer(raw: string): string {
+    const input: string[] = JSON.parse(raw);
+    const method = input[0];
+    if (!["/api/waitlist", "/api/v1/waitlist"].includes(input[1])) return "null";
+    if (method === "OPTIONS") return record(["status", "204"]);
+    if (method === "POST") return refusal("410", "WAITLIST_CLOSED", "waitlistClosed");
+    return "null";
+}

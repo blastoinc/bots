@@ -8,7 +8,7 @@ const { loginPage } = await import("../src/ui.ts")
 const { turnstileMode, verifyTurnstile } = await import("../src/turnstile.ts")
 
 const owner = { username: "owner", password: "owner password" }
-const invited = { ...owner, invite_code: "TEST" }
+const claim = { ...owner, setup_code: "TEST" }
 const keys = { TURNSTILE_SITE_KEY: "site-key", TURNSTILE_SECRET_KEY: "secret-key" }
 
 function memory() {
@@ -38,7 +38,7 @@ async function request(db, path, { method = "GET", data, headers = {}, env = {},
     method, headers: { "CF-Connecting-IP": "203.0.113.9", ...headers },
     body: data === undefined ? undefined : JSON.stringify(data),
   })
-  return gate(req, db, http ?? (async () => { throw Error("Unexpected fetch") }), { BLASTO_INVITE_CODES: "TEST", ...env })
+  return gate(req, db, http ?? (async () => { throw Error("Unexpected fetch") }), { BLASTO_SETUP_CODE: "TEST", ...env })
 }
 
 test("Turnstile stays off without keys and forms work without a token", async () => {
@@ -48,8 +48,8 @@ test("Turnstile stays off without keys and forms work without a token", async ()
   const html = await page.text()
   assert.doesNotMatch(html, /class="cf-turnstile"|challenges\.cloudflare\.com/)
   assert.equal(page.headers.get("Content-Security-Policy"), null)
-  assert.equal(html, loginPage(true, false, "en"))
-  assert.equal((await request(db, "/api/setup", { method: "POST", data: invited })).status, 200)
+  assert.equal(html, loginPage(true, false, "en", "", "", {}, "", true))
+  assert.equal((await request(db, "/api/setup", { method: "POST", data: claim })).status, 200)
   assert.equal((await request(db, "/api/login", { method: "POST", data: owner })).status, 200)
   assert.equal((await request(db, "/api/auth/forgot-password", { method: "POST", data: { email: "owner@example.com" } })).status, 200)
 })
@@ -66,7 +66,7 @@ test("enabled Turnstile renders widgets, allows CSP and accepts a valid token", 
   assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/)
   assert.match(csp, /connect-src[^;]*https:\/\/challenges\.cloudflare\.com/)
   assert.equal((await request(db, "/api/setup", {
-    method: "POST", data: { ...invited, "cf-turnstile-response": "valid-token" }, env: keys, http,
+    method: "POST", data: { ...claim, "cf-turnstile-response": "valid-token" }, env: keys, http,
   })).status, 200)
   const loginPageHtml = await (await request(db, "/", { env: keys })).text()
   assert.match(loginPageHtml, /data-action="login"/)
@@ -78,7 +78,7 @@ test("enabled Turnstile renders widgets, allows CSP and accepts a valid token", 
 test("enabled Turnstile rejects missing, invalid and mismatched tokens before auth", async () => {
   const db = memory()
   await request(db, "/api/setup", {
-    method: "POST", data: { ...invited, "cf-turnstile-response": "valid-token" }, env: keys,
+    method: "POST", data: { ...claim, "cf-turnstile-response": "valid-token" }, env: keys,
     http: siteverify(true, { action: "setup" }),
   })
   const missing = await request(db, "/api/login", { method: "POST", data: owner, env: keys, http: siteverify() })
@@ -110,23 +110,20 @@ test("partial Turnstile configuration fails closed", async () => {
     { TURNSTILE_REQUIRED: "true" },
   ]) {
     assert.equal(turnstileMode(env), "closed")
-    const res = await request(db, "/api/setup", { method: "POST", data: invited, env })
+    const res = await request(db, "/api/setup", { method: "POST", data: claim, env })
     assert.equal(res.status, 403)
   }
   assert.equal(db.get("owner"), undefined)
 })
 
-test("Turnstile covers waitlist and recovery and leaves bearer calls and Core callbacks alone", async () => {
+test("Turnstile covers recovery and leaves bearer calls and Core callbacks alone", async () => {
   const db = memory()
   const setupHttp = siteverify(true, { action: "setup" })
   assert.equal((await request(db, "/api/setup", {
-    method: "POST", data: { ...invited, "cf-turnstile-response": "valid-token" }, env: keys, http: setupHttp,
+    method: "POST", data: { ...claim, "cf-turnstile-response": "valid-token" }, env: keys, http: setupHttp,
   })).status, 200)
-  const waitlist = await request(db, "/api/v1/waitlist", {
-    method: "POST", data: { name: "Ana", email: "ana@example.com" }, env: keys, headers: { Origin: "https://blasto.dev" },
-  })
-  assert.equal(waitlist.status, 400)
-  assert.equal(waitlist.headers.get("Access-Control-Allow-Origin"), "*")
+  // The closed waitlist answers without asking for a token.
+  assert.equal((await request(db, "/api/v1/waitlist", { method: "POST", data: {}, env: keys })).status, 410)
   assert.equal((await request(db, "/api/auth/forgot-password", {
     method: "POST", data: { email: "owner@example.com" }, env: keys,
   })).status, 400)
@@ -155,7 +152,7 @@ test("Turnstile covers waitlist and recovery and leaves bearer calls and Core ca
 
 test("login allows five failed attempts and then returns 429", async () => {
   const db = memory()
-  await request(db, "/api/setup", { method: "POST", data: invited })
+  await request(db, "/api/setup", { method: "POST", data: claim })
   for (let i = 0; i < 5; i++)
     assert.equal((await request(db, "/api/login", { method: "POST", data: { ...owner, password: "wrong-password" } })).status, 401)
   const blocked = await request(db, "/api/login", { method: "POST", data: owner })

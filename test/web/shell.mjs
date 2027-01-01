@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { register } from "node:module"
 import { JSDOM, ResourceLoader, VirtualConsole } from "jsdom"
 register("../../scripts/loader.mjs", import.meta.url)
-const { loginPage, pageFiles, ssoPage, billingLocked } = await import("../../src/ui.ts")
+const { loginPage, pageFiles, ssoPage } = await import("../../src/ui.ts")
 const { html } = await import("./page.mjs")
 const { kit } = await import("./kit.mjs")
 const { App } = await import("../../src/app.ts")
@@ -33,7 +33,9 @@ function memory() {
   }
 }
 
-const appIds = ["command-center", "core", "vibe", "pulse", "bots", "admin"]
+const appIds = ["command-center", "core", "vibe", "pulse", "bots"]
+/** The addresses that the operator configured. */
+const appUrls = Object.fromEntries(appIds.map(id => [id, "https://" + id + ".test"]))
 
 /** Files that the page asks for later, such as the words of another language. */
 class Files extends ResourceLoader {
@@ -170,7 +172,7 @@ test("the drawer opens from the menu or the bot name, locks scrolling and return
 })
 
 test("the phone menu is first in the top bar and its drawer opens the other apps", async t => {
-  const { $, document, window } = await workspace(t, { phone: true })
+  const { $, document, window } = await workspace(t, { phone: true, page: html("en", appUrls) })
   const header = document.querySelector("header.blasto-topbar")
   assert.equal(header.firstElementChild, $("menu"))
   assert.deepEqual(Array.from(header.querySelectorAll("button,select,a")).filter(x => shown(x) && !x.closest("#appSwitch")),
@@ -180,7 +182,7 @@ test("the phone menu is first in the top bar and its drawer opens the other apps
   assert.deepEqual(apps.map(app => app.dataset.blastoApp), appIds)
   assert.equal(apps[4].getAttribute("aria-current"), "page")
   apps[2].click()
-  assert.deepEqual(window.visits, ["https://vibe.blasto.dev/"], "Closing the drawer keeps the navigation")
+  assert.deepEqual(window.visits, ["https://vibe.test/"], "Closing the drawer keeps the navigation")
   assert.equal($("navSheet").hidden, true)
   $("newChatTop").click()
   assert.equal($("log").querySelector("h2").textContent, en.chooseBot)
@@ -226,7 +228,7 @@ test("New chat offers every bot, and recent chats keep IDs only", async t => {
 })
 
 test("the chat view keeps only the controls a conversation needs", async t => {
-  const page = await workspace(t)
+  const page = await workspace(t, { page: html("en", appUrls) })
   await createBot(page, "Ada")
   const { $, window, document } = page
   await until(() => !$("composer").hidden, "loaded chat")
@@ -253,7 +255,7 @@ test("the chat view keeps only the controls a conversation needs", async t => {
 })
 
 test("Settings shows only appearance, language, sending and account, and signs out", async t => {
-  const { $, document, calls, window, errors } = await workspace(t)
+  const { $, document, calls, window, errors } = await workspace(t, { page: html("en", appUrls) })
   assert.equal($("accountLabel").textContent, en.settings)
   assert.equal($("account").getAttribute("aria-label"), en.settings)
   $("account").click()
@@ -262,10 +264,10 @@ test("Settings shows only appearance, language, sending and account, and signs o
   assert.equal($("accountMenu").hidden, true)
   const home = $("settingsHome"), rows = Array.from(home.children)
   assert.ok($("modal").open && $("modal").contains(home))
-  assert.equal(rows.length, 7)
-  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.aiKeys, en.accountName, en.licenseTitle, en.machines, en.moreInCore][i])))
+  assert.equal(rows.length, 6)
+  rows.forEach((row, i) => assert.ok(row.textContent.startsWith([en.appearance, en.language, en.aiKeys, en.accountName, en.machines, en.moreInCore][i])))
   assert.deepEqual(Array.from(home.querySelectorAll("a"), a => a.getAttribute("href")),
-    ["https://core.blasto.dev/#machines", "https://core.blasto.dev"])
+    ["https://core.test/#machines", "https://core.test"])
   assert.deepEqual(Array.from(home.querySelectorAll("[data-blasto-theme-value]"), b => b.dataset.blastoThemeValue).sort(), ["dark", "light", "system"])
   const language = $("prefLanguage")
   language.value = "es"
@@ -489,12 +491,20 @@ test("every sidebar page and panel opens without a script error", async t => {
   }
 })
 
+test("without other addresses the page links to no Blasto app and hides the switcher", async t => {
+  const { $, document } = await workspace(t)
+  $("settings").click()
+  assert.ok($("settingsHome").textContent.includes(en.moreInCore))
+  assert.deepEqual(Array.from($("settingsHome").querySelectorAll("a")), [])
+  assert.equal($("appSwitch").querySelector("button").hidden, true)
+  assert.equal(document.querySelector("a[href*='blasto.dev']"), null)
+})
+
 test("every Bots page has the same top bar and app switcher, signed in or out", async t => {
   const pages = [
-    ["app", html("en"), true],
-    ["login", loginPage(false, false, "en"), false],
-    ["sso", ssoPage("en"), false],
-    ["billing", billingLocked("en", "https://admin.blasto.dev/"), false],
+    ["app", html("en", appUrls), true],
+    ["login", loginPage(false, false, "en", "", "", appUrls), false],
+    ["sso", ssoPage("en", "", "", appUrls), false],
   ]
   for (const phone of [false, true]) {
     for (const [name, page, signedIn] of pages) {
@@ -530,7 +540,7 @@ test("every Bots page has the same top bar and app switcher, signed in or out", 
         assert.equal($("navSheet").hidden, false, name)
         assert.ok($("navSheet").contains($("sheetApps")), name)
         $("sheetApps").querySelector("[data-blasto-app=core]").click()
-        assert.deepEqual(window.visits, ["https://core.blasto.dev/"], name)
+        assert.deepEqual(window.visits, ["https://core.test/"], name)
         assert.equal($("navSheet").hidden, true, name)
       }
       // Finish the first unread poll so a closed page does not touch the document.

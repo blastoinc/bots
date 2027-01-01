@@ -4,10 +4,10 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { backendAction, coreSecrets, databaseAnswer, databaseQuestion, databaseResource, deployedUrl, generateToken,
-  hasBinding, options, plan, printable } from "./deploy-helpers.mjs"
+  hasBinding, options, plan, printable, setupCode, setupCodeNotice } from "./deploy-helpers.mjs"
 
 function run(cmd, args, cwd, input = "", allowFailure = false) {
-  const { CORE_API_TOKEN, CORE_URL, FOREMAN_API_TOKEN, FOREMAN_URL, DATABASE_URL, ...env } = process.env
+  const { CORE_API_TOKEN, CORE_URL, FOREMAN_API_TOKEN, FOREMAN_URL, DATABASE_URL, BLASTO_SETUP_CODE, ...env } = process.env
   const result = spawnSync(cmd, args, { cwd, input, env, encoding: "utf8" })
   if (result.error) throw result.error
   if (result.status && !allowFailure) throw Error(cmd + " " + printable(args) + " failed. Check your Wrangler login and project configuration.")
@@ -15,7 +15,6 @@ function run(cmd, args, cwd, input = "", allowFailure = false) {
 }
 const wrangler = (cwd, ...args) => run("npx", ["wrangler", ...args], cwd).stdout
 
-// Provision BLASTO_INVITE_SERVICE_SECRET separately on Bots and Admin before owner setup.
 function secrets(cwd) {
   const result = run("npx", ["wrangler", "secret", "list", "--format", "json"], cwd, "", true)
   if (!result.status) return JSON.parse(result.stdout).map(s => s.name)
@@ -61,7 +60,8 @@ async function main() {
   const login = run("npx", ["wrangler", "whoami"], ".", "", true)
   if (login.status || !/logged in|authenticated with/i.test(login.stdout) || /not (logged in|authenticated)/i.test(login.stdout))
     throw Error("Sign in to Cloudflare with npx wrangler login and try again.")
-  const wired = coreSecrets(secrets("."))
+  const names = secrets(".")
+  const wired = coreSecrets(names)
   if (wired.url !== wired.token && !config.overwrite) throw Error("Partial wiring found. Use --overwrite to replace both secrets.")
   let action = backendAction(config, wired.url && wired.token)
   let { url, token } = config
@@ -107,14 +107,25 @@ async function main() {
       writeFileSync(file, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }))
     }
     const args = ["deploy", "--minify", ...(provider ? ["--var", "DATABASE_PROVIDER:" + provider] : [])]
-    if (action !== "preserve") {
+    const supplied = process.env.BLASTO_SETUP_CODE?.trim()
+    const code = setupCode(names, supplied)
+    // Logs can be shared, so a generated code goes to a private file before it is used.
+    let codeFile
+    if (code && !supplied) {
+      codeFile = resolve(".blasto-bots-deploy-setup-" + Date.now() + ".json")
+      writeFileSync(codeFile, JSON.stringify({ BLASTO_SETUP_CODE: code }), { mode: 0o600, flag: "wx" })
+    }
+    const values = { ...(action !== "preserve" && { CORE_URL: url, CORE_API_TOKEN: token }), ...(code && { BLASTO_SETUP_CODE: code }) }
+    if (Object.keys(values).length) {
       const path = join(temp, "secrets.json")
-      writeFileSync(path, JSON.stringify({ CORE_URL: url, CORE_API_TOKEN: token }), { mode: 0o600 })
+      writeFileSync(path, JSON.stringify(values), { mode: 0o600 })
       args.push("--secrets-file", path)
-    } else url = "existing URL preserved (Cloudflare hides secret values)"
+    }
+    if (action === "preserve") url = "existing URL preserved (Cloudflare hides secret values)"
     console.log("Deploying Blasto Bots…")
     const team = deployedUrl(wrangler(".", ...args))
-    console.log("Blasto Bots:", team, "- open immediately to finish owner setup.")
+    console.log("Blasto Bots:", team)
+    if (code) console.log(setupCodeNotice(codeFile))
     console.log("Blasto Core:", url)
     console.log("Keep the Blasto Core admin token safe.", file || "")
   } finally { rmSync(temp, { recursive: true, force: true }) }

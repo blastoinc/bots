@@ -23,5 +23,6 @@ export function workspaceRoute(path: string): string {
     if (path.startsWith("/api/trust/")) return "trust";
     if (path.startsWith("/api/vcs/") || path === "/api/github/repos") return "vcs";
     if (under(path, "/api/attachments")) return "attachments";
+    if (under(path, "/api/license")) return "license";
     return "other";
 }

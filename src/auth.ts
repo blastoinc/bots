@@ -1,5 +1,5 @@
-import { decide, rule } from "./blasto-runtime.ts"
-import { signup, type SignupConfig } from "./signup.ts"
+import { decide, recall, rule } from "./blasto-runtime.ts"
+import { waitlistClosed } from "./waitlist.ts"
 import { requestLanguage, type Language } from "./i18n/languages.ts"
 import { translator, type Key } from "./i18n/messages.ts"
 import {
@@ -103,6 +103,34 @@ function recordLoginFailure(db: SyncKvStorage, req: Request) {
   db.put(key, [...attempts(db, key).recent, Date.now()])
 }
 
+export interface SetupConfig {
+  BLASTO_LOCAL_MODE?: string
+  BLASTO_SETUP_CODE?: string
+}
+
+export const loopback = (url: URL) => /^https?:$/.test(url.protocol) && recall("loopback", [url.hostname]) === "yes"
+/** Local mode covers only requests to this computer. Any other host name is treated as public. */
+export const localRequest = (env: SetupConfig, url: URL) => env.BLASTO_LOCAL_MODE === "true" && loopback(url)
+
+/** Whether creating the first owner needs the operator's setup code. */
+export const setupCodeRequired = (facts: { claimed: boolean, local: boolean, managed: boolean }) =>
+  recall("setup-code-required", facts) === "yes"
+
+/** Refuses whoever cannot prove that they operate this instance. Without it a stranger could claim a new one. */
+async function setupRefused(req: Request, db: SyncKvStorage, env: SetupConfig, required: boolean, d: Record<string, unknown>, lang: Language) {
+  const expected = text(env.BLASTO_SETUP_CODE), key = "setupAttempts:" + clientIp(req)
+  const given = text(d.setup_code ?? d.invite_code ?? d.inviteCode)
+  const matches = equal(await digest(given), await digest(expected))
+  // Count and record without a pause between them, so that parallel guesses share the limit.
+  const outcome = decide("setup-code", {
+    required, configured: !!expected, blocked: attempts(db, key).blocked, matches,
+  })
+  if (outcome === "allow") return
+  if (outcome === "invalid") limited(db, key)
+  const { status, error, message } = rule<{ status: number, error: string, message: Key }>("setup-refusal", [outcome])
+  return Response.json({ ok: false, api_version: "1", error, message: translator(lang)(message), locale: lang }, { status, headers: noStore })
+}
+
 // Path prefixes are enough to classify a request. Longer paths never match a full route.
 const gatePath = (path: string) => decide("gate-path", [path.slice(0, 64)])
 
@@ -133,7 +161,7 @@ async function confirm(t: ReturnType<typeof translator>, db: SyncKvStorage, env:
   return ok({ ok: true })
 }
 
-async function saveOwner(admin: ReturnType<typeof signup>, t: ReturnType<typeof translator>, env: EmailConfig, db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
+async function saveOwner(t: ReturnType<typeof translator>, env: EmailConfig, db: SyncKvStorage, d: Record<string, unknown>, owner?: Owner) {
   if (owner && !await matches(owner, d.current)) return fail(t("wrongPassword"), 403)
   const username = text(d.username)
   const password = owner && (d.password === "" || d.password === undefined) ? d.current : d.password
@@ -142,10 +170,6 @@ async function saveOwner(admin: ReturnType<typeof signup>, t: ReturnType<typeof 
   const params = { salt: random(16), iterations: 100000 }
   const email = d.email === undefined ? owner?.email : address(d.email)
   if (d.email && !email) return fail(t("invalidEmail"))
-  if (!owner) {
-    const rejection = await admin.redeem(d.invite_code ?? d.inviteCode, username, email)
-    if (rejection) return rejection
-  }
   const verified = !!owner?.verified && email === owner.email
   const next = { email, verified, ...params, user_id: owner?.user_id ?? owner?.username ?? username, username, signingKey: random(), hash: await derive(password, params) }
   // Another setup or rotation may have completed while deriving the password.
@@ -214,7 +238,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
     return startLogin(req, env)
   }
   if (get && path === "/api/auth/session") return ok({
-    authenticated: apiKey || !!user, setup_required: false, sso_enabled: true, sso_login_url: ssoPath + "login",
+    authenticated: apiKey || !!user, setup_required: false, setup_code_required: false, sso_enabled: true, sso_login_url: ssoPath + "login",
     ...(user && { user }),
   })
   if (get && path === "/") {
@@ -222,7 +246,7 @@ async function coreGate(req: Request, db: SyncKvStorage, http: typeof fetch, env
       signed_in: !!(apiKey || session), signed_out: !!read(signedOutName(origin)),
       auto_attempted: !!read(autoName(origin)), checked: searchParams.get("sso") === "checked",
     })
-    if (next === "app") return page(html(lang, configuredSwitcherUrls(env, undefined, new URL(req.url).hostname), new URL(req.url).hostname), lang, appCsp)
+    if (next === "app") return page(html(lang, configuredSwitcherUrls(env), new URL(req.url).hostname), lang, appCsp)
     if (next === "auto") return startLogin(req, env, true)
     return signInPage(req, db, env)
   }
@@ -262,7 +286,7 @@ const page = (body: string, language: Language, csp?: string) => new Response(bo
   },
 })
 
-export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SignupConfig & SsoConfig & TurnstileConfig = {}, defer?: (task: Promise<unknown>) => void, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
+export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: EmailConfig & SetupConfig & SsoConfig & TurnstileConfig = {}, defer?: (task: Promise<unknown>) => void, identity?: { user?: CoreUser }): Promise<Response | Request | undefined> {
   const { origin, pathname: path, searchParams } = new URL(req.url)
   const lang = requestLanguage(req, db, path === "/api/login" || path === "/api/setup")
   const t = translator(lang)
@@ -270,22 +294,11 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   const denied: Denied = (code, status, message = code) => fail(t(message), status)
   const get = method === "GET"
   const post = method === "POST"
-  const admin = signup(env, http, lang, db)
   const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1]
-  const waitlistCors = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-  }
-  const challenge = async (action: string, headers?: Record<string, string>) =>
-    bearer ? undefined : requireTurnstile(req, env, http, action, t, headers)
-  if ((post || method === "OPTIONS") && (path === "/api/v1/waitlist" || path === "/api/waitlist")) {
-    if (post) {
-      const blocked = await challenge("waitlist", waitlistCors)
-      if (blocked) return blocked
-    }
-    return admin.waitlist(req)
-  }
+  const challenge = async (action: string) => bearer ? undefined : requireTurnstile(req, env, http, action, t)
+  // Reads are the most frequent requests and no public answer applies to them.
+  const closed = get ? undefined : waitlistClosed(method, path, lang)
+  if (closed) return closed
   if (!get && req.headers.has("Origin") && req.headers.get("Origin") !== origin) return denied("forbidden", 403)
   const read = (name: string) => req.headers.get("Cookie")?.split(/;\s*/).find(c => c.startsWith(name + "="))?.slice(name.length + 1) ?? ""
   if (post && path === "/api/login") {
@@ -302,6 +315,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     }
   }
   const owner = db.get<Owner>("owner")
+  const setupCode = setupCodeRequired({ claimed: !!owner, local: localRequest(env, new URL(req.url)), managed: false })
   const github = db.get<Github>("github")
   const access = db.get<Access>("access")
   const keyHash = db.get<string>("apiKey")
@@ -334,7 +348,8 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     const blocked = await challenge("setup")
     if (blocked) return blocked
     if (owner) return fail(t("configured"), 409)
-    return saveOwner(admin, t, env, db, await body())
+    const d = await body()
+    return await setupRefused(req, db, env, setupCode, d, lang) ?? saveOwner(t, env, db, d)
   }
   if (post && path === "/api/login") {
     if (loginBlocked(db, req)) return fail(t("retryLater"), 429)
@@ -369,7 +384,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
         headers.set("Content-Type", "text/html; charset=utf-8")
         headers.set("X-Frame-Options", "DENY")
         if (siteKey) headers.set("Content-Security-Policy", turnstileCsp)
-        return new Response(loginPage(false, true, language, siteKey, translator(language)("denied"), configuredSwitcherUrls(env, undefined, new URL(req.url).hostname), new URL(req.url).hostname), { status: 403, headers })
+        return new Response(loginPage(false, true, language, siteKey, translator(language)("denied"), configuredSwitcherUrls(env), new URL(req.url).hostname), { status: 403, headers })
       }
       headers.append("Set-Cookie", await session(owner))
       headers.set("Location", "/")
@@ -385,10 +400,11 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
   if (get && path === "/") {
     const language = authorized ? lang : requestLanguage(req, db, true)
     const siteKey = turnstileSiteKey(env)
-    return page(authorized ? html(language, configuredSwitcherUrls(env, undefined, new URL(req.url).hostname), new URL(req.url).hostname) : loginPage(!owner, !!github, language, siteKey, "", configuredSwitcherUrls(env, undefined, new URL(req.url).hostname), new URL(req.url).hostname), language, siteKey ? turnstileCsp : authorized ? appCsp : undefined)
+    return page(authorized ? html(language, configuredSwitcherUrls(env), new URL(req.url).hostname) : loginPage(!owner, !!github, language, siteKey,
+      setupCode && !text(env.BLASTO_SETUP_CODE) ? translator(language)("setupCodeMissing") : "", configuredSwitcherUrls(env), new URL(req.url).hostname, setupCode), language, siteKey ? turnstileCsp : authorized ? appCsp : undefined)
   }
   if (get && path === "/api/auth/session")
-    return ok({ authenticated: !!authorized, setup_required: !owner, sso_enabled: false, sso_login_url: null })
+    return ok({ authenticated: !!authorized, setup_required: !owner, setup_code_required: setupCode, sso_enabled: false, sso_login_url: null })
   if (!authorized || !owner) return denied("unauthorized", 401)
   if (targetsAnotherAccount(req, path, db)) return denied("forbidden", 403)
   if (post && path === "/api/auth/verify-email/request") {
@@ -399,7 +415,7 @@ export async function gate(req: Request, db: SyncKvStorage, http = fetch, env: E
     return delivery === "failed" ? fail(t("deliveryFailed"), 502) : ok({ ok: true, delivery })
   }
   if (method === "PUT" && path === "/api/security/owner")
-    return saveOwner(admin, t, env, db, await body(), owner)
+    return saveOwner(t, env, db, await body(), owner)
   if (post && path === "/api/logout") {
     if (signedIn) {
       const [id, expires] = token.split(".")

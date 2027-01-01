@@ -30,7 +30,8 @@ const stateKey = "database/state"
 const installationKey = "database/installation"
 const restoringKey = "database/restoring"
 const outbox = "database/outbox/"
-// Scheduler, boot and license approval records describe this instance and must not follow the data.
+// Scheduler and boot records describe this instance and must not follow the data. The same goes for the
+// license approval that older versions stored. Nothing reads it any more.
 const instance = ["database/", "native/", "recovery/", "license/installation"]
 const shared = (key: string) => !instance.some(prefix => key.startsWith(prefix))
 export const same = (a: Choice | undefined, b: Choice) =>
